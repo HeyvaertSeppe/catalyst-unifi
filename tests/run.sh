@@ -1,0 +1,19 @@
+#!/bin/sh
+# tests/run.sh [python ...] - every test class at the same time, on each Python given (default python2.7 and python3)
+cd "$(dirname "$0")/.." || exit 1
+out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+[ $# -gt 0 ] || set -- python2.7 python3
+n=0
+for py in "$@"; do
+  n=$((n+1))
+  for c in $(sed -n 's/^class \(\w*\)(\(Base\|unittest.TestCase\)):.*/\1/p' tests/test_catalyst.py | grep -v '^Base$'); do
+    ("$py" tests/test_catalyst.py "$c" > "$out/$n.$c" 2>&1; echo $? > "$out/$n.$c.rc") &
+  done
+done
+wait
+bad=0
+for rc in "$out"/*.rc; do
+  f=${rc%.rc}
+  if [ "$(cat "$rc")" = 0 ]; then echo "ok   $(basename "$f") $(grep '^Ran' "$f")"; else bad=1; echo "FAIL $(basename "$f")"; cat "$f"; fi
+done
+exit $bad

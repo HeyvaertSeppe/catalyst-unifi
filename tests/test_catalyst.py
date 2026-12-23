@@ -1,0 +1,510 @@
+"""Run with the Python the switch has and with a current one:  python2.7 tests/test_catalyst.py ; python3 tests/test_catalyst.py"""
+import binascii
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "agent")]
+sys.dont_write_bytecode = True
+import aes   # noqa: E402
+import agent   # noqa: E402
+import controller   # noqa: E402
+import find   # noqa: E402
+import inform   # noqa: E402
+import ios   # noqa: E402
+import ports as extra   # noqa: E402
+import translate   # noqa: E402
+import web   # noqa: E402
+from fakeios import FakeIos   # noqa: E402
+
+try:
+    from httplib import HTTPConnection
+except ImportError:
+    from http.client import HTTPConnection
+setattr(agent, "print", lambda *a, **k: None)
+unhex = binascii.unhexlify
+
+
+class Wire(unittest.TestCase):
+    def test_published_vectors(self):
+        key = unhex("000102030405060708090a0b0c0d0e0f")         # FIPS 197, C.1
+        block = unhex("00112233445566778899aabbccddeeff")
+        self.assertEqual(aes.AES(key).encrypt(block), unhex("69c4e0d86a7b0430d8cdb78070b4c55a"))
+        self.assertEqual(aes.AES(key).decrypt(aes.AES(key).encrypt(block)), block)
+        key = unhex("feffe9928665731c6d6a8f9467308308")         # GCM spec, test cases 4 (12-byte IV) and 6 (60-byte IV)
+        text = unhex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39")
+        aad = unhex("feedfacedeadbeeffeedfacedeadbeefabaddad2")
+        self.assertEqual(aes.GCM(key).seal(unhex("cafebabefacedbaddecaf888"), text, aad)[-16:], unhex("5bc94fbc3221a5db94fae95ae7121a47"))
+        iv = unhex("9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0c95156809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b")
+        self.assertEqual(aes.GCM(key).seal(iv, text, aad)[-16:], unhex("619cc5aefffe0bfa462af43c1699d050"))
+
+    def test_packet(self):
+        raw = inform.encode({"a": u"\u00e9"}, "74:83:c2:00:00:01", inform.DEFAULT_KEY)
+        self.assertEqual(inform.decode(raw, inform.DEFAULT_KEY), {"a": u"\u00e9"})
+        for bad in (raw[:-1], raw[:-1] + b"\0", raw[:15] + b"\x02" + raw[16:], b"x" * 60):
+            self.assertRaises(inform.InformError, inform.decode, bad, inform.DEFAULT_KEY)
+        self.assertRaises(inform.InformError, inform.decode, raw, "0" * 32)
+        self.assertRaises(inform.InformError, inform.decode, raw, inform.DEFAULT_KEY, "74:83:c2:00:00:02")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir, self.sw, self.ctl = tempfile.mkdtemp(), FakeIos(), controller.Controller()
+        self.a = self.make()
+
+    def tearDown(self):
+        self.ctl.close()
+        shutil.rmtree(self.dir)
+
+    def make(self):
+        a = agent.Agent(ios.Ios(self.sw), self.dir, sleep=lambda s: None)
+        a.cfg["inform_url"] = self.ctl.url
+        return a
+
+    def adopt(self, cfg=None, apply=True, **settings):
+        self.a.cycle()
+        self.ctl.adopt = True
+        self.ctl.push(cfg or controller.system_cfg())
+        for _ in range(4):
+            self.a.cycle()
+        self.assertEqual(self.a.contact, "connected")
+        if apply:
+            self.a.job_settings(dict(settings, apply=True))
+            self.a.cycle()
+
+    def push(self, *extra, **k):
+        self.ctl.push(controller.system_cfg(extra="\n".join(extra), **k))
+        self.a.cycle()
+        self.a.cycle()
+
+    def lines(self, name):
+        return self.sw.ifs[name]
+
+
+class Adoption(Base):
+    def test_pending_adopt_dry_run(self):
+        self.a.cycle()
+        self.assertIn("press Adopt", self.a.contact)
+        first = self.ctl.seen[0]
+        self.assertEqual((first["model"], len(first["port_table"]), first["default"]), ("US48PRO", 52, True))
+        self.adopt(controller.system_cfg(vlans=(1, 30)), apply=False)
+        self.assertEqual(self.a.state["authkey"], controller.KEY)
+        self.assertEqual(self.sw.sent, [])                     # nothing typed on the switch
+        self.assertTrue(self.a.steps)                          # but the plan is there to read
+        self.assertEqual(self.ctl.seen[-1]["cfgversion"], "v1")
+        self.assertNotIn("secret", json.dumps(self.a.state))
+
+    def test_never_reports_its_own_address(self):
+        """Same address = UniFi tries SSH adoption against IOS and fails."""
+        self.a.cycle()
+        source, reported = self.a.addresses()
+        self.assertEqual((source, reported, self.ctl.seen[0]["ip"]), ("127.0.0.1", "192.168.1.2", "192.168.1.2"))
+
+    def test_forget_and_restart(self):
+        self.adopt()
+        again = self.make()
+        again.cfg["inform_url"] = again.state["inform_url"] = u"%s" % self.ctl.url   # as JSON gives it back
+        self.ctl.seen = []
+        again.cycle()
+        self.assertEqual((again.contact, len(self.ctl.seen)), ("connected", 1))
+        self.assertTrue(again.state["adopted"] and again.cfg["apply"])
+        self.ctl.once.append({"_type": "setdefault"})
+        before = list(self.sw.sent)
+        self.a.cycle()
+        self.assertEqual((self.a.state["authkey"], self.a.cfg["apply"]), (inform.DEFAULT_KEY, False))
+        self.assertEqual(self.sw.sent, before)
+
+    def test_recorded_answers_and_stray_keys(self):
+        self.adopt()
+        self.ctl.once.append({"_type": "setparam", "mgmt_cfg": "authkey=" + "1" * 32 + "\nmgmt.servers.1.url=http://evil/inform"})
+        self.a.cycle()
+        self.assertEqual((self.a.state["authkey"], self.a.inform_url), (controller.KEY, self.ctl.url))
+        self.ctl.once.append({"_type": "setdefault"})
+        self.a.state["last_answer"] += 10 ** 7
+        self.a.cycle()
+        self.assertTrue(self.a.state["adopted"])
+        self.ctl.raw = inform.encode({"_type": "setdefault", "server_time_in_utc": 10 ** 14}, self.a.cfg["mac"], inform.DEFAULT_KEY)
+        self.a.cycle()
+        self.assertTrue(self.a.state["adopted"])
+
+    def test_silent_when_switch_unreadable(self):
+        self.adopt()
+        n = len(self.ctl.seen)
+        self.sw.down = True
+        self.a.cycle()
+        self.assertEqual(len(self.ctl.seen), n + 1)
+        self.a.read_ok -= 1000
+        self.a.cycle()
+        self.assertEqual(len(self.ctl.seen), n + 1)
+
+
+class Auto(Base):
+    def test_ports_choose_themselves(self):
+        self.sw.macs += [("0cd0.f8e4.0000", 1, "Gi1/0/48"), ("0011.2233.0001", 1, "Te1/1/4"), ("0011.2233.0002", 1, "Te1/1/4")]
+        self.a.cycle()
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", ["Gi1/0/48"]))
+        self.a.job_settings({"uplink": "", "protected": []})
+        self.a.cycle()
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("", []))      # a person's choice stays
+
+    def test_management_through_the_uplink_is_not_protected(self):
+        self.sw.macs += [(m, 1, "Te1/1/4") for m in ("0cd0.f8e4.0000", "0011.2233.0001", "0011.2233.0002")]
+        self.a.cycle()
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", []))
+
+    def test_controller_is_found(self):
+        self.a.cfg["inform_url"], old = "", find.controllers
+        try:
+            find.controllers = lambda own: ["http://192.0.2.5:8080/inform", "http://192.0.2.6:8080/inform"]
+            self.a.cycle()
+            self.assertEqual(self.a.cfg["inform_url"], "")              # two: a person decides
+            find.controllers, self.a.search_t = (lambda own: [self.ctl.url]), 0
+            self.a.cycle()
+            self.assertEqual((self.a.cfg["inform_url"], len(self.ctl.seen)), (self.ctl.url, 1))
+        finally:
+            find.controllers = old
+
+
+class Report(Base):
+    def test_ports_and_poe(self):
+        self.a.cycle()
+        d = self.ctl.seen[-1]
+        p1, p2, p3, p52 = [d["port_table"][n] for n in (0, 1, 2, 51)]
+        self.assertEqual((p1["up"], p1["speed"], p52["speed"], p52["media"]), (True, 1000, 10000, "SFP+"))
+        self.assertEqual((p2["poe_power"], p2["poe_class"], p2["poe_enable"], p2["poe_mode"]), ("6.20", "Class 4", True, "auto"))
+        self.assertEqual(p3["poe_power"], "30.00")             # not measured: the power set aside
+        self.assertEqual((p1["port_poe"], p1["poe_enable"], p52["port_poe"]), (True, False, False))
+        self.assertEqual((d["total_max_power"], d["poe_power_used"]), (390, "36.20"))
+        self.assertEqual((p1["rx_multicast"], p1["rx_broadcast"]), (20, 10))
+        self.assertEqual(p1["mac_table"][0]["mac"], "00:11:22:33:44:01")
+        self.assertEqual(d["lldp_table"][0]["chassis_id"], "74:83:C2:AA:BB:01")
+        self.assertEqual((d["general_temperature"], d["has_fan"], d["system-stats"]["cpu"]), (34, True, "7"))
+        self.assertGreater(d["uptime"], 700000)
+
+    def test_traffic_and_reset_stats(self):
+        self.a.cycle()
+        time.sleep(0.4)
+        self.a.cycle()
+        self.assertGreater(self.ctl.seen[-1]["port_table"][0]["rx_bytes-r"], 0)
+        self.a.command({"cmd": "clear-counters", "port": 1})
+        self.a.cycle()
+        rows = self.ctl.seen[-1]["port_table"]
+        self.assertLess(rows[0]["rx_bytes"], 20000)
+        self.assertGreater(rows[1]["rx_bytes"], 500000)
+
+    def test_24_ports_and_no_poe(self):
+        self.sw = FakeIos(24, poe=False, ten=False)
+        a = self.make()
+        a.cycle()
+        d = self.ctl.seen[-1]
+        self.assertEqual((d["model"], len(d["port_table"]), d["total_max_power"], d["port_table"][0]["port_poe"]), ("USPH24P", 28, 0, False))
+
+    def test_long_interface_text(self):
+        t = ios.parse_interfaces("GigabitEthernet1/0/9 is down, line protocol is down (err-disabled)\n  MTU 9198 bytes\n  Half-duplex, 100Mb/s, media type is x\n")
+        self.assertEqual([t["Gi1/0/9"][k] for k in ("up", "state", "mtu", "speed")], [False, "err-disabled", 9198, 0])
+
+
+class Configure(Base):
+    def test_everything_then_nothing(self):
+        self.adopt(controller.system_cfg(vlans=(1, 30, 40)), uplink="Te1/1/4")
+        self.assertEqual(self.a.steps, [])
+        self.assertEqual(sorted(self.sw.vlans), [1, 30, 40])
+        self.assertIn("switchport trunk allowed vlan 1,30,40", self.lines("GigabitEthernet1/0/5"))
+        self.push("switch.port.2.poe=shutdown", "switch.port.3.name=Office AP?", "switch.port.4.status=disabled",
+                  "switch.port.5.pvid=30", "switch.vlan.1.port.5.mode=exclude", "switch.vlan.2.port.5.mode=untagged",
+                  "switch.vlan.3.port.5.mode=exclude", "switch.port.6.stormctrl.status=enabled", "switch.port.6.stormctrl.type=rate",
+                  "switch.port.6.stormctrl.bcast=2000", "switch.port.7.isolation=enabled", "switch.port.8.stp.bpdu_guard=enabled",
+                  "switch.port.8.stp.edge=enabled", "switch.port.9.opmode=aggregate", "switch.port.9.lag=1",
+                  "switch.port.10.opmode=aggregate", "switch.port.10.lag=1", "switch.port.11.opmode=mirror",
+                  "switch.port.11.mirror_port=12", "switch.port.13.autoneg=disabled", "switch.port.13.speed=100",
+                  "switch.port.13.duplex=enabled", "switch.jumboframes=enabled", "switch.stp.priority=4096",
+                  "switch.dhcp_snoop.status=enabled", "resolv.host.1.name=Core-1", vlans=(1, 30, 40))
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        g = "GigabitEthernet1/0/"
+        self.assertIn("power inline never", self.lines(g + "2"))
+        self.assertIn("description Office AP", self.lines(g + "3"))
+        self.assertIn("shutdown", self.lines(g + "4"))
+        self.assertIn("switchport access vlan 30", self.lines(g + "5"))
+        self.assertIn("spanning-tree portfast", self.lines(g + "5"))
+        self.assertIn("storm-control broadcast level pps 2k", self.lines(g + "6"))
+        self.assertIn("switchport protected", self.lines(g + "7"))
+        self.assertIn("spanning-tree portfast trunk", self.lines(g + "8"))
+        self.assertIn("channel-group 1 mode active", self.lines(g + "10"))
+        self.assertEqual([l for l in self.lines(g + "13") if "speed" in l or "duplex" in l], ["speed 100", "duplex full"])
+        for l in ("system mtu 9198", "spanning-tree vlan 1-4094 priority 4096", "hostname Core-1", "ip dhcp snooping",
+                  "monitor session 11 destination interface Gi1/0/11", "errdisable recovery cause bpduguard"):
+            self.assertIn(l, self.sw.top)
+        self.assertIn("ip dhcp snooping trust", self.lines("TenGigabitEthernet1/1/4"))
+        self.assertLess(self.sw.sent.index(" ip dhcp snooping trust"), self.sw.sent.index("ip dhcp snooping"))
+        self.a.cycle()
+        self.assertEqual(self.ctl.seen[-1]["cfgversion"], self.ctl.version)
+        self.assertFalse(self.ctl.seen[-1]["port_table"][1]["up"])
+        self.assertTrue(self.ctl.seen[-1]["port_table"][9]["lag_member"])
+
+        self.push()     # back to defaults with only VLAN 1
+        self.assertEqual((self.a.steps, sorted(self.sw.vlans)), ([], [1]))
+        self.assertNotIn("Port-channel1", self.sw.ifs)
+        for n in self.sw.names:
+            self.assertFalse(set(["shutdown", "power inline never", "switchport protected"]) & set(self.lines(n)), n)
+
+    def test_port_functions(self):
+        """Each per-port function of UniFi's port editor beyond plain switching: on, reported, changed, off again."""
+        g, te = "GigabitEthernet1/0/", "TenGigabitEthernet1/1/4"
+        base = ["switch.port.%d.%s" % (n, x) for n in range(1, 53) for x in
+                ("lldpmed.opmode=enabled", "keepalive=disabled", "port-security=disabled")] + ["switch.dot1x.status=disabled"]
+        self.adopt(controller.system_cfg(vlans=(1, 30), extra="\n".join(base)), uplink="Te1/1/4")
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        self.assertIn("no keepalive", self.lines(g + "1"))
+        on = ["switch.vlan.2.port.5.voice=enabled", "switch.port.5.stp.edge=disabled", "switch.port.6.lldpmed.opmode=disabled",
+              "switch.port.7.egress_rate_limit_kbps=5000", "switch.port.8.keepalive=enabled", "switch.port.9.port-security=enabled",
+              "switch.port.9.port-security.mac.1=02:00:00:00:00:01", "switch.port.9.port-security.mac.2=02:00:00:00:00:02",
+              "switch.port.52.port-security=enabled", "switch.port.52.port-security.mac.1=02:00:00:00:00:01"]
+        dot1x = ["switch.dot1x.status=enabled", "switch.dot1x.dynvlan=enabled", "switch.dot1x.guest_vlan=30",
+                 "switch.radius.auth.1.ip=192.0.2.9", "switch.radius.auth.1.port=1812", "switch.radius.auth.1.secret=hunter2",
+                 "switch.port.10.dot1x.mode=mac_based", "switch.port.10.dot1x.idle_timeout=300", "switch.port.11.dot1x.mode=auto",
+                 "switch.port.12.dot1x.mode=force_unauthorized", "switch.vlan.2.port.10.mode=exclude"]
+        igmp = ["switch.vlan.2.igmp_fastleave=true", "switch.vlan.2.igmp_querier_status=true", "switch.vlan.2.igmp_querier=192.0.2.30",
+                "switch.vlan.2.igmp_maxresponse=10", "switch.vlan.2.igmp_groupmembership=260", "switch.vlan.2.igmp_mroute_port.1=9"]
+        self.push(*(base + on + igmp), vlans=(1, 30))
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        self.assertIn("switchport voice vlan 30", self.lines(g + "5"))
+        self.assertIn("switchport mode access", self.lines(g + "5"))
+        self.assertNotIn("spanning-tree portfast", self.lines(g + "5"))
+        self.assertIn("no lldp med-tlv-select network-policy", self.lines(g + "6"))
+        self.assertIn("service-policy output unifi-egress-port7", self.lines(g + "7"))
+        self.assertIn("shape average 5000000", self.sw.secs["policy-map unifi-egress-port7"])
+        self.assertNotIn("no keepalive", self.lines(g + "8"))
+        self.assertEqual(len([l for l in self.lines(g + "9") if "security mac-address" in l]), 4)      # 2 MACs x 2 VLANs
+        self.assertFalse([l for l in self.lines(te) if "security" in l])                               # never on the uplink
+        for l in ("ip igmp snooping querier", "no ip igmp snooping vlan 1 querier", "ip igmp snooping vlan 30 immediate-leave",
+                  "ip igmp snooping vlan 30 querier query-interval 125", "ip igmp snooping vlan 30 mrouter interface Gi1/0/9"):
+            self.assertIn(l, self.sw.top)
+
+        # 802.1X without `aaa new-model`: the agent does not turn that on by itself, and does not claim it is done
+        self.push(*(base + on + dot1x), vlans=(1, 30))
+        self.assertIn("aaa new-model", self.a.sync_error)
+        self.assertNotEqual(self.ctl.seen[-1]["cfgversion"], self.ctl.version)
+        self.assertEqual(self.ctl.seen[-1]["port_table"][9]["dot1x_mode"], "force_auth")
+        self.sw.top.append("aaa new-model")
+        self.a.pending["next"] = 0
+        self.sw.sessions["Gi1/0/10"] = "0200.0000.0001"
+        self.a.cycle()
+        self.a.slow_t = 0
+        self.a.cycle()
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        self.assertIn("mab", self.lines(g + "10"))
+        self.assertIn("authentication event fail action authorize vlan 30", self.lines(g + "10"))
+        self.assertIn("key hunter2", self.sw.secs["radius server unifi-1"])
+        rows = self.ctl.seen[-1]["port_table"]
+        self.assertEqual([(rows[n]["dot1x_mode"], rows[n]["dot1x_status"]) for n in (0, 9, 10, 11)], [
+            ("force_auth", "authorized"), ("mac_based", "authorized"), ("auto", "unauthorized"), ("force_unauth", "unauthorized")])
+
+        # another rate, one MAC fewer, one method changed
+        self.push(*(base + [x for x in on if "mac.2" not in x and "egress" not in x] + dot1x[:7] + [
+            "switch.port.7.egress_rate_limit_kbps=9000", "switch.port.10.dot1x.mode=multi_host"]), vlans=(1, 30))
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        self.assertIn("shape average 9000000", self.sw.secs["policy-map unifi-egress-port7"])
+        self.assertNotIn("mab", self.lines(g + "10"))
+        self.assertEqual(len([l for l in self.lines(g + "9") if "security mac-address" in l]), 2)
+
+        self.push(*base, vlans=(1, 30))
+        self.assertEqual((self.a.steps, self.a.sync_error, self.sw.secs), ([], None, {}))
+        for n in self.sw.names:
+            self.assertFalse([l for l in self.lines(n) if re.search("security|authentication|dot1x|voice|policy|lldp", l)], n)
+
+    def test_every_port_alone(self):
+        """Each setting on each port by itself changes that port and no other, and comes back."""
+        self.adopt(controller.system_cfg(vlans=(1, 30)))
+        names = self.a.ports
+        running, brief = self.sw.execute("show running-config"), self.sw.execute("show vlan brief")
+        keep = self.sw.execute("show interfaces | include line protocol|Keepalive")
+        h = translate.have(running.replace("\r", ""), brief.replace("\r", ""), keep)
+        settings = {"name=Desk": "description Desk", "status=disabled": "shutdown", "poe=shutdown": "power inline never",
+                    "isolation=enabled": "switchport protected", "stp.bpdu_guard=enabled": "spanning-tree bpduguard enable",
+                    "stp.port_mode=disabled": "spanning-tree bpdufilter enable", "egress_rate_limit_kbps=9000": "service-policy output unifi-egress-port%d",
+                    "lldpmed.opmode=disabled": "no lldp med-tlv-select location", "pvid=30": "switchport access vlan 30",
+                    "stormctrl.status=enabled\nswitch.port.%d.stormctrl.type=level\nswitch.port.%d.stormctrl.bcast=10": "storm-control broadcast level 10",
+                    "autoneg=disabled\nswitch.port.%d.speed=100": "speed 100",
+                    "port-security=enabled\nswitch.port.%d.port-security.mac.1=02:00:00:00:00:01": "switchport port-security"}
+        for n, name in enumerate(names, 1):
+            for change, line in settings.items():
+                if ("poe" in change or "speed" in change) and n > 48:
+                    continue
+                extra_lines = ("switch.port.%d." % n + change).replace("%d", str(n))
+                w = translate.want(controller.system_cfg(vlans=(1, 30), extra=extra_lines), names, names[:48])
+                steps = translate.plan(w, h, {})
+                self.assertEqual(set(s["where"] for s in steps) - set(["switch"]), set([name]), change)
+                self.assertIn(" " + line.replace("%d", str(n)), [l for s in steps for l in s["lines"]], change)
+
+    def test_radius_key_stays_out_of_sight(self):
+        self.sw.top.append("aaa new-model")
+        self.adopt(controller.system_cfg(extra="switch.dot1x.status=enabled\nswitch.radius.auth.1.ip=192.0.2.9\n"
+                                         "switch.radius.auth.1.secret=hunter2"), apply=False)
+        self.assertIn("hunter2", json.dumps(self.a.steps))
+        self.assertNotIn("hunter2", json.dumps(self.a.status()))
+        self.sw.refuse.add("key 0 hunter2")
+        self.a.job_settings({"apply": True})
+        self.assertNotIn("hunter2", json.dumps(self.a.status()) + json.dumps(self.a.payload()))
+        self.assertTrue(self.a.sync_error)
+
+    def test_hidden_radius_key(self):
+        self.assertEqual(extra.clear_key(["7", "0822455D0A16"]), "cisco")
+        self.assertEqual((extra.clear_key(["abc"]), extra.clear_key(["6", "xyz"])), ("abc", None))
+
+    def test_same_config_sends_nothing(self):
+        self.adopt()
+        sent = len(self.sw.sent)
+        self.push()
+        self.assertEqual(len(self.sw.sent), sent)
+
+    def test_protected_routed_and_foreign_things_stay(self):
+        self.sw.ifs["GigabitEthernet1/0/48"] += ["switchport access vlan 99", "switchport mode access"]
+        self.sw.ifs["GigabitEthernet1/0/47"] += ["no switchport", "ip address 10.0.0.1 255.255.255.0"]
+        self.sw.vlans[99] = "MGMT"
+        before = [list(self.lines("GigabitEthernet1/0/%d" % n)) for n in (47, 48)]
+        self.adopt(protected=["Gi1/0/48"])
+        self.push("switch.port.48.status=disabled", "switch.port.48.poe=shutdown")
+        self.assertEqual([self.lines("GigabitEthernet1/0/%d" % n) for n in (47, 48)], before)
+        self.assertIn(99, self.sw.vlans)
+        self.a.command({"cmd": "power-cycle", "port": 48})
+        self.assertEqual(self.lines("GigabitEthernet1/0/48"), before[1])
+
+    def test_uplink_is_not_shut(self):
+        self.adopt(uplink="Te1/1/4")
+        self.push("switch.port.52.status=disabled")
+        self.assertNotIn("shutdown", self.lines("TenGigabitEthernet1/1/4"))
+
+    def test_refused_line_is_not_reported_as_applied(self):
+        self.adopt()
+        done = self.ctl.version
+        self.sw.refuse.add("switchport protected")
+        self.push("switch.port.7.isolation=enabled", "switch.port.8.isolation=enabled")
+        self.a.cycle()
+        d = self.ctl.seen[-1]
+        self.assertEqual(d["cfgversion"], done)
+        self.assertIn("isolated", d["commit_errors"])
+        sent = len(self.sw.sent)
+        self.a.cycle()
+        self.assertEqual(len(self.sw.sent), sent)               # waits before it tries again
+        self.sw.refuse.clear()
+        self.a.pending["next"] = 0
+        self.a.cycle()
+        self.a.cycle()
+        self.assertEqual(self.ctl.seen[-1]["cfgversion"], self.ctl.version)
+
+    def test_stp_mode(self):
+        self.sw.top[:] = ["hostname Switch", "spanning-tree mode pvst"]
+        self.adopt()
+        self.assertIn("spanning-tree mode rapid-pvst", self.sw.top)
+        self.sw.top[:] = ["hostname Switch", "spanning-tree mode mst"]
+        self.a.sync()
+        self.assertIn("spanning-tree mode mst", self.sw.top)
+
+    def test_drift_is_put_back(self):
+        self.adopt()
+        self.sw.configure(["interface Gi1/0/5", " shutdown"])
+        self.a.drift_t = 0
+        self.a.cycle()
+        self.assertNotIn("shutdown", self.lines("GigabitEthernet1/0/5"))
+
+    def test_power_cycle_and_recovery(self):
+        self.adopt()
+        self.sw.sent[:] = []
+        self.ctl.once.append({"_type": "cmd", "cmd": "power-cycle", "port": 2})
+        self.a.cycle()
+        self.assertEqual([l.strip() for l in self.sw.sent if "power" in l], ["power inline never", "power inline auto"])
+        self.sw.errdis["GigabitEthernet1/0/3"] = "bpduguard"
+        self.a.slow_t = 0
+        self.a.cycle()
+        self.assertEqual(self.ctl.seen[-1]["port_table"][2]["error_disabled_reason"], 2)
+        self.a.command({"cmd": "port-recovery", "port": 3})
+        self.assertEqual(self.sw.errdis, {})
+
+    def test_commands_do_nothing_in_dry_run(self):
+        self.adopt(apply=False)
+        for c in ({"cmd": "power-cycle", "port": 2}, {"cmd": "port-recovery", "port": 3}, {"cmd": "block-sta", "mac": "02:00:00:00:00:09"}):
+            self.a.command(c)
+        self.a.restart()
+        self.assertEqual(self.sw.sent, [])
+
+    def test_blocked_client(self):
+        self.adopt()
+        self.ctl.once.append({"_type": "cmd", "cmd": "block-sta", "mac": "02:00:00:00:00:09"})
+        self.a.cycle()
+        line = "mac address-table static 0200.0000.0009 vlan 1 drop"
+        self.assertIn(line, self.sw.top)
+        self.ctl.once.append({"_type": "cmd", "cmd": "unblock-sta", "mac": "02:00:00:00:00:09"})
+        self.a.cycle()
+        self.assertNotIn(line, self.sw.top)
+
+    def test_broken_input(self):
+        self.adopt()
+        sent = len(self.sw.sent)
+        self.ctl.push(u"nothing=here\n")
+        self.a.cycle()
+        self.assertEqual(len(self.sw.sent), sent)
+        self.assertRaises(ios.IosError, self.a.ios.configure, ["hostname a\nreload"])
+        wide = [r for l in translate._allowed(range(1, 4094, 2)) for r in [len(l)]]
+        self.assertLess(max(wide), 240)
+
+
+class Dashboard(Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.a.cfg.update(web_port=0, web_password=agent.hash_password("correct horse"))
+        self.server = web.start(self.a, "127.0.0.1")
+        self.cookie = ""
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        Base.tearDown(self)
+
+    def call(self, path, body=None, header="1"):
+        c = HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        h = {"Cookie": self.cookie}
+        if header:
+            h["X-Agent"] = header
+        c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), h)
+        r = c.getresponse()
+        raw = r.read()
+        m = re.match(r"(agent=\w+)", r.getheader("Set-Cookie") or "")
+        if m:
+            self.cookie = m.group(1)
+        c.close()
+        return r.status, raw
+
+    def test_login_and_settings(self):
+        self.a.cycle()
+        self.assertEqual(self.call("/api/status")[0], 401)
+        self.assertEqual(self.call("/api/settings", {"apply": True})[0], 401)
+        self.assertEqual(self.call("/api/login", {"password": "wrong"})[0], 401)
+        self.assertEqual(self.call("/api/login", {"password": "correct horse"})[0], 200)
+        status, raw = self.call("/api/status")
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"authkey", raw)
+        self.assertNotIn(self.a.cfg["web_password"].encode(), raw)
+        self.assertEqual(self.call("/api/settings", {"apply": True}, header=None)[0], 403)
+        for bad in ({"inform_url": "ftp://x"}, {"report_ip": "999.1.1.1"}, {"mac": "01:00:00:00:00:00"}, {"uplink": "Gi9/9/9"},
+                    {"ports": "x"}, {"web_password": "x"}, {"apply": "yes"}):
+            self.assertEqual(self.call("/api/settings", bad)[0], 400, bad)
+        self.assertEqual(self.call("/api/settings", {"uplink": "Te1/1/4", "protected": ["Gi1/0/48"]})[0], 200)
+        self.a.cycle()
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", ["Gi1/0/48"]))
+        for path in ("/", "/ui.js", "/ui.css"):
+            self.assertEqual(self.call(path)[0], 200)
+        for path in ("/state/state.json", "/../state/state.json", "/agent.py"):
+            self.assertEqual(self.call(path)[0], 404)
+
+    def test_too_many_wrong_passwords(self):
+        self.assertEqual([self.call("/api/login", {"password": "x"})[0] for _ in range(11)][-1], 429)
+
+
+if __name__ == "__main__":
+    unittest.main()

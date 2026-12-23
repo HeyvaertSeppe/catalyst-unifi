@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catalyst to UniFi</title>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <h1>Catalyst to UniFi</h1>
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <button class="primary">Sign in</button>
+    <p id="login-msg" role="alert"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div>
+      <h1 id="title">Catalyst</h1>
+      <p id="subtitle"></p>
+    </div>
+    <div class="right">
+      <p id="contact"></p>
+      <button id="logout" class="quiet">Sign out</button>
+    </div>
+  </header>
+
+  <p id="alert" role="alert" hidden></p>
+
+  <section id="face-wrap" aria-label="Ports">
+    <div class="scroll"><div id="face"></div></div>
+    <ul id="legend">
+      <li><i class="s10000"></i>10 Gb</li><li><i class="s1000"></i>1 Gb</li><li><i class="s100"></i>100 Mb or less</li>
+      <li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Giving PoE power</li>
+    </ul>
+    <div id="port" hidden></div>
+  </section>
+
+  <section id="numbers" aria-label="Switch"></section>
+
+  <div class="cols">
+    <section>
+      <h2>Adoption</h2>
+      <p id="adopt-text"></p>
+      <form id="adopt-form">
+        <label for="inform_url">Inform URL</label>
+        <input id="inform_url" inputmode="url" placeholder="http://192.168.1.10:8080/inform">
+        <label for="report_ip">Address shown in UniFi</label>
+        <input id="report_ip" placeholder="chosen automatically">
+        <p class="hint" id="ip-hint"></p>
+        <label for="mac">MAC address in UniFi</label>
+        <input id="mac">
+        <div class="row"><button class="primary">Save</button>
+        <button type="button" id="reset" class="danger">Reset adoption</button></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>Who configures the switch</h2>
+      <label class="switch"><input type="checkbox" id="apply"> <span>Let UniFi configure this switch</span></label>
+      <p class="hint">While this is off, the switch is only shown in UniFi and nothing is changed on it.</p>
+      <label class="switch"><input type="checkbox" id="save"> <span>Save to the startup config after each change</span></label>
+      <label class="switch"><input type="checkbox" id="allow_restart"> <span>Let UniFi restart the switch</span></label>
+      <form id="ports-form">
+        <label for="uplink">Uplink port</label>
+        <select id="uplink"></select>
+        <p class="hint">Never shut down, and the only port trusted for DHCP snooping.</p>
+        <label for="protected">Protected ports</label>
+        <input id="protected" placeholder="Gi1/0/48">
+        <p class="hint">UniFi can never change these. Put the port that carries the management cable here.</p>
+        <label for="ports">Ports to show</label>
+        <input id="ports" placeholder="all ports of the first switch">
+        <div class="row"><button class="primary">Save</button></div>
+      </form>
+    </section>
+  </div>
+
+  <section>
+    <h2 id="plan-title">Changes</h2>
+    <p id="plan-text"></p>
+    <ul id="notes"></ul>
+    <div id="plan"></div>
+    <div class="row"><button id="sync">Compare again</button><button id="save-now">Save to startup config now</button></div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <pre id="log" tabindex="0"></pre>
+  </section>
+
+  <section>
+    <h2>Dashboard password</h2>
+    <form id="pw-form" class="narrow">
+      <label for="old">Current password</label><input id="old" type="password" autocomplete="current-password" required>
+      <label for="new">New password</label><input id="new" type="password" autocomplete="new-password" minlength="10" required>
+      <div class="row"><button>Change password</button></div>
+    </form>
+  </section>
+</div>
+<p id="toast" role="status"></p>
+<script src="/ui.js"></script>
+</body>
+</html>

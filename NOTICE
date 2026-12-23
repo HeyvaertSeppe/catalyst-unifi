@@ -1,0 +1,13 @@
+Catalyst to UniFi. Everything in this folder is under the GNU General Public License, version 3 (LICENSE).
+
+dragoman (https://github.com/wmcparla/dragoman), GPL-3.0
+    The inform packet layout, the lifecycle rules (adoption over inform, when a cfgversion is reported, replayed
+    answers), the meaning of the controller's system_cfg keys and the shape of a switch's report follow its docs and
+    code (docs/protocol.md, agent/), as of commit 6ba5ba9. The code here is written anew for Python 2.7 and Guest Shell.
+    dragoman in turn credits disunified and unifi-emu (both MIT); see its NOTICE.
+
+unifi-gateway (https://github.com/amd989/unifi-gateway), MIT
+    Read for comparison. It emulates a gateway, not a switch; nothing is taken from it.
+
+UniFi is a trademark of Ubiquiti Inc.; Cisco, Catalyst and IOS are trademarks of Cisco Systems, Inc. This project is
+not made, endorsed or supported by either.

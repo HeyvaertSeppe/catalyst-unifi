@@ -1,0 +1,46 @@
+! Catalyst 3650: what IOS needs to run the agent. Read README.md first; change every <...>.
+! Paste block by block. Nothing here changes your switching.
+
+! 1. The management port. Guest Shell reaches the network only through it (Mgmt-vrf).
+configure terminal
+interface GigabitEthernet0/0
+ vrf forwarding Mgmt-vrf
+ ip address <address-of-the-switch> <mask>
+ no shutdown
+exit
+ip route vrf Mgmt-vrf 0.0.0.0 0.0.0.0 <gateway>
+lldp run
+iox
+end
+
+! 2. Wait until `show iox-service` says IOx is running, then turn on Guest Shell.
+guestshell enable
+
+! 3. Copy unifi3650.tar to flash (USB stick shown; scp: or tftp: work too) and unpack it.
+copy usbflash0:unifi3650.tar flash:unifi3650.tar
+archive tar /xtract flash:unifi3650.tar flash:unifi3650
+
+! 4. The password of the dashboard, the controller, and a check. Stop here if the check reports a failure.
+guestshell run python /flash/unifi3650/agent/ctl.py password
+guestshell run python /flash/unifi3650/agent/ctl.py inform http://<address-of-the-controller>:8080/inform
+guestshell run python /flash/unifi3650/agent/ctl.py check
+
+! 5. Start the agent, now and after every reload or crash.
+configure terminal
+event manager applet unifi-agent authorization bypass
+ event timer watchdog time 120 maxrun 100
+ action 1.0 cli command "enable"
+ action 2.0 cli command "guestshell run python /flash/unifi3650/agent/boot.py"
+end
+write memory
+
+! The dashboard is at http://<address-of-the-switch>:8880 within two minutes.
+
+! To take it all away again (your switching settings stay as they are at that moment):
+!   configure terminal
+!   no event manager applet unifi-agent
+!   end
+!   guestshell run python /flash/unifi3650/agent/ctl.py stop
+!   delete /recursive /force flash:unifi3650
+!   guestshell destroy
+!   write memory
