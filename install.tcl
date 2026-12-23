@@ -1,5 +1,6 @@
 # Installs the agent on a Catalyst 3650, from the switch's own prompt (enable mode):
 #     tclsh usbflash0:install.tcl
+# IOS contains Tcl 8.3.4: no eq, ne, dict or {*}. Test with that version.
 # Safe to run again; that is also how you update. It changes no switching settings.
 
 proc say {text} { puts "== $text" }
@@ -9,7 +10,7 @@ proc stop {text} { puts "\n!! $text"; error "installation stopped" }
 proc install {} {
     set here ""
     foreach d {usbflash0: usbflash1: flash:} { if {[file exists "${d}unifi3650.tar"]} { set here $d; break } }
-    if {$here eq ""} { stop "unifi3650.tar is not on the USB stick (usbflash0:) or in flash:" }
+    if {[string equal $here ""]} { stop "unifi3650.tar is not on the USB stick (usbflash0:) or in flash:" }
 
     say "Backup of the running configuration: flash:before-unifi.cfg"
     if {![file exists "flash:before-unifi.cfg"]} { run "show running-config | redirect flash:before-unifi.cfg" }
@@ -68,4 +69,4 @@ proc install {} {
     puts "To keep this after a reload, type:  write memory"
 }
 
-if {[catch {install} problem]} { if {$problem ne "installation stopped"} { puts "\n!! $problem" } }
+if {[catch {install} problem]} { if {![string equal $problem "installation stopped"]} { puts "\n!! $problem" } }

@@ -100,7 +100,7 @@ plan and turn applying on.
 ## Development
 
     tests/run.sh python2.7 python3      # Guest Shell has Python 2.7
-    tclsh tests/install_test.tcl
+    tclsh tests/install_test.tcl         # IOS has Tcl 8.3.4: run it with that version too
     ./build.sh                          # makes dist/ again
     python3 tests/demo.py               # dashboard on http://127.0.0.1:8880, password demo-demo, no hardware needed
 

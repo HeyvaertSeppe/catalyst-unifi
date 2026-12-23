@@ -3,8 +3,8 @@ set log {}; array set state {iox 0 gs 0 ip 0 cfg 0 tries 0}
 rename exec real_exec; rename after real_after; rename file real_file; rename puts real_puts
 proc after {ms} {}
 proc puts {args} { append ::shown [lindex $args end] "\n" }
-proc file {op name} { if {$name eq "usbflash0:unifi3650.tar"} { return 1 }; if {[string match *config.json $name]} { return $::state(cfg) }; return 0 }
-proc ios_config {args} { lappend ::log "conf: [join $args { / }]"; if {[lindex $args 0] eq "iox"} { set ::state(iox) 1 } }
+proc file {op name} { if {[string equal $name "usbflash0:unifi3650.tar"]} { return 1 }; if {[string match *config.json $name]} { return $::state(cfg) }; return 0 }
+proc ios_config {args} { lappend ::log "conf: [join $args { / }]"; if {[string equal [lindex $args 0] iox]} { set ::state(iox) 1 } }
 proc exec {cmd} {
     lappend ::log $cmd
     switch -glob -- $cmd {
@@ -19,7 +19,7 @@ proc exec {cmd} {
     return ""
 }
 proc expect {what ok} { if {!$ok} { real_puts "FAIL $what\n$::shown\n[join $::log \n]"; exit 1 } }
-set dir [real_file dirname [real_file dirname [real_file normalize [info script]]]]
+set dir [real_file dirname [real_file dirname [info script]]]
 
 set check "IOS access: ok, WS-C3650"; set shown ""
 source $dir/install.tcl
