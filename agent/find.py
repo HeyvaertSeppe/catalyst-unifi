@@ -12,7 +12,7 @@ def answers(host, timeout=2):
     try:
         conn.request("GET", "/status")
         meta = json.loads(conn.getresponse().read(4096).decode("utf-8")).get("meta", {})
-        return bool(meta.get("server_version"))
+        return meta.get("rc") == "ok" and bool(meta.get("uuid") or meta.get("server_version"))
     except Exception:       # whatever else listens there is not a controller
         return False
     finally:

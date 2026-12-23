@@ -158,6 +158,23 @@ class Auto(Base):
         self.a.cycle()
         self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", []))
 
+    def test_what_counts_as_a_controller(self):
+        answers = {b'{"meta":{"rc":"ok","uuid":"7907cc38-eaa6-4e0d-b528-f60772a90cab"},"data":[]}': True,   # 10.6.111
+                   b'{"status":"ok"}': False, b'<html>': False, b'[]': False}
+
+        class Conn(object):
+            def __init__(self, *a, **k): pass
+            def request(self, *a): pass
+            def getresponse(self): return self
+            def read(self, n): return Conn.body
+            def close(self): pass
+        old, find.inform.httplib.HTTPConnection = find.inform.httplib.HTTPConnection, Conn
+        try:
+            for Conn.body, yes in answers.items():
+                self.assertEqual(find.answers("x"), yes, Conn.body)
+        finally:
+            find.inform.httplib.HTTPConnection = old
+
     def test_controller_is_found(self):
         self.a.cfg["inform_url"], old = "", find.controllers
         try:
