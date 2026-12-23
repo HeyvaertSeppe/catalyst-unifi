@@ -1,5 +1,7 @@
 # Catalyst 3650 in UniFi
 
+**You have a Catalyst 2960-X? See [`2960x/`](2960x/README.md).** The rest of this page is about the 3650.
+
 An agent that runs **on the switch itself**, in IOS-XE's Guest Shell. It makes a Catalyst 3650 appear in UniFi Network as
 a PoE switch, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. A
 dashboard on the switch (port 8880) handles adoption and shows what UniFi would change before anything is changed.
