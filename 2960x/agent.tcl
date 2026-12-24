@@ -365,14 +365,15 @@ proc ip? {a} {
     return 1
 }
 proc ip_num {a} { set n 0.0; foreach o [split $a .] { set n [expr {$n * 256.0 + $o}] }; return $n }
+# The Tcl of IOS has no fmod, floor, pow and the like; only int, double, round, abs, rand and srand.
 proc num_ip {n} {
     set out {}
-    foreach i {1 2 3 4} { set q [expr {floor($n / 256.0)}]; set out [concat [expr {int($n - $q * 256.0)}] $out]; set n $q }
+    foreach i {1 2 3 4} { set q [expr {double(int($n / 256.0))}]; set out [concat [expr {int($n - $q * 256.0)}] $out]; set n $q }
     return [join $out .]
 }
 proc net {ip mask} { set out {}; foreach a [split $ip .] b [split $mask .] { lappend out [expr {$a & $b}] }; return [join $out .] }
 proc wild {mask} { set out {}; foreach b [split $mask .] { lappend out [expr {255 - $b}] }; return [join $out .] }
-proc bits_mask {n} { return [num_ip [expr {4294967296.0 - pow(2, 32 - $n)}]] }
+proc bits_mask {n} { set b 1.0; for {set i $n} {$i < 32} {incr i} { set b [expr {$b * 2.0}] }; return [num_ip [expr {4294967296.0 - $b}]] }
 # "192.168.20.1/24" in the words of an access list; empty when it is not an address
 proc side {cidr} {
     if {[lsearch {any 0.0.0.0/0} $cidr] >= 0} { return any }
@@ -1441,7 +1442,7 @@ proc nonce {} {
     incr NONCE
     set sum 0.0
     foreach k [array names IF *b] { if {[regexp {^[0-9]+$} $IF($k)]} { set sum [expr {$sum + double("$IF($k).0")}] } }
-    set sum [expr {int(fmod($sum, 2147483647.0))}]
+    set sum [expr {int($sum - double(int($sum / 2147483647.0)) * 2147483647.0)}]
     return [binary format I4 [aes_block $gcm(w) [clock seconds] [clock clicks] $NONCE [expr {$sum ^ int(rand() * 2147483647)}]]]
 }
 proc post {url data} {
@@ -1694,7 +1695,7 @@ proc console {words} {
         restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; puts "Done." }
         test { crypto_init; set t [clock seconds]; gcm_key 00112233445566778899aabbccddeeff
             set k [clock seconds]; read_ports; set r [clock seconds]
-            set text [payload]; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $text
+            set text [payload]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $text
             puts "key [expr {$k - $t}] s, reading the ports [expr {$r - $k}] s, one report of [string length $text] bytes [expr {[clock seconds] - $r}] s" }
         default { usage }
     }
