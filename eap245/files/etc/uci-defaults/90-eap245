@@ -1,0 +1,26 @@
+#!/bin/sh
+# First start: this is an access point, not a router. Address by DHCP on the cable, no DHCP server of its own, and every VLAN of the
+# cable reaches the Wi-Fi.
+. /lib/functions.sh
+
+port=eth0
+for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p' | sort -r); do uci -q delete "network.$s"; done
+for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch$/\1/p'); do
+	# EAP245 v3 has a switch between its two sockets and the processor. Without VLAN tables it passes tags as they are.
+	uci set "network.$s.enable_vlan=0"
+done
+for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+	[ "$(uci -q get "network.$s.name")" = br-lan ] || continue
+	uci -q delete "network.$s.ports"
+	uci add_list "network.$s.ports=$port"
+done
+uci set network.lan.proto=dhcp
+for k in ipaddr netmask ip6assign; do uci -q delete network.lan.$k; done
+uci commit network
+
+uci -q set dhcp.lan.ignore=1 && uci commit dhcp
+uci set system.@system[0].hostname=EAP245; uci commit system
+for s in dnsmasq odhcpd firewall usteer; do [ -x /etc/init.d/$s ] && /etc/init.d/$s disable; done
+/etc/init.d/eap245 enable
+/etc/init.d/unifi-openwrt enable
+exit 0

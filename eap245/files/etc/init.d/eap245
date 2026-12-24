@@ -1,0 +1,25 @@
+#!/bin/sh /etc/rc.common
+# OpenWrt describes the radios once their drivers are up. Then, once: radios on, OpenWrt's own open network "OpenWrt" away.
+START=98
+
+boot() {
+	[ -e /etc/eap245-radios ] && return 0
+	(
+		for i in $(seq 60); do
+			uci -q get wireless.radio1 >/dev/null && break
+			sleep 2
+		done
+		uci -q get wireless.radio0 >/dev/null || exit 0
+		for r in radio0 radio1; do
+			uci -q get wireless.$r >/dev/null || continue
+			uci -q delete wireless.default_$r
+			uci set wireless.$r.disabled=0
+			uci -q get wireless.$r.country >/dev/null || uci set wireless.$r.country=BE
+		done
+		uci commit wireless
+		touch /etc/eap245-radios
+		wifi reload
+		/etc/init.d/unifi-openwrt restart
+	) &
+}
+start() { boot; }
