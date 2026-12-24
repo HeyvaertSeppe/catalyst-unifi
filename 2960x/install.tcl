@@ -51,20 +51,26 @@ proc install {} {
     if {![string equal $a $old]} {
         # what was chosen before belongs to the former controller, except the uplink
         set up ""; regexp {uplink=([A-Za-z0-9/]+)} $text x up; set n 0; regexp {reset=([0-9]+)} $text x n
-        set f [open flash:unifi2960x.set w]; puts $f "apply=off\ninform=http://$a:8080/inform\nuplink=$up\nreset=[expr {[string equal $old ""] ? $n : $n + 1}]\nrestart=off"; close $f
+        set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=http://$a:8080/inform\nuplink=$up\nreset=[expr {[string equal $old ""] ? $n : $n + 1}]\nrestart=off"; close $f
     }
 
     puts "\n4. How fast this switch does UniFi's encryption (this takes some seconds)"
     set ::argv test; set ::words {}
     if {[catch {uplevel #0 {source flash:unifi2960x.tcl}} e]} { stop "the agent does not run on this IOS: $e" }
 
-    puts "\n5. Starting it, now and after every restart of the switch"
+    puts "\n5. A backup of the present configuration"
+    set ::NORUN 1
+    if {[catch {uplevel #0 {source flash:unifi2960x.tcl}; backup} b]} { stop "no backup: $b" }
+    puts "   flash:$b"
+
+    puts "\n6. Starting it, now and after every restart of the switch"
     ios_config "event manager applet unifi2960x" "event timer watchdog time 300 maxrun 900" \
         "action 1.0 cli command \"enable\"" "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""
     ios_config "alias exec unifi tclsh flash:unifi2960x.tcl"
     if {[string first "event manager applet unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take the applet. Look at: show event manager version" }
     if {[string match -nocase y* [ask "\nKeep this after a restart (write memory)? (y/n) "]]} { exec "write memory" }
     puts "\nDone. Within five minutes this switch appears in UniFi: press Adopt there."
-    puts "Then type 'unifi plan' here to see what UniFi would change, and 'unifi apply on' to allow it."
+    puts "Then let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
+    puts "Until UniFi has exactly the same settings, nothing changes on the switch. To see how far it is: unifi plan"
 }
 if {[catch {install} problem]} { if {![string equal $problem "installation stopped"]} { puts "\n!! $problem" } }

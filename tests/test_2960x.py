@@ -2,6 +2,7 @@
 TCLSH=<path> picks the interpreter; IOS has Tcl 8.3.4, so run it with that one as well (see README)."""
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -348,7 +349,7 @@ class Agent2960(unittest.TestCase):
         for x in "ab":
             f = self.d + "/unifi2960x." + x
             if os.path.exists(f):
-                text = open(f).read().replace("ver=2.0", "ver=1.0")
+                text = re.sub("ver=[0-9.]+", "ver=1.0", open(f).read())
                 open(f, "w").write(text)
         n = len(self.c.seen)
         self.run_agent(2)
@@ -402,6 +403,77 @@ class Agent2960(unittest.TestCase):
         self.assertEqual([l for l in self.lines(7) if "mac-address" in l], ["switchport port-security mac-address 0011.2233.4408"])
         self.assertFalse([l for l in self.lines(5) + self.lines(6) if l.startswith(("flow", "no lldp", "srr"))])
         self.assertFalse([l for l in self.f.top if "querier" in l and not l.startswith("no ")])
+
+    def take_over(self, name, vlans, taken):
+        data = os.path.join(ROOT, "tests", "data")
+        self.f.load(open(os.path.join(data, name)).read(), vlans)
+        self.set("auto")
+        self.config("", (1, 20))
+        before = json.dumps(self.f.ifs)
+        self.run_agent()
+        self.assertEqual(self.f.sent, [], self.f.logged)
+        mine = self.c.seen[-1]["sys_stats"]["ios_import"]
+        self.assertEqual(mine["state"], "auto")
+        self.assertIn("are not those of the switch yet", mine["left"])
+        # what a real UniFi 10.6 sent after unifi-import.js had made its settings out of this
+        cfg = open(os.path.join(data, taken)).read()
+        self.c.push(cfg)
+        self.run_agent()
+        self.assertEqual(self.c.seen[-1]["sys_stats"]["ios_import"], {"agent": mine["agent"], "state": "on", "left": ""}, self.f.logged)
+        self.assertEqual(json.dumps(self.f.ifs), before)
+        self.assertNotIn("commit_errors", self.c.seen[-1])
+        copy = [f for f in os.listdir(self.d) if re.match(r"before-unifi-[0-9-]+\.cfg$", f)]
+        self.assertEqual(len(copy), 1)
+        text = self.read(copy[0])
+        self.assertTrue(text.startswith("version 15.2\n") and text.endswith("\nend\n"), text[:200])
+        return mine, cfg
+
+    def test_takes_over_a_configuration(self):
+        mine, cfg = self.take_over("2960x-48lps.cfg", {1: "default", 2: "thuis", 10: "VLAN0010"}, "unifi-48lps.cfg")
+        self.assertEqual([(g["ports"], g["native"], g.get("tagged"), g.get("edge"), g.get("guard")) for g in mine["groups"]], [
+            ("1-5,7-23", 2, None, 1, 1), ("6", 10, None, 1, 1), ("24-47", 1, None, None, 1), ("48", 1, "1-2,10", None, None), ("49-52", 1, None, None, None)])
+        self.assertEqual((mine["host"], mine["uplink"], mine["vlans"]), ("c2960x", 48, {"1": "default", "2": "thuis", "10": "VLAN0010"}))
+        for l in ("ip routing", "ip route 0.0.0.0 0.0.0.0 192.168.2.1", "ip route 0.0.0.0 0.0.0.0 10.1.1.1"):
+            self.assertIn(l, self.f.top)
+        # from here on it is UniFi's: a change arrives, at that port only
+        rows = dict(re.findall(r"switch\.vlan\.(\d+)\.id=(\d+)", cfg))
+        for i, v in rows.items():
+            cfg = re.sub(r"(?m)^switch\.vlan\.%s\.port\.3\.mode=.*\n" % i, "", cfg) + "switch.vlan.%s.port.3.mode=%s\n" % (i, "untagged" if v == "10" else "")
+        cfg = re.sub(r"(?m)^switch\.port\.3\.pvid=.*\n", "", cfg)
+        before = dict((n, list(l)) for n, l in self.f.ifs.items())
+        self.c.push(cfg)
+        self.run_agent()
+        self.assertIn("switchport access vlan 10", self.lines(3))
+        self.assertEqual([n for n in before if before[n] != self.f.ifs[n]], ["GigabitEthernet1/0/3"])
+        # adopted anew: it waits again
+        self.run_agent(words=("apply", "auto"))
+        self.config("", (1, 20))
+        n = len(self.f.sent)
+        self.run_agent()
+        self.assertEqual(self.f.sent[n:], [])
+
+    def test_takes_over_a_mixed_configuration(self):
+        mine, _ = self.take_over("2960x-mixed.cfg", {1: "default", 20: "Kantoor", 30: "Gasten", 40: "telefoon", 999: "dood"}, "unifi-mixed.cfg")
+        g = dict((x["ports"], x) for x in mine["groups"])
+        self.assertEqual(g["20-21"], {"ports": "20-21", "native": 1, "tagged": "1,20,30", "lag": 5})
+        self.assertEqual(g["1"]["voice"], 40)
+        self.assertEqual(g["7"], {"ports": "7", "native": 1, "isolated": 1, "bcast": 10, "mcast": 5, "storm": "level"})
+        self.assertIn("channel-group 5 mode active", self.lines(20))
+
+    def test_a_trunk_by_agreement_counts_as_a_trunk(self):
+        self.f.trunks.add("Gi1/0/2")
+        self.f.vlans[20] = "x"
+        self.set("auto")
+        self.config("", (1, 20))
+        self.run_agent()
+        g = [x for x in self.c.seen[-1]["sys_stats"]["ios_import"]["groups"] if x["ports"].startswith("2")]
+        self.assertEqual(g, [{"ports": "2", "native": 1, "tagged": "1-4094"}])
+
+    def test_backup(self):
+        out = self.run_agent(words=("backup",))
+        name = re.search(r"flash:(before-unifi-\S+\.cfg)", out).group(1)
+        self.assertIn("hostname Switch", self.read(name))
+        self.assertIn("default", self.read(name.replace(".cfg", ".vlans")))
 
     def test_locate_and_statistics(self):
         self.config("", (1,))

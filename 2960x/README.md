@@ -5,8 +5,9 @@ UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients
 [routing between VLANs](#let-the-switch-route-between-vlans) there.
 No extra computer, no change to IOS.
 
-> **Status.** A real UniFi Network 10.6.111 controller adopts it, and what was set there arrived: names, VLANs, PoE,
-> networks routed by the switch with their DHCP, routes, ACLs and port limits.
+> **Status.** A real UniFi Network 10.6 controller adopts it, and what was set there arrived: names, VLANs, PoE,
+> networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
+> configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
 > The switch in those tests was **simulated**, with the same old Tcl version that IOS has. Nobody has run this on a real
 > 2960-X yet. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
@@ -18,32 +19,55 @@ No extra computer, no change to IOS.
 
 ## Install
 
-1. **Back up**: `copy running-config flash:before-unifi.cfg`
-2. **Copy the two files** from [`dist/2960x/`](../dist/2960x) (`install.tcl` and `unifi2960x.tcl`) to the USB stick and put it in the
+1. **Copy two files** from [`dist/2960x/`](../dist/2960x), `install.tcl` and `unifi2960x.tcl`, to a USB stick (FAT32) and put it in the
    USB port of the switch. Without a stick, use TFTP:
 
        copy tftp://<your computer>/install.tcl flash:install.tcl
        copy tftp://<your computer>/unifi2960x.tcl flash:unifi2960x.tcl
 
-3. On the console or by SSH, in enable mode (`Switch#`):
+2. **Run the installer.** On the console or by SSH, in enable mode (`Switch#`):
 
        tclsh usbflash0:install.tcl
 
-   (`tclsh flash:install.tcl` after TFTP.) It asks for the controller's address, checks the switch, and sets IOS to start the
-   agent, also after a restart. **It changes none of your ports.**
-4. Wait up to five minutes. In UniFi, open *UniFi Devices* and press **Adopt**.
-5. In UniFi, set up the ports as you want them. Then look on the switch at what would change:
+   (`tclsh flash:install.tcl` after TFTP.) It asks for the controller's address, checks the switch, **makes a backup of the
+   configuration** (`flash:before-unifi-<date>.cfg`) and starts the agent. **It changes none of your ports.**
+3. **Adopt.** Within five minutes the switch is in UniFi, *UniFi Devices*: press **Adopt**.
+4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
+   - Open UniFi Network in the browser of a computer, at its own address (`https://192.168...`, not `unifi.ui.com`).
+   - Press **F12** and choose **Console**.
+   - Copy everything in [`unifi-import.js`](../dist/2960x/unifi-import.js), paste it there and press Enter. (Chrome may want you to type
+     `allow pasting` first.) It shows what it will make in UniFi; press OK.
 
-       unifi plan
+   Some minutes later it says *done*. From then on you manage the switch in UniFi. When all is well: `write memory`
 
-6. If that is right, allow it:
+## Taking over the present settings
 
-       unifi apply on
+It works with any configuration, not only that of an example. The agent reads the running configuration and sends it along with its reports, without
+passwords. The script makes UniFi's settings out of that: missing networks (as *VLAN only*, with the names that the VLANs have on the switch), the name of the
+switch, and all ports. Networks that you have already are recognised by their VLAN number and are not changed.
 
-7. When all is well after a while: `write memory`
+**UniFi changes nothing on the switch until its settings are the same as those of the switch.** The agent compares them itself. While something differs, the
+script and `unifi plan` say what, and the switch goes on as it was. At the moment they are the same, the agent makes one more backup and lets UniFi manage the switch.
 
-> **Read the plan before step 6.** UniFi's settings replace those of the switch on every port but the uplink. A port you set
-> nothing for gets UniFi's default: your default network untagged and all other VLANs tagged.
+| Taken over | Stays on the switch, untouched |
+| --- | --- |
+| VLANs and their names, access and trunk ports, untagged and allowed VLANs, voice VLAN | addresses of the switch (`interface Vlan`), `ip routing`, static routes, helper addresses |
+| description, on/off, PoE off, fixed speed | logins, SSH, web server, certificates, NTP, SNMP, SPAN sessions other than 1 |
+| portfast, BPDU guard, BPDU filter, isolation | access lists and 802.1X of your own (a port with 802.1X of its own is reported as different) |
+| storm control in percent or packets, egress limit, MAC filter on access ports | DHCP snooping, on or off: UniFi has only one setting for the whole site |
+| aggregations, mirror session 1, spanning tree mode and priority, jumbo frames | everything else that UniFi has no setting for |
+
+Good to know:
+
+- A port without `switchport mode` counts as what it is at that moment: a trunk if IOS made it one, else an ordinary port in its VLAN.
+- UniFi keeps no VLAN for a port that is **off**. Choose one again when you turn it on.
+- UniFi gets spanning tree settings for this switch alone (*Settings, Networks, Global Switch Settings*, where it becomes an exception). IGMP snooping is turned on for this switch only
+  if it was off in the whole site.
+- The agent adds `lldp run`, and `errdisable recovery cause bpduguard` if you use BPDU guard: such a port comes back by itself after five minutes.
+- You have it running already with an older version? Install the new one, type `unifi apply auto`, and do step 4. Settings that you made in UniFi for the
+  ports of this switch are replaced by those of the switch.
+- Rather start with UniFi's own settings? Set up the ports there, look at `unifi plan`, and type `unifi apply on`. A port you set nothing for then gets UniFi's
+  default: your default network untagged and all other VLANs tagged.
 
 ## Commands on the switch
 
@@ -51,7 +75,9 @@ No extra computer, no change to IOS.
 | --- | --- |
 | `unifi status` | connected or not, the uplink it found, the latest messages |
 | `unifi plan` | what UniFi would change |
-| `unifi apply on` / `off` | let UniFi configure the switch, or stop that |
+| `unifi apply auto` | take over the settings of the switch: UniFi manages it once it has the same ones |
+| `unifi apply on` / `off` | let UniFi configure the switch now, whatever it has, or stop that |
+| `unifi backup` | copy the configuration to the flash; the installer and `apply` do that too |
 | `unifi uplink Gi1/0/48` | the port towards your network, if it found the wrong one or none |
 | `unifi controller 192.168.1.10` | another controller |
 | `unifi routing on` | make the switch ready to route between VLANs; needs one restart |
@@ -143,7 +169,7 @@ place where a 2960-X runs a program of yours by itself is Tcl, started by the Em
 
 ## How it stays safe
 
-- Nothing is changed until `unifi apply on`. A new controller switches it off again.
+- Nothing is changed until UniFi has the same settings as the switch, or until you type `unifi apply on`. A new controller starts that anew.
 - The **uplink** gets none of UniFi's port settings and is never shut down. It is only made a trunk, so that it carries all your VLANs;
   its untagged VLAN stays what it was. If the controller is gone after that, the change is undone within about a minute.
 - VLANs, aggregations, mirrors, addresses, routes, DHCP pools and access lists that the agent did not make are never removed.
@@ -153,7 +179,7 @@ place where a 2960-X runs a program of yours by itself is Tcl, started by the Em
 
 ## Update
 
-Copy the new `unifi2960x.tcl` to the switch and run `tclsh usbflash0:install.tcl` again, as in steps 2 and 3. The adoption and settings stay.
+Copy the new files to the switch and run `tclsh usbflash0:install.tcl` again, as in steps 1 and 2. The adoption and settings stay.
 
 ## Problems
 
@@ -175,7 +201,8 @@ Copy the new `unifi2960x.tcl` to the switch and run `tclsh usbflash0:install.tcl
     delete /force flash:unifi2960x*
     write memory
 
-To go back to the ports as they were: `configure replace flash:before-unifi.cfg`.
+To go back to the configuration as it was: `dir flash: | include before-unifi`, and then `configure replace flash:before-unifi-<date>.cfg`.
+The VLANs with their names are in the file ending in `.vlans`; IOS does not keep those in the configuration.
 
 ## Security
 

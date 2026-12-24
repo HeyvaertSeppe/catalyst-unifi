@@ -6,7 +6,7 @@
 # Files: flash:unifi2960x.set   what you choose (written by `unifi` only)
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
 
-set VERSION 2.0
+set VERSION 2.1
 set FIRMWARE 7.1.26.15869
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 270
@@ -61,7 +61,7 @@ proc write_file {name text} { set f [open $name w]; puts -nonewline $f $text; cl
 proc load_set {} {
     global SET FLASH
     catch {unset SET}
-    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0}
+    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0}
     foreach l [split [read_file ${FLASH}unifi2960x.set] "\n"] { if {[regexp {^([a-z]+)=(.*)$} $l x k v]} { set SET($k) $v } }
 }
 proc save_set {} {
@@ -72,7 +72,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -177,7 +177,8 @@ proc read_version {} {
     regexp -line {^(\S+) uptime is} $t x SW(host)
     set names {}
     foreach l [split [show "show interfaces status"] "\n"] {
-        if {[regexp {^(Gi|Te)([0-9]+)/0/([0-9]+)\s} $l x k m n]} { lappend names [format "%03d %d %03d %s" $m [string equal $k Te] $n $k$m/0/$n] }
+        if {[regexp {^(Gi|Te)([0-9]+)/0/([0-9]+)\s} $l x k m n]} { lappend names [format "%03d %d %03d %s" $m [string equal $k Te] $n $k$m/0/$n]
+            set SW(trunk,$k$m/0/$n) [regexp {\s(connected|monitoring)\s+trunk\s} $l] }
     }
     set names [lsort $names]
     if {![llength $names]} { error "no ports found in show interfaces status" }
@@ -634,6 +635,7 @@ proc want {} {
     if {[info exists aggr]} { lappend NOTES "ACL rules and isolation: IOS cannot put them on aggregated ports; there they work only for traffic that this switch routes" }
     if {[info exists mixed]} { lappend NOTES "device isolation: on ports with tagged VLANs it works only in networks whose router is this switch" }
     # every member of a channel, and the channel itself, carry the settings of its first port
+    renumber members
     foreach g [array names members] {
         if {[lsearch -exact $UPLINK Po$g] >= 0} { lappend NOTES "aggregation $g holds the uplink and is left alone"; foreach p $members($g) { set W($p,lag) ""; }; continue }
         lappend W(channels) $g; set first [lindex $members($g) 0]
@@ -663,6 +665,24 @@ proc want {} {
     set W(drops) {}
     foreach m $ST(blocked) { foreach v $W(vlans) { lappend W(drops) "[dotted $m] $v" } }
     want_querier c $rows
+}
+# UniFi numbers aggregations in its own way. One that the switch has already, with the same ports, keeps its number.
+proc renumber {name} {
+    upvar $name members; global CH W
+    set used {}
+    foreach g [lsort -integer [array names members]] {
+        set to($g) ""
+        foreach h [array names CH] {
+            set have {}; foreach m $CH($h) { lappend have [lindex $m 0] }
+            if {[string equal [lsort $have] [lsort $members($g)]]} { set to($g) $h; lappend used $h }
+        }
+    }
+    foreach g [lsort -integer [array names members]] {
+        if {[string equal $to($g) ""]} { for {set h $g; set i 0} {[lsearch $used $h] >= 0 && $i < 24} {incr i} { set h [expr {$h % 24 + 1}] }; set to($g) $h; lappend used $h }
+        set new($to($g)) $members($g)
+        foreach p $members($g) { set W($p,lag) $to($g) }
+    }
+    if {[info exists new]} { unset members; array set members [array get new] }
 }
 # Which VLANs this switch asks for their multicast members, and how
 proc want_querier {name rows} {
@@ -697,7 +717,7 @@ proc want_limit {idx p kbps speed} {
 # The running configuration -> H, in the same words
 proc have_port {p lines} {
     global H
-    array set H [list $p,shutdown 0 $p,description "" $p,portfast 0 $p,bpdufilter 0 $p,bpduguard 0 $p,isolated 0 $p,storm {} $p,poe auto $p,lag "" $p,voice "" $p,trust 0 $p,routed 0 $p,keepalive 1 $p,flow off $p,med 1 $p,limit "" $p,secure {} $p,secured 0 $p,dot1x {} $p,acl ""]
+    array set H [list $p,shutdown 0 $p,description "" $p,portfast 0 $p,bpdufilter 0 $p,bpduguard 0 $p,isolated 0 $p,storm {} $p,poe auto $p,lag "" $p,voice "" $p,trust 0 $p,routed 0 $p,keepalive 1 $p,flow off $p,med 1 $p,limit "" $p,secure {} $p,secured 0 $p,dot1x {} $p,acl "" $p,more {}]
     set mode dynamic; set acc 1; set nat 1; set all ""; set sp auto; set du auto; set st {}; set sec {}; set auth {}
     foreach l $lines {
         switch -glob -- $l {
@@ -733,14 +753,17 @@ proc have_port {p lines} {
                 if {[regexp {^storm-control (broadcast|multicast) level (pps )?([0-9.]+)([km]?)} $l x k pps n u]} {
                     set n [expr {$n * [lindex {1 1000 1000000} [lsearch {{} k m} $u]]}]
                     lappend st [list $k [expr {[string equal $pps ""] ? "level" : "pps"}] [format %.0f $n]]
-                }
+                } else { lappend H($p,more) $l }
             }
+            "switchport nonegotiate" - "switchport port-security *" - "lldp med-tlv-select *" - "no ip address" {}
+            default { lappend H($p,more) $l }
         }
     }
     foreach s [lsort $st] { set H($p,storm) [concat $H($p,storm) $s] }
     if {[string equal $mode access]} { set H($p,vlan) "access $acc" } elseif {[string equal $mode trunk]} {
         set H($p,vlan) "trunk $nat [expr {[string equal $all ""] ? "1-4094" : [string equal $all none] ? "" : [ranges [ids $all]]}]"
     } else { set H($p,vlan) "$mode $acc" }
+    set H($p,wide) "trunk $nat [expr {[string equal $all ""] ? "1-4094" : [string equal $all none] ? "" : [ranges [ids $all]]}]"
     set H($p,mode) $mode; set H($p,native) [expr {[string equal $mode trunk] ? $nat : $acc}]
     set H($p,speed) "$sp $du"
     set H($p,macs) [lsort $sec]; if {$H($p,secured)} { set H($p,secure) $H($p,macs) }
@@ -816,9 +839,117 @@ proc have {} {
     }
     set H(snoop) [expr {$H(snoopon) ? [ranges [ids $H(snoop)]] : ""}]
     if {[string equal $H(mode) mst]} { set H(priority) [expr {[info exists H(mstpriority)] ? $H(mstpriority) : 32768}] }
-    foreach l [split [show "show vlan brief"] "\n"] { if {[regexp {^([0-9]+)\s+\S.*\s(active|suspended|act/|sus/)} $l x v]} { lappend H(vlans) $v } }
+    foreach l [split [show "show vlan brief"] "\n"] { if {[regexp {^([0-9]+)\s+\S.*\s(active|suspended|act/|sus/)} $l x v]} { lappend H(vlans) $v; regexp {^[0-9]+\s+(.*\S)\s+(active|suspended|act/|sus/)} $l x H(vlan,$v) } }
     if {![llength $H(vlans)]} { error "show vlan brief lists no VLANs" }
 }
+# --- taking over the settings that the switch has ----------------------------------------------------------------------
+# UniFi never reads a switch's settings back. So the agent describes them in its reports, unifi-import.js makes them in
+# UniFi, and the agent compares. With `unifi apply auto`, UniFi configures the switch from the moment that both are the same.
+proc vlan_of {p} { global H SW; return [expr {[string match dynamic* $H($p,mode)] ? ([info exists SW(trunk,$p)] && $SW(trunk,$p) ? $H($p,wide) : "access [lindex $H($p,vlan) end]") : $H($p,vlan)}] }
+proc take {} {
+    global H SW IF UPLINK POE CH
+    set names {}; catch {unset g}; set order {}
+    foreach p $SW(ports) {
+        if {![info exists H($p,vlan)]} { have_port $p {} }
+        set i $SW(idx,$p); set b {}
+        if {![string equal $H($p,description) ""]} { lappend names "\"$i\":[js $H($p,description)]" }
+        if {$H($p,routed)} { lappend b "\"routed\":1" } else {
+            set q $p; if {[string length $H($p,lag)] && [info exists H(Po$H($p,lag),vlan)]} { set q Po$H($p,lag) }
+            foreach {m nat t} [vlan_of $q] break
+            lappend b "\"native\":$nat"
+            if {[string equal $m trunk]} { lappend b "\"tagged\":\"$t\"" }
+            if {[regexp {^[0-9]+$} $H($p,voice)]} { lappend b "\"voice\":$H($p,voice)" }
+            if {[string length $H($p,lag)]} { lappend b "\"lag\":$H($p,lag)" }
+            foreach {k n} {shutdown off isolated isolated portfast edge bpduguard guard bpdufilter nostp} { if {$H([expr {[lsearch {portfast bpduguard bpdufilter} $k] >= 0 ? $q : $p}],$k)} { lappend b "\"$n\":1" } }
+        }
+        if {[string equal $H($p,poe) never]} { lappend b "\"nopoe\":1" }
+        if {!$H($p,med)} { lappend b "\"nomed\":1" }
+        if {![string equal $H($p,flow) off]} { lappend b "\"flow\":1" }
+        if {[regexp {^(10|100|1000) (full|half|auto)$} $H($p,speed) x n d]} { lappend b "\"speed\":$n,\"full\":[expr {[string equal $d half] ? 0 : 1}]" }
+        foreach {kind unit n} $H($p,storm) { lappend b "\"[string range $kind 0 0]cast\":$n,\"storm\":\"$unit\"" }
+        if {[string length $H($p,limit)]} {
+            set n 1000; if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set n $IF($p,speed) } elseif {[string match Te* $p]} { set n 10000 }
+            lappend b "\"limit\":[expr {$H($p,limit) * $n * 10}]" }
+        if {[llength $H($p,secure)] && [string match access* [vlan_of $p]]} { set t {}; foreach m $H($p,secure) { lappend t "\"[mac $m]\"" }; lappend b "\"macs\":\[[join $t ,]\]" }
+        set b [join $b ,]
+        if {![info exists g($b)]} { lappend order $b; set g($b) {} }
+        lappend g($b) $i
+    }
+    set rows {}; foreach b $order { lappend rows "{\"ports\":\"[ranges $g($b)]\",$b}" }
+    set vl {}; foreach v $H(vlans) { if {$v < 1002 || $v > 1005} { set n ""; catch {set n $H(vlan,$v)}; lappend vl "\"$v\":[js $n]" } }
+    set up 0; foreach p $UPLINK { if {[info exists SW(idx,$p)] && !$up} { set up $SW(idx,$p) } }
+    set out "\"host\":[js $H(hostname)],\"uplink\":$up,\"stp\":[js $H(mode)],\"priority\":$H(priority),\"jumbo\":$H(jumbo),\"quiet\":\"[ranges $H(quiet)]\",\"vlans\":{[join $vl ,]},\"names\":{[join $names ,]},\"groups\":\[[join $rows ,]\]"
+    if {[info exists H(s1,source)] && [info exists H(s1,destination)] && [info exists SW(idx,$H(s1,source))] && [info exists SW(idx,$H(s1,destination))]} { append out ",\"mirror\":\[$SW(idx,$H(s1,source)),$SW(idx,$H(s1,destination))\]" }
+    return $out
+}
+# Do two descriptions of a port's VLANs mean the same for the VLANs that exist here?
+proc alike {a b} {
+    global H
+    if {![string equal [lrange $a 0 1] [lrange $b 0 1]]} { return 0 }
+    set x [ids [lindex $a 2]]; set y [ids [lindex $b 2]]
+    foreach v $H(vlans) { if {($v < 1002 || $v > 1005) && ([lsearch $x $v] >= 0) != ([lsearch $y $v] >= 0)} { return 0 } }
+    return 1
+}
+# Is a setting that is written differently the same in effect? Then it stays as it was typed after taking over.
+proc same? {p k} {
+    global W H
+    if {[string equal $k vlan] && [alike $W($p,vlan) [vlan_of $p]]} { return 1 }
+    # UniFi forgets the VLANs of a port that is off
+    if {[info exists W($p,shutdown)] && $W($p,shutdown) && $H($p,shutdown) && [lsearch {shutdown description} $k] < 0} { return 1 }
+    return [expr {[string equal $k portfast] && $W($p,bpdufilter) && $H($p,bpdufilter)}]
+}
+# DHCP snooping is one setting for the whole site in UniFi, on by default, and it stops a DHCP server behind a port that is not the
+# uplink. After taking over the settings of a switch, that switch keeps its own.
+proc keep_snooping {} {
+    global W H NOTES SET
+    if {![string equal $SET(apply) auto] || [string equal $W(snoop) $H(snoop)]} return
+    set W(snoop) $H(snoop); set W(kept) 1
+    lappend NOTES "DHCP snooping stays [expr {[string equal $H(snoop) ""] ? "off" : "on"}] on this switch, as it was; UniFi has one setting for the whole site (to follow that: unifi apply on)"
+}
+# What would work differently if UniFi took over now: {Gi1/0/5 {vlan poe}} ...
+proc differ {} {
+    global W H ST UPLINK SW
+    keep_snooping
+    set out {}
+    foreach p $W(ports) {
+        if {![info exists H($p,vlan)]} { if {[string match Po* $p]} { lappend out [list $p new] }; continue }
+        if {$H($p,routed)} continue
+        set d {}
+        foreach k {lag description voice vlan portfast bpdufilter bpduguard isolated storm poe speed flow med limit keepalive secure dot1x acl shutdown} {
+            if {![info exists W($p,$k)] || [string equal $W($p,$k) $H($p,$k)]} continue
+            if {[same? $p $k]} continue
+            if {[string equal $k acl] && ![string match unifi-* $H($p,acl)] && [string equal $W($p,acl) ""]} continue
+            # on a member of an aggregation, IOS keeps these at the aggregation itself
+            if {[string length $H($p,lag)] && [lsearch {vlan voice portfast bpdufilter bpduguard} $k] >= 0} continue
+            lappend d $k
+        }
+        if {![llength $d]} continue
+        if {[info exists SW(idx,$p)]} { if {![info exists at($d)]} { lappend kinds $d }; lappend at($d) $SW(idx,$p) } else { lappend out [list $p $d] }
+    }
+    if {[info exists kinds]} { foreach d $kinds { lappend out [list "port [ranges $at($d)]" $d] } }
+    set d {}
+    foreach k {hostname mode priority} { if {[info exists W($k)] && ![string equal $W($k) $H($k)] && !([string equal $k mode] && [string equal $H(mode) mst])} { lappend d $k } }
+    if {![string equal $W(snoop) $H(snoop)]} { lappend d "DHCP snooping" }
+    if {[info exists W(jumbo)] && !$H(jumbo)} { lappend d jumbo }
+    if {[llength $d]} { lappend out [list switch $d] }
+    return $out
+}
+proc applying {} { global SET ST; return [expr {[string equal $SET(apply) on] || ([string equal $SET(apply) auto] && $ST(same))}] }
+# The running configuration on the flash, in a file that `configure replace` takes. An earlier one is never written over.
+proc backup {} {
+    global FLASH
+    set run [show "show running-config"]
+    if {![regexp -line {^end\s*$} $run]} { error "the running configuration did not come through whole" }
+    regsub {^.*?\n(?=version )} $run "" run
+    set t [clock format [clock seconds] -format %Y%m%d-%H%M%S]; set n before-unifi-$t
+    for {set i 1} {[file exists $FLASH$n.cfg]} {incr i} { set n before-unifi-$t-$i }
+    write_file $FLASH$n.cfg "[string trimright $run]\n"
+    if {![regexp {\nend\n$} [read_file $FLASH$n.cfg]]} { error "the copy on the flash is not whole; is the flash full?" }
+    # the VLANs with their names are not in the running configuration of a VTP server
+    write_file $FLASH$n.vlans [show? "show vlan brief"]
+    return $n.cfg
+}
+
 # Routing needs an SDM template that sets hardware aside for it; IOS changes that only at a restart.
 proc read_template {} {
     global SW
@@ -994,8 +1125,9 @@ proc allowed {spec} {
 
 # What to type: {where what {line line ...}} in order. Nothing the agent did not make is ever removed.
 proc plan {} {
-    global W H ST UPLINK SW HOLD
+    global W H ST UPLINK SW HOLD SET
     set S {}; set HOLD {}
+    keep_snooping
     proc step {where what lines} { upvar S S; if {[llength $lines]} { lappend S [list $where $what $lines] } }
     set odd {1002 1003 1004 1005}
     foreach n $ST(sessions) { if {[lsearch $H(sessions) $n] >= 0 && ![info exists W(mirror)]} { step switch mirror [list "no monitor session $n"] } }
@@ -1021,7 +1153,7 @@ proc plan {} {
     }
     plan_routing
     plan_radius first
-    if {![string equal $W(snoop) $H(snoop)] || (![string equal $W(snoop) ""] && $H(option82))} {
+    if {![info exists W(kept)] && (![string equal $W(snoop) $H(snoop)] || (![string equal $W(snoop) ""] && $H(option82)))} {
         if {![string equal $H(snoop) ""]} { step switch "DHCP snooping" {{no ip dhcp snooping} {no ip dhcp snooping vlan 1-4094}} }
         if {![string equal $W(snoop) ""]} {
             foreach p $UPLINK { step $p "trusted for DHCP" [list "interface $p" "ip dhcp snooping trust"] }
@@ -1043,8 +1175,10 @@ proc plan {} {
                 continue
             }
             # portfast is spelled differently on a trunk, so a port that changes between the two needs it again
-            set again [expr {[string equal $k portfast] && $v && [info exists W($p,vlan)] && ![string equal [lindex $W($p,vlan) 0] [lindex $H($p,vlan) 0]]}]
+            set again [expr {[string equal $k portfast] && $v && !([string equal $SET(apply) auto] && [info exists W($p,vlan)] && [alike $W($p,vlan) [vlan_of $p]]) && [info exists W($p,vlan)] && ![string equal [lindex $W($p,vlan) 0] [lindex $H($p,vlan) 0]]}]
             if {[string equal $v $h] && !$again} continue
+            # taken over from the switch and spelled differently in UniFi: it stays as it was typed
+            if {[string equal $SET(apply) auto] && [same? $p $k]} continue
             lappend what $k
             switch -exact -- $k {
                 lag { if {![string equal $h ""]} { lappend out "no channel-group" } }
@@ -1147,10 +1281,27 @@ proc push {} {
     if {[llength $HOLD] && ![string equal $SAID $HOLD]} { foreach n $HOLD { log "waiting: $n" } }
     set SAID $HOLD
 }
+# `apply auto`: is it time?
+proc compare {} {
+    global ST DIFF UPLINK
+    set was $DIFF
+    if {![llength $UPLINK]} { set DIFF "the uplink port is not known; choose it with: unifi uplink" } elseif {[catch {want; have; set d [differ]} e]} { set DIFF $e } elseif {[llength $d]} {
+        set n {}; foreach x $d { lappend n "[lindex $x 0] ([join [lindex $x 1] {, }])" }
+        set DIFF "UniFi's settings are not those of the switch yet: [join $n {; }]"
+    } else {
+        if {[catch {backup} b]} { set DIFF "no backup: $b"; if {![string equal $was $DIFF]} { log $DIFF }; return 0 }
+        set DIFF ""; set ST(same) 1; save_state
+        log "UniFi has the settings of this switch now and configures it from here on. Backup: $b"
+        return 1
+    }
+    if {![string equal $was $DIFF]} { log $DIFF }
+    return 0
+}
 proc push_all {} {
-    global SET UPLINK LEFT H NOUP HOLD
+    global SET ST UPLINK LEFT H NOUP HOLD
     set LEFT ""
-    if {![string equal $SET(apply) on]} return
+    if {[string equal $SET(apply) auto] && !$ST(same)} { if {![compare]} return }
+    if {![applying]} return
     if {![llength $UPLINK]} { set LEFT "the uplink port is not known; choose it with: unifi uplink"; return }
     foreach try {1 2 3} {
         if {[catch {want; have; set steps [plan]} e]} { set LEFT $e; return }
@@ -1197,7 +1348,7 @@ proc inform_url {} { global ST SET; return [expr {[string equal $ST(url) ""] ? $
 proc model {} { global SW; return [lindex {{USPH24P USW-Pro-HD-24-PoE 60786} {US48PRO USW-Pro-48-PoE 60263}} [expr {$SW(copper) == 48}]] }
 
 proc payload {} {
-    global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED IPS W AUTHED LOCATE
+    global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED IPS W AUTHED LOCATE SET VERSION TAKEN DIFF
     set now [clock seconds]; set rows {}; set nr 0
     foreach g [array names CH] { set lead($g) ""; foreach m $CH($g) { set chan([lindex $m 0]) $g; if {[string equal $lead($g) ""]} { set lead($g) [lindex $m 0] } } }
     foreach p $SW(ports) {
@@ -1264,7 +1415,9 @@ proc payload {} {
     append b ",\"locating\":[jb $LOCATE]"
     if {![string equal $SW(rtmac) ""]} { append b ",\"ethernet_table\":\[{\"name\":\"eth0\",\"mac\":\"$SW(mac)\",\"num_port\":[llength $rows]},{\"name\":\"rt0\",\"mac\":\"$SW(rtmac)\"}\]" }
     append b ",\"if_table\":\[{\"name\":\"eth0\",\"mac\":\"$SW(mac)\",\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"up\":true,\"full_duplex\":true,\"speed\":1000,\"num_port\":[llength $rows]}\]"
-    append b ",\"sys_stats\":{\"mem_total\":$HW(memt),\"mem_used\":$HW(memu),\"mem_buffer\":0},\"system-stats\":{\"cpu\":\"$HW(cpu)\",\"uptime\":\"$up\",\"mem\":\"[format %.1f [expr {$HW(memt) ? 100.0 * $HW(memu) / $HW(memt) : 0.0}]]\"}"
+    # UniFi drops what it does not know, but not in here; unifi-import.js reads it
+    set mine "\"ios_import\":{\"agent\":\"$VERSION\",\"state\":\"[expr {[applying] ? "on" : $SET(apply)}]\",\"left\":[js [string range $DIFF 0 1500]][expr {[string length $TAKEN] && ![applying] ? ",$TAKEN" : ""}]}"
+    append b ",\"sys_stats\":{$mine,\"mem_total\":$HW(memt),\"mem_used\":$HW(memu),\"mem_buffer\":0},\"system-stats\":{\"cpu\":\"$HW(cpu)\",\"uptime\":\"$up\",\"mem\":\"[format %.1f [expr {$HW(memt) ? 100.0 * $HW(memu) / $HW(memt) : 0.0}]]\"}"
     # what UniFi may offer: routing 1 (once the switch is ready for it), 802.1X 2, isolation 4, storm control 8, voice VLAN 16, egress limit 32,
     # STP 64, DHCP snooping 128, IGMP snooping 256, MAC filter 512, LACP 8192, jumbo 524288, re-enable port 1048576, IGMP querier 67108864
     append b ",\"switch_caps\":{\"feature_caps\":[expr {2 | 4 | 8 | 16 | 32 | 64 | 256 | 512 | 8192 | 524288 | 1048576 | 67108864 | $SW(l3) | ([llength $UPLINK] ? 128 : 0)}],\"feature_caps2\":0,\"stp_caps\":3,\"storm_control_caps\":1,\"vlan_caps\":6,\"igmp_snoop_caps\":0,\"max_l3_intf\":[expr {$SW(l3) ? 16 : 0}],\"max_static_routes\":[expr {$SW(l3) ? 14 : 0}],\"max_reserved_routes\":0,\"max_global_acls\":32,\"max_custom_ip_acls\":128,\"max_custom_mac_acls\":0,\"max_mirror_sessions\":1,\"max_aggregate_sessions\":24}"
@@ -1352,7 +1505,7 @@ proc inform {} {
     }
     return 10
 }
-proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 
 proc setparam {name} {
     upvar $name R; global ST DEFKEY SET
@@ -1362,7 +1515,7 @@ proc setparam {name} {
     foreach k {mgmt.servers.1.url servers.1.url} { if {[info exists m($k)] && [regexp {^http://[0-9.]+(:[0-9]+)?/inform$} $m($k)]} { set ST(url) $m($k) } }
     if {[info exists m(authkey)] && [string equal $ST(key) $DEFKEY] && [regexp {^[0-9a-f]+$} $m(authkey)] && [string length $m(authkey)] == 32} {
         set ST(key) $m(authkey); set ST(adopted) 1; set ST(cfgversion) ?; set ST(cfg) ""
-        log "adopted[expr {[string equal $SET(apply) on] ? "" : ". Nothing is changed on the switch until you type: unifi apply on"}]"
+        log "adopted[expr {[applying] ? "" : [string equal $SET(apply) auto] ? ". Its settings wait to be taken over in UniFi" : ". Nothing is changed on the switch until you type: unifi apply on"}]"
     }
     set push 0
     if {[info exists R(blocked_sta)]} {
@@ -1389,7 +1542,7 @@ proc command {name} {
         if {[string equal $c block-sta]} { set ST(blocked) [lsort [concat $ST(blocked) [mac $R(mac)]]] }
         save_state; push
     } elseif {![string equal $p ""] && [lsearch {power-cycle port-recovery} $c] >= 0} {
-        if {![string equal $SET(apply) on] || [lsearch -exact $UPLINK $p] >= 0} { log "$c $p: not done (the uplink, or 'unifi apply' is off)"; return }
+        if {![applying] || [lsearch -exact $UPLINK $p] >= 0} { log "$c $p: not done (the uplink, or 'unifi apply' is off)"; return }
         log "$c $p"
         if {[string equal $c port-recovery]} { type [list "interface $p" shutdown "no shutdown"]; return }
         if {![info exists POE($p)] || [regexp {off|never} [lindex $POE($p) 0]]} { log "$p has no PoE to cycle"; return }
@@ -1416,14 +1569,14 @@ proc locate {on} {
 
 # --- the round ---------------------------------------------------------------------------------------------------------
 proc start {} {
-    global UPLINK LEFT CONTACT BAD NONCE START LOCATE SW SAID
-    set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set START [clock seconds]
+    global UPLINK LEFT CONTACT BAD NONCE START LOCATE SW SAID TAKEN DIFF
+    set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set START [clock seconds]
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
     read_version; read_template; read_poe; read_macs; read_slow; find_uplink
 }
 proc run {} {
-    global SET ST ROUND START VERSION
+    global SET ST ROUND START VERSION TAKEN
     crypto_init
     start
     if {[string equal [inform_url] ""]} { log "no controller set: type unifi"; return }
@@ -1435,10 +1588,12 @@ proc run {} {
             # an older agent kept less of what UniFi sent: have it sent again
             if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
+            if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
             if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget }
             read_ports; read_macs; read_poe
             if {$began - $slow >= 60} { read_slow; read_wanted; find_uplink; set slow $began }
             if {$first && $ST(adopted) && ![string equal $ST(cfg) ""]} { push; read_wanted }     ;# puts back what was changed by hand
+            if {$first && ![applying]} { if {[catch {have; set TAKEN [take]} e]} { log "the settings of the switch are not readable: $e" } }
             set first 0
             set wait [inform]
         } e]} { contact "problem: $e"; set wait 15 }
@@ -1456,6 +1611,8 @@ proc usage {} {
     puts "unifi status         what the agent is doing"
     puts "unifi plan           what UniFi would change on this switch"
     puts "unifi apply on|off   let UniFi configure this switch"
+    puts "unifi apply auto     the same, as soon as UniFi has taken over the settings of this switch"
+    puts "unifi backup         copy the configuration to the flash"
     puts "unifi uplink <port>  the port towards your network, like Gi1/0/48, or auto"
     puts "unifi controller <address>"
     puts "unifi routing on     make the switch ready to be the router of networks (needs a restart)"
@@ -1470,6 +1627,10 @@ proc show_plan {} {
     foreach s $steps { puts "\n[lindex $s 0]: [lindex $s 1]"; foreach l [lindex $s 2] { puts "    $l" } }
     foreach n $HOLD { puts "waiting: $n" }
     foreach n $NOTES { puts "note: $n" }
+    if {![applying]} {
+        set d [differ]
+        if {![llength $d]} { puts "\nNo port will work differently." } else { puts "\nWhat will work differently:"; foreach x $d { puts "    [lindex $x 0]: [join [lindex $x 1] {, }]" } }
+    }
 }
 proc console {words} {
     global SET ST SW UPLINK VERSION
@@ -1482,10 +1643,11 @@ proc console {words} {
             puts "adopted     [expr {$ST(adopted) ? "yes" : "no: press Adopt in UniFi"}]"
             puts "uplink      [expr {[llength $UPLINK] ? [join $UPLINK {, }] : "NOT FOUND: set it with unifi uplink <port>"}]"
             puts "routing     [expr {$SW(l3) ? "ready" : [string match *routing* $SW(next)] ? "ready after a restart of the switch" : "not ready, see: unifi routing on"}]"
-            puts "UniFi configures this switch: $SET(apply)"
+            puts "UniFi configures this switch: [expr {[applying] ? "yes" : [string equal $SET(apply) auto] ? "as soon as it has taken over the settings" : "no"}]"
             puts [show? "show logging | include UNIFI:"]
         }
         plan { show_plan }
+        backup { if {[catch {backup} b]} { puts "No backup: $b" } else { puts "Copied to flash:$b" } }
         apply {
             if {[string equal $a on]} {
                 if {![llength $UPLINK]} { puts "First set the uplink: unifi uplink <port>"; return }
@@ -1493,6 +1655,9 @@ proc console {words} {
                 puts "\nUplink: [join $UPLINK {, }]. UniFi's port settings are never put on it."
                 puts -nonewline "Let UniFi make these changes, now and from here on? (y/n) "; flush stdout
                 if {![string match -nocase y* [string trim [gets stdin]]]} { puts "Nothing changed."; return }
+                if {[catch {backup} b]} { puts "No backup ($b), so nothing was changed."; return }
+                puts "Backup of the present configuration: flash:$b"
+            } elseif {[string equal $a auto]} { set SET(auto) [expr {$SET(auto) + 1}]
             } elseif {![string equal $a off]} { usage; return }
             set SET(apply) $a; save_set; puts "Done. It takes up to five minutes to begin. Then check with: unifi status"
         }

@@ -28,10 +28,39 @@ class Fake2960(fakeios.FakeIos):
         self.ifs = dict((n, []) for n in self.names)
         self.controller, self.logged, self.cut = controller, [], None
         self.template, self.next, self.ahead, self.cleared, self.beacon, self.domain = "lanbase-default", None, "", [], None, ""
-        self.arps, self.defgw = [], None
+        self.arps, self.defgw, self.trunks = [], None, set()
         self.linked = set(self.names[:3] + self.names[47:49])
         self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
                      ("0011.2233.4499", 1, "Gi1/0/48")]
+
+    def load(self, text, vlans):
+        """A configuration as `show running-config` prints it."""
+        self.top, self.secs, self.vlans, at = [], {}, dict(vlans), None
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("interface "):
+                at = self.ifs[line[10:]] = []
+            elif raw.startswith(" "):
+                if at is None:
+                    self.secs.setdefault(self.top.pop() if self.last else head, []).append(line)
+                    self.last = False
+                else:
+                    at.append(line)
+            elif line not in ("!", "end", ""):
+                self.top.append(line)
+                at, head, self.last = None, line, True
+            else:
+                at = None
+
+    def status(self):
+        # the VLAN column says "trunk" for a port that carries tags
+        rows = fakeios.FakeIos.status(self).split("\n")
+        for i, r in enumerate(rows):
+            f = r.split()
+            if f and f[0][:2] in ("Gi", "Te") and "notconnect" not in r and (
+                    "switchport mode trunk" in self.ifs[fakeios.longname(f[0])] or f[0] in self.trunks):
+                rows[i] = r.replace(" 1          a-full", " trunk      a-full")
+        return "\n".join(rows)
 
     def port(self, name, line):
         if line.startswith("spanning-tree portfast"):
@@ -138,6 +167,10 @@ class Fake2960(fakeios.FakeIos):
 
     def running(self):
         text = fakeios.FakeIos.running(self) + "\n"
+        if "Vlan1" in self.ifs:
+            text = text.replace("interface Vlan1\n ip address 192.168.1.2 255.255.255.0\n!\n", "")
+        if "version 15.2" in self.top:
+            text = text.replace("\nversion 15.2\n", "\n").replace("!\n", "!\nversion 15.2\n", 1)
         # as IOS shows them: action padded, well-known ports by name, one-day leases and one-MAC limits left out
         text = re.sub(r"(?m)^ deny (tcp|udp|ip)", r" deny   \1", text)
         text = re.sub(r" eq (\d+)", lambda m: " eq " + PORTS.get(m.group(1), m.group(1)), text)
