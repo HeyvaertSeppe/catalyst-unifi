@@ -11,6 +11,7 @@ proc ios_ask {args} {
     return [string range $a 1 end]
 }
 proc exec {cmd} { return [ios_ask exec $cmd] }
+proc typeahead {text} { ios_ask ahead $text }
 proc ios_config {args} { return [eval ios_ask conf $args] }
 if {[info exists env(ROUND)]} {
     rename after real_after

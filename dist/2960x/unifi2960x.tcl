@@ -153,7 +153,7 @@ proc gcm_open {hex iv aad data} {
     if {[string compare [gcm_tag $j $aad $w $size] [string range $data $size end]] != 0} { error "answer is not from this controller" }
     return [string range [binary format I* [aes_ctr $gcm(w) $j $w]] 0 [expr {$size - 1}]]
 }
-set VERSION 1.0
+set VERSION 2.0
 set FIRMWARE 7.1.26.15869
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 270
@@ -199,7 +199,7 @@ proc write_file {name text} { set f [open $name w]; puts -nonewline $f $text; cl
 proc load_set {} {
     global SET FLASH
     catch {unset SET}
-    array set SET {apply off uplink "" inform "" reset 0 restart off}
+    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0}
     foreach l [split [read_file ${FLASH}unifi2960x.set] "\n"] { if {[regexp {^([a-z]+)=(.*)$} $l x k v]} { set SET($k) $v } }
 }
 proc save_set {} {
@@ -210,7 +210,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" last 0 reset 0 nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -376,6 +376,13 @@ proc read_poe {} {
     }
     foreach p [array names POE */*] { if {[lindex $POE($p) 1]} { set POE(used) [expr {$POE(used) + [lindex $POE($p) 2]}] } }
 }
+proc read_wanted {} {
+    global SW AUTHED W
+    catch {unset AUTHED}
+    if {[info exists W(dot1x)] && [string equal $W(dot1x) on]} { foreach l [split [show? "show authentication sessions"] "\n"] { if {[regexp {^(\S+)\s+[0-9a-f.]+\s.*\sAuth(\s|$)} $l x p]} { set AUTHED([short $p]) 1 } } }
+    set SW(rtmac) ""
+    if {[info exists W(svis)] && [llength $W(svis)]} { if {[regexp {address is ([0-9a-f.]+)} [show? "show interfaces Vlan[lindex $W(svis) 0] | include address is"] x m]} { set SW(rtmac) [mac $m] } }
+}
 proc read_slow {} {
     global STP ERR CH LLDP HW SW ST
     catch {unset STP}; catch {unset ERR}; catch {unset CH}; set LLDP {}
@@ -414,23 +421,26 @@ proc read_slow {} {
     set HW(fans) [regsub -all -nocase {FAN[^\n]* is OK} $t "" x]
 }
 proc find_uplink {} {
-    global SET MACS SW UPLINK CH
+    global SET MACS SW UPLINK CH IPS
     set was $UPLINK
     set UPLINK {}
     set p $SET(uplink)
-    if {[string equal $p ""]} {
+    catch {unset SW(near)}; catch {unset IPS}; set SW(gw) ""
+    if 1 {
         set ip [lindex [split [string range [inform_url] 7 end] :/] 0]
         set arp [show? "show ip arp"]
         set hop ""
         foreach l [split $arp "\n"] { if {[string equal [lindex [split [string trim $l]] 0] Internet]} {
-            if {[regexp {^Internet\s+(\S+)\s+\S+\s+([0-9a-f.]+)\s} $l x a m]} { set seen($a) [mac $m] } } }
-        if {[info exists seen($ip)]} { set hop $seen($ip) } else {
+            if {[regexp {^Internet\s+(\S+)\s+\S+\s+([0-9a-f.]+)\s} $l x a m]} { set seen($a) [mac $m]
+                if {[regexp {Vlan([0-9]+)\s*$} $l x v]} { set IPS([mac $m],$v) $a } } } }
+        if {[info exists seen($ip)]} { set hop $seen($ip); set SW(near) 1 } else {
             set gw ""
             if {![regexp {Gateway of last resort is ([0-9.]+)} [show? "show ip route"] x gw]} { regexp -line {^ip default-gateway (\S+)} [show? "show running-config | include default-gateway"] x gw }
             if {[string equal $gw ""]} { regexp {([0-9]+\.[0-9.]+)} [show? "show ip default-gateway"] x gw }
+            set SW(gw) $gw
             if {[info exists seen($gw)]} { set hop $seen($gw) }
         }
-        foreach n [array names MACS] { foreach e $MACS($n) { if {[string equal [lindex $e 0] $hop]} { set p $n } } }
+        if {[string equal $p ""]} { foreach n [array names MACS] { foreach e $MACS($n) { if {[string equal [lindex $e 0] $hop]} { set p $n } } } }
     }
     if {[string match Po* $p]} {
         set g [string range $p 2 end]
@@ -460,9 +470,163 @@ proc ids {text} {
 }
 proc number {v lo hi} { return [expr {[regexp {^(0|[1-9][0-9]*)$} $v] && [string length $v] < 9 && $v >= $lo && $v <= $hi}] }
 proc minus {a b} { set out {}; foreach x $a { if {[lsearch -exact $b $x] < 0} { lappend out $x } }; return $out }
+proc ip? {a} {
+    if {![regexp {^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$} $a]} { return 0 }
+    foreach o [split $a .] { if {![number $o 0 255]} { return 0 } }
+    return 1
+}
+proc ip_num {a} { set n 0.0; foreach o [split $a .] { set n [expr {$n * 256.0 + $o}] }; return $n }
+proc num_ip {n} {
+    set out {}
+    foreach i {1 2 3 4} { set q [expr {floor($n / 256.0)}]; set out [concat [expr {int($n - $q * 256.0)}] $out]; set n $q }
+    return [join $out .]
+}
+proc net {ip mask} { set out {}; foreach a [split $ip .] b [split $mask .] { lappend out [expr {$a & $b}] }; return [join $out .] }
+proc wild {mask} { set out {}; foreach b [split $mask .] { lappend out [expr {255 - $b}] }; return [join $out .] }
+proc bits_mask {n} { return [num_ip [expr {4294967296.0 - pow(2, 32 - $n)}]] }
+proc side {cidr} {
+    if {[lsearch {any 0.0.0.0/0} $cidr] >= 0} { return any }
+    set bits 32
+    regexp {^([^/]+)/([0-9]+)$} $cidr x cidr bits
+    if {![ip? $cidr] || ![number $bits 0 32]} { return "" }
+    if {$bits == 0} { return any }
+    if {$bits == 32} { return "host $cidr" }
+    set m [bits_mask $bits]
+    return "[net $cidr $m] [wild $m]"
+}
+proc sum {text} {
+    set h 7
+    foreach c [split $text ""] { scan $c %c n; set h [expr {($h * 31 + $n) & 0x3ffffff}] }
+    return [format %x $h]
+}
+proc on? {name key} { upvar $name c; return [expr {[info exists c($key)] && [lsearch {true enabled} $c($key)] >= 0}] }
+proc want_routing {name} {
+    upvar $name c; global W NOTES
+    foreach k {svis pools excluded routes guests} { set W($k) {} }
+    set W(routing) [on? c switch.routing_enabled]
+    if {!$W(routing)} return
+    foreach k [lsort -dictionary [array names c switch.routing_interface.*.ip]] {
+        if {![regexp {^switch\.routing_interface\.([0-9]+)\.ip$} $k x i]} continue
+        set at switch.routing_interface.$i
+        array set o {name "" vlan "" mask "" opmode manual purpose ""}
+        foreach f [array names o] { if {[info exists c($at.$f)]} { set o($f) $c($at.$f) } }
+        set v $o(vlan); set ip $c($k); set mask $o(mask)
+        if {![number $v 1 4094] || ![ip? $ip] || ![ip? $mask]} { lappend NOTES "NOT applied: routing for $o(name), IOS needs a VLAN and an address"; unset o; continue }
+        regsub -all {[^ -~]|\?} $o(name) "" n
+        lappend W(svis) $v; set vlan($i) $v
+        set W(net,$v) [list $ip $mask]
+        set W(svi,$v) [list [string trim "description UniFi [string range $n 0 60]"] "ip address $ip $mask"]
+        if {[string equal $o(purpose) guest]} { lappend W(guests) $v }
+        set W(dns,$v) {}
+        if {[string equal $o(opmode) dhcp_relay]} {
+            foreach f [lsort -dictionary [array names c $at.dhcp_relay.*.ip]] { if {[ip? $c($f)]} { lappend W(svi,$v) "ip helper-address $c($f)" } }
+        } elseif {[string equal $o(opmode) dhcp_server]} {
+            foreach f {ipstart ipend gateway leasetime} { set d($f) ""; if {[info exists c($at.dhcp_server.$f)]} { set d($f) $c($at.dhcp_server.$f) } }
+            if {![ip? $d(ipstart)] || ![ip? $d(ipend)]} { lappend NOTES "NOT applied: DHCP for $n, its range is not complete"; unset o; continue }
+            set low [ip_num [net $ip $mask]]; set high [expr {$low + 4294967295.0 - [ip_num $mask]}]
+            set a [ip_num $d(ipstart)]; set b [ip_num $d(ipend)]
+            foreach {from to} [list [expr {$low + 1}] [expr {$a - 1}] [expr {$b + 1}] [expr {$high - 1}]] {
+                if {$from == $to} { lappend W(excluded) [num_ip $from] } elseif {$from < $to} { lappend W(excluded) "[num_ip $from] [num_ip $to]" }
+            }
+            if {[ip_num $ip] >= $a && [ip_num $ip] <= $b} { lappend W(excluded) $ip }
+            set lines [list "network [net $ip $mask] $mask" "default-router [expr {[ip? $d(gateway)] ? $d(gateway) : $ip}]"]
+            foreach f [lsort -dictionary [array names c $at.dhcp_server.dns.*]] { if {[ip? $c($f)]} { lappend W(dns,$v) $c($f) } }
+            if {[llength $W(dns,$v)]} { lappend lines "dns-server [join $W(dns,$v)]" }
+            set s [expr {[number $d(leasetime) 60 31536000] ? $d(leasetime) : 86400}]
+            lappend lines "lease [expr {$s / 86400}] [expr {$s % 86400 / 3600}] [expr {$s % 3600 / 60}]"
+            lappend W(pools) unifi-$v; set W(pool,unifi-$v) $lines
+            foreach f [lsort -dictionary [array names c $at.dhcp_server.static_ip.*.ip]] {
+                regsub {ip$} $f mac f2; set m ""; if {[info exists c($f2)]} { set m [mac $c($f2)] }
+                if {![ip? $c($f)] || [string equal $m ""]} continue
+                regsub -all : $m "" m
+                lappend W(pools) unifi-$v-$c($f); set W(pool,unifi-$v-$c($f)) [list "host $c($f) $mask" "client-identifier 01$m"]
+            }
+        }
+        unset o
+    }
+    foreach k [lsort -dictionary [array names c switch.routing_interface.*.route.*.prefix]] {
+        regsub {prefix$} $k "" at
+        set hop ""; if {[info exists c(${at}gateway)]} { set hop $c(${at}gateway) }
+        if {[string equal $hop ""] && [info exists c(${at}interface)] && [info exists vlan($c(${at}interface))]} { set hop Vlan$vlan($c(${at}interface)) }
+        if {![info exists c(${at}mask)] || ![ip? $c($k)] || ![ip? $c(${at}mask)] || (![ip? $hop] && ![regexp {^(Null0|Vlan[0-9]+)$} $hop])} {
+            lappend NOTES "NOT applied: a route to $c($k)"; continue }
+        lappend W(routes) "[net $c($k) $c(${at}mask)] $c(${at}mask) $hop"
+    }
+    set W(routes) [lsort -unique $W(routes)]
+}
+proc want_rules {name} {
+    upvar $name c; global W NOTES
+    set out {}; set W(alone) {}; set W(acl) ""; set W(rules) {}
+    foreach k [lsort -dictionary [array names c switch.acl.network.*.source]] {
+        regsub {source$} $k destination k2
+        if {[info exists c($k2)]} { lappend out [list deny ip [side $c($k)] "" [side $c($k2)] ""] }
+    }
+    foreach k [lsort -dictionary [array names c switch.acl.ip.*.action]] {
+        regsub {action$} $k "" at
+        array set o {type ip src.ip any dst.ip any src.port "" dst.port "" src.port_range "" dst.port_range "" dst.mac "" name ""}
+        foreach f [array names o] { if {[info exists c($at$f)]} { set o($f) $c($at$f) } }
+        if {![string equal $o(dst.mac) ""] || [lsearch {ip tcp udp icmp} $o(type)] < 0} { lappend NOTES "NOT applied: ACL rule $o(name), IOS cannot do that kind here"; unset o; continue }
+        foreach e {src dst} {
+            set port($e) ""
+            if {[string equal $o(type) tcp] || [string equal $o(type) udp]} {
+                if {[number $o($e.port) 1 65535]} { set port($e) "eq $o($e.port)" }
+                if {[regexp {^([0-9]+)-([0-9]+)$} $o($e.port_range) x a b] && ![string equal $a-$b 1-65535]} { set port($e) "range $a $b" }
+            }
+        }
+        lappend out [list [expr {[lsearch {allow permit} $c($k)] >= 0 ? "permit" : "deny"}] $o(type) [side $o(src.ip)] $port(src) [side $o(dst.ip)] $port(dst)]
+        unset o
+    }
+    foreach k [array names c switch.acl.mac.*.action] { lappend NOTES "NOT applied: ACL rules between MAC addresses; IOS matches those only for traffic that is not IP"; break }
+    foreach k [lsort -dictionary [array names c switch.acl.device.*.vlan]] {
+        set v $c($k); lappend W(alone) $v
+        if {[info exists W(net,$v)]} {
+            set n [side [lindex $W(net,$v) 0]/[mask_bits [lindex $W(net,$v) 1]]]
+            lappend out [list permit ip $n "" "host [lindex $W(net,$v) 0]" ""] [list deny ip $n "" $n ""]
+        }
+    }
+    foreach v $W(guests) {
+        set n [side [lindex $W(net,$v) 0]/[mask_bits [lindex $W(net,$v) 1]]]
+        foreach a [concat [lindex $W(net,$v) 0] $W(dns,$v)] { lappend out [list permit ip $n "" "host $a" ""] }
+        foreach a {10.0.0.0/8 172.16.0.0/12 192.168.0.0/16} { lappend out [list deny ip $n "" [side $a] ""] }
+        foreach k [array names c switch.netconf.public.*.ip] { regsub {ip$} $k mask k2
+            if {[info exists c($k2)] && [ip? $c($k)] && [ip? $c($k2)]} { lappend out [list deny ip $n "" [side $c($k)/[mask_bits $c($k2)]] ""] } }
+    }
+    set lines {}
+    foreach e $out {
+        foreach {act type s sp d dp} $e break
+        if {[string equal $s ""] || [string equal $d ""]} { lappend NOTES "NOT applied: a rule with an address IOS does not know"; continue }
+        regsub -all { +} [string trim "$act $type $s $sp $d $dp"] " " l
+        if {[lsearch -exact $lines $l] < 0} { lappend lines $l }
+    }
+    if {![llength $lines]} return
+    lappend lines "permit ip any any"
+    set W(rules) $lines; set W(acl) unifi-[sum $lines]
+    foreach v $W(svis) { lappend W(svi,$v) "ip access-group $W(acl) in" }
+}
+proc mask_bits {mask} { set n 0; foreach o [split $mask .] { while {$o} { incr n [expr {$o & 1}]; set o [expr {$o >> 1}] } }; return $n }
+proc want_radius {name} {
+    upvar $name c; global W NOTES
+    set W(dot1x) ""; set W(radius) {}; set W(fallback) ""; set W(mab) 0; set W(dynvlan) [on? c switch.dot1x.dynvlan]
+    if {![info exists c(switch.dot1x.status)]} return
+    set W(dot1x) [expr {[on? c switch.dot1x.status] ? "on" : "off"}]
+    if {[string equal $W(dot1x) off]} return
+    if {[info exists c(switch.dot1x.guest_vlan)] && [lsearch -exact $W(vlans) $c(switch.dot1x.guest_vlan)] >= 0} { set W(fallback) $c(switch.dot1x.guest_vlan) }
+    foreach k [lsort -dictionary [array names c switch.radius.auth.*.ip]] {
+        regsub {ip$} $k "" at
+        set port 1812; set key ""
+        if {[info exists c(${at}port)]} { set port $c(${at}port) }
+        if {[info exists c(${at}secret)]} { set key $c(${at}secret) }
+        if {![ip? $c($k)] || ![number $port 1 65534] || ![regexp {^[!-~]+$} $key] || [string first ? $key] >= 0} { lappend NOTES "NOT applied: a RADIUS server whose address or secret IOS cannot take"; continue }
+        set n unifi-[lindex [split $k .] 3]-[sum "$c($k) $port $key"]
+        lappend W(radius) $n
+        set W(radius,$n) [list "radius server $n" "address ipv4 $c($k) auth-port $port acct-port [expr {$port + 1}]" "key 0 $key"]
+    }
+    if {![llength $W(radius)]} { lappend NOTES "802.1X is on without a usable RADIUS server: controlled ports let nobody in" }
+}
 proc want {} {
-    global ST SW W NOTES UPLINK POE
+    global ST SW W NOTES UPLINK POE IF
     catch {unset W}; set NOTES {}
+    if {![info exists IF]} { read_ports }
     foreach l [split $ST(cfg) "\n"] { if {[regexp {^([^=]+)=(.*)$} $l x k v]} { set c($k) $v } }
     if {![llength [array names c switch.*]]} { error "no settings from UniFi yet" }
     set W(vlans) {}; set rows {}; set W(quiet) {}; set voice {}
@@ -473,13 +637,14 @@ proc want {} {
             if {![info exists c(switch.vlan.$i.igmp_snooping)] || ![string equal $c(switch.vlan.$i.igmp_snooping) true]} { lappend W(quiet) $c($k) }
         }
     }
+    want_routing c; want_rules c; want_radius c
     set idx 0; set W(channels) {}; set W(ports) {}; set W(guard) 0; set W(loops) 0
     foreach p $SW(ports) {
         incr idx
         if {[lsearch -exact $UPLINK $p] >= 0} { continue }
         lappend W(ports) $p
         array set o {status enabled name "" pvid "" stp.port_mode enabled stp.edge auto stp.bpdu_guard disabled isolation disabled stormctrl.status disabled
-            stormctrl.type rate stormctrl.bcast "" stormctrl.mcast "" stormctrl.ucast "" poe auto autoneg enabled speed "" duplex enabled opmode switch lag "" keepalive ""}
+            stormctrl.type rate stormctrl.bcast "" stormctrl.mcast "" stormctrl.ucast "" poe auto autoneg enabled speed "" duplex enabled opmode switch lag "" keepalive "" flowctrl "" lldpmed.opmode "" port-security "" egress_rate_limit_kbps "" dot1x.mode force_authorized dot1x.idle_timeout ""}
         foreach k [array names o] { if {[info exists c(switch.port.$idx.$k)]} { set o($k) $c(switch.port.$idx.$k) } }
         set W($p,shutdown) [string equal $o(status) disabled]
         regsub -all {[^ -~]|\?} $o(name) "" n; set n [string trim [string range $n 0 199]]
@@ -525,6 +690,46 @@ proc want {} {
             } elseif {[lsearch {10 100} $o(speed)] >= 0} { set W($p,speed) "$o(speed) [expr {[string equal $o(duplex) enabled] ? "full" : "half"}]" }
         }
         if {[string equal $o(keepalive) enabled] && ![cage $p]} { set W($p,keepalive) 1; set W(loops) 1 }
+        set W($p,flow) [expr {[string equal $o(flowctrl) enabled] ? "desired" : "off"}]
+        set W($p,med) [expr {![string equal $o(lldpmed.opmode) disabled]}]
+        set special [expr {[string equal $o(opmode) aggregate] ? "it is in an aggregation" : [string equal $o(opmode) mirror] ? "it is a mirror port" : [info exists W($p,vlan)] ? "" : "it has no untagged VLAN"}]
+        set W($p,limit) [want_limit $idx $p $o(egress_rate_limit_kbps) $W($p,speed)]
+        set W($p,secure) {}
+        if {[string equal $o(port-security) enabled] && !$W($p,shutdown)} {
+            set macs {}
+            foreach k [array names c switch.port.$idx.port-security.mac.*] { if {![string equal [mac $c($k)] ""]} { lappend macs [mac $c($k)] } }
+            if {![string equal $special ""] || ![llength $macs]} {
+                lappend NOTES "port $idx: MAC filter NOT applied, the port stays open: [expr {[llength $macs] ? $special : "the list is empty"}]"
+            } else {
+                foreach m [lsort -unique $macs] {
+                    if {$trunk} { foreach x [lsort -integer [concat $native $tagged]] { lappend W($p,secure) "[dotted $m] vlan $x" } } else { lappend W($p,secure) [dotted $m] }
+                }
+                if {[llength $W($p,secure)] > 128} { lappend NOTES "port $idx: too many VLANs for a MAC filter; NOT applied"; set W($p,secure) {} }
+            }
+        }
+        if {![string equal $W(dot1x) ""]} {
+            set W($p,dot1x) {}; set mode $o(dot1x.mode); set W($p,control) $mode
+            if {[string equal $W(dot1x) on] && ![string equal $mode force_authorized]} {
+                if {![string equal $special ""]} { lappend NOTES "port $idx: 802.1X NOT applied, the port stays open: $special"
+                } elseif {[string equal $mode force_unauthorized]} { set W($p,dot1x) {{authentication port-control force-unauthorized} {dot1x pae authenticator}}
+                } else {
+                    set l [list "authentication host-mode [expr {[string equal $mode auto] ? "multi-host" : "multi-auth"}]" "authentication periodic" \
+                        "authentication port-control auto" "authentication timer reauthenticate server" "dot1x pae authenticator"]
+                    if {[string equal $mode mac_based]} { lappend l mab; set W(mab) 1
+                        if {[number $o(dot1x.idle_timeout) 1 65535]} { lappend l "authentication timer inactivity $o(dot1x.idle_timeout)" } }
+                    if {![string equal $W(fallback) ""]} {
+                        if {$trunk} { lappend NOTES "port $idx: the fallback VLAN needs a port without tagged VLANs; left out" } else {
+                            foreach e {fail no-response} { lappend l "authentication event $e action authorize vlan $W(fallback)" } }
+                    }
+                    set W($p,dot1x) [lsort $l]
+                }
+            }
+        }
+        if {[string equal $special ""]} { set W($p,acl) $W(acl) } elseif {![string equal $W(acl) ""] && [string equal $o(opmode) aggregate]} { set aggr 1 }
+        if {[llength $W(alone)] && ![string equal $native ""]} {
+            if {!$trunk && [lsearch -exact $W(alone) $native] >= 0} { set W($p,isolated) 1 }
+            if {$trunk && [llength [minus $W(alone) [minus $W(alone) [concat $native $tagged]]]]} { set mixed 1 }
+        }
         set W($p,lag) ""
         if {[string equal $o(opmode) aggregate]} {
             if {[number $o(lag) 1 24]} { set W($p,lag) $o(lag); lappend members($o(lag)) $p } else { lappend NOTES "port $idx: IOS has no aggregation number $o(lag)" }
@@ -535,6 +740,8 @@ proc want {} {
         }
         unset o
     }
+    if {[info exists aggr]} { lappend NOTES "ACL rules and isolation: IOS cannot put them on aggregated ports; there they work only for traffic that this switch routes" }
+    if {[info exists mixed]} { lappend NOTES "device isolation: on ports with tagged VLANs it works only in networks whose router is this switch" }
     foreach g [array names members] {
         if {[lsearch -exact $UPLINK Po$g] >= 0} { lappend NOTES "aggregation $g holds the uplink and is left alone"; foreach p $members($g) { set W($p,lag) ""; }; continue }
         lappend W(channels) $g; set first [lindex $members($g) 0]
@@ -563,15 +770,38 @@ proc want {} {
     }
     set W(drops) {}
     foreach m $ST(blocked) { foreach v $W(vlans) { lappend W(drops) "[dotted $m] $v" } }
-    foreach {k what} {switch.acl.* "ACL rules" switch.dot1x.status "802.1X"} {
-        foreach n [array names c $k] { if {![string equal $c($n) disabled]} { lappend NOTES "NOT applied: $what"; break } }
+    want_querier c $rows
+}
+proc want_querier {name rows} {
+    upvar $name c; global W
+    set W(igmp) {}; set W(queriers) {}
+    foreach i $rows {
+        set at switch.vlan.$i; set v $c($at.id)
+        if {![on? c $at.igmp_snooping]} continue
+        if {[on? c $at.igmp_fastleave]} { lappend W(igmp) "$v immediate-leave" }
+        if {![on? c $at.igmp_querier_status]} continue
+        lappend W(queriers) $v
+        if {[info exists c($at.igmp_querier)] && [ip? $c($at.igmp_querier)]} { lappend W(igmp) "$v querier address $c($at.igmp_querier)" }
+        if {[info exists c($at.igmp_maxresponse)] && [number $c($at.igmp_maxresponse) 1 25]} { lappend W(igmp) "$v querier max-response-time $c($at.igmp_maxresponse)" }
+        set rsp 10; if {[info exists c($at.igmp_maxresponse)] && [number $c($at.igmp_maxresponse) 1 25]} { set rsp $c($at.igmp_maxresponse) }
+        if {[info exists c($at.igmp_groupmembership)] && [number $c($at.igmp_groupmembership) 2 3600]} {
+            set n [expr {($c($at.igmp_groupmembership) - $rsp) / 2}]; if {$n > $rsp} { lappend W(igmp) "$v querier query-interval $n" } }
     }
-    if {[info exists c(switch.routing_enabled)] && [string equal $c(switch.routing_enabled) true]} { lappend NOTES "NOT applied: routing on the switch" }
+}
+proc want_limit {idx p kbps speed} {
+    global IF NOTES
+    if {![number $kbps 64 9999999]} { return "" }
+    set s [lindex $speed 0]
+    if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set s $IF($p,speed) } elseif {![regexp {^[0-9]+$} $s]} { set s [expr {[string match Te* $p] ? 10000 : 1000}] }
+    set n [expr {round(double($kbps) / $s / 10.0)}]
+    if {$n >= 100} { return "" }
+    if {$n < 10} { lappend NOTES "port $idx: IOS limits to 10% of the port's speed at least, so this becomes [expr {$s / 10}] Mbit/s"; set n 10 }
+    return [expr {$n > 90 ? 90 : $n}]
 }
 proc have_port {p lines} {
     global H
-    array set H [list $p,shutdown 0 $p,description "" $p,portfast 0 $p,bpdufilter 0 $p,bpduguard 0 $p,isolated 0 $p,storm {} $p,poe auto $p,lag "" $p,voice "" $p,trust 0 $p,routed 0 $p,keepalive 1]
-    set mode dynamic; set acc 1; set nat 1; set all ""; set sp auto; set du auto; set st {}
+    array set H [list $p,shutdown 0 $p,description "" $p,portfast 0 $p,bpdufilter 0 $p,bpduguard 0 $p,isolated 0 $p,storm {} $p,poe auto $p,lag "" $p,voice "" $p,trust 0 $p,routed 0 $p,keepalive 1 $p,flow off $p,med 1 $p,limit "" $p,secure {} $p,secured 0 $p,dot1x {} $p,acl ""]
+    set mode dynamic; set acc 1; set nat 1; set all ""; set sp auto; set du auto; set st {}; set sec {}; set auth {}
     foreach l $lines {
         switch -glob -- $l {
             "shutdown" { set H($p,shutdown) 1 }
@@ -595,6 +825,13 @@ proc have_port {p lines} {
             "channel-group *" { set H($p,lag) [lindex $l 1] }
             "ip dhcp snooping trust" { set H($p,trust) 1 }
             "no keepalive" { set H($p,keepalive) 0 }
+            "flowcontrol receive *" { set H($p,flow) [lindex $l 2] }
+            "no lldp med-tlv-select *" { set H($p,med) 0 }
+            "srr-queue bandwidth limit *" { set H($p,limit) [lindex $l 3] }
+            "ip access-group * in" { set H($p,acl) [lindex $l 2] }
+            "switchport port-security" { set H($p,secured) 1 }
+            "switchport port-security mac-address *" { regsub { vlan (access|voice)$} [lrange $l 3 end] "" m; if {![string match sticky* $m]} { lappend sec $m } }
+            "authentication *" - "mab*" - "dot1x pae *" { lappend auth [string trim $l] }
             "storm-control * level *" {
                 if {[regexp {^storm-control (broadcast|multicast) level (pps )?([0-9.]+)([km]?)} $l x k pps n u]} {
                     set n [expr {$n * [lindex {1 1000 1000000} [lsearch {{} k m} $u]]}]
@@ -609,21 +846,59 @@ proc have_port {p lines} {
     } else { set H($p,vlan) "$mode $acc" }
     set H($p,mode) $mode; set H($p,native) [expr {[string equal $mode trunk] ? $nat : $acc}]
     set H($p,speed) "$sp $du"
+    set H($p,macs) [lsort $sec]; if {$H($p,secured)} { set H($p,secure) $H($p,macs) }
+    set H($p,dot1x) [lsort $auth]
+}
+proc have_section {head lines} {
+    global H
+    switch -glob -- $head {
+        "interface *" {
+            set p [short [lindex [split $head] 1]]
+            if {[regexp {^Vlan([0-9]+)$} $p x v]} { set H(svi,$v) $lines; if {[lsearch -glob $lines "description UniFi*"] >= 0} { lappend H(svis) $v }; return }
+            if {[regexp {^Po([0-9]+)$} $p x g]} { lappend H(channels) $g } elseif {![port? $p]} return
+            have_port $p $lines
+        }
+        "ip dhcp pool unifi-*" {
+            set out {}; set lease "lease 1 0 0"
+            foreach l $lines {
+                if {[regexp {^lease ([0-9 ]+)$} $l x t]} { set lease "lease [lrange [concat $t 0 0] 0 2]"; continue }
+                if {[regexp {^client-identifier (.*)$} $l x t]} { regsub -all {\.} $t "" t; set l "client-identifier $t" }
+                lappend out $l
+            }
+            if {[lsearch -glob $out "network *"] >= 0} { lappend out $lease }
+            set n [lindex $head 3]; lappend H(pools) $n; set H(pool,$n) $out
+        }
+        "ip access-list extended unifi-*" { set n [lindex $head 3]; lappend H(acls) $n; set H(acl,$n) [llength $lines] }
+        "radius server unifi-*" { lappend H(radius) [lindex $head 2] }
+        "aaa group server radius unifi" { set H(group) {}; foreach l $lines { if {[string match "server name *" $l]} { lappend H(group) [lindex $l 2] } } }
+    }
 }
 proc have {} {
     global H
     catch {unset H}
-    array set H {vlans {} channels {} hostname "" priority 32768 mode pvst snoopon 0 snoop "" option82 1 quiet {} drops {} guard 0 loops 0 lldp 0 sessions {} jumbo 0}
+    array set H {vlans {} channels {} hostname "" priority 32768 mode pvst snoopon 0 snoop "" option82 1 quiet {} drops {} guard 0 loops 0 lldp 0 sessions {} jumbo 0 svis {} pools {} excluded {} routes {} routing 0 defgw "" nodhcp 0 acls {}
+        aaa 0 authc 0 authz 0 mab 0 dot1x 0 radius {} group - querier 0 silent {} igmp {}}
     set run [show "show running-config"]
     if {![regexp -line {^end\s*$} $run]} { error "the running configuration did not come through whole" }
-    set p ""; set lines {}
+    set head ""; set lines {}
     foreach l [concat [split $run "\n"] [list "!"]] {
-        if {[string match " *" $l]} { if {![string equal $p ""]} { lappend lines [string trim $l] }; continue }
-        if {![string equal $p ""]} { have_port $p $lines; set p "" }
-        set l [string trim $l]
+        if {[string match " *" $l]} { lappend lines [string trim $l]; continue }
+        if {![string equal $head ""]} { have_section $head $lines }
+        set l [string trim $l]; set head $l; set lines {}
         switch -glob -- $l {
-            "interface *" { set p [short [lindex [split $l] 1]]; set lines {}
-                if {[regexp {^Po([0-9]+)$} $p x g]} { lappend H(channels) $g } elseif {![port? $p]} { set p "" } }
+            "ip routing" { set H(routing) 1 }
+            "no service dhcp" { set H(nodhcp) 1 }
+            "ip default-gateway *" { set H(defgw) [lindex $l 2] }
+            "ip dhcp excluded-address *" { lappend H(excluded) [lrange $l 3 end] }
+            "ip route *" { if {[regexp {^ip route ([0-9.]+ [0-9.]+ \S+)(.*)$} $l x k rest]} { lappend H(routes) $k; set H(route,$k) [regexp { name unifi( |$)} $rest] } }
+            "aaa new-model" { set H(aaa) 1 }
+            "aaa authentication dot1x default group unifi" { set H(authc) 1 }
+            "aaa authorization network default group unifi" { set H(authz) 1 }
+            "mab request format attribute 1 groupsize 12 *" { set H(mab) 1 }
+            "dot1x system-auth-control" { set H(dot1x) 1 }
+            "ip igmp snooping querier" { set H(querier) 1 }
+            "no ip igmp snooping vlan * querier" { lappend H(silent) [lindex $l 5] }
+            "ip igmp snooping vlan * *" { lappend H(igmp) [lrange $l 4 end] }
             "hostname *" { set H(hostname) [lindex $l 1] }
             "system mtu jumbo *" { set H(jumbo) [expr {[lindex $l 3] > 1500}] }
             "spanning-tree mode *" { set H(mode) [lindex $l 2] }
@@ -646,6 +921,159 @@ proc have {} {
     foreach l [split [show "show vlan brief"] "\n"] { if {[regexp {^([0-9]+)\s+\S.*\s(active|suspended|act/|sus/)} $l x v]} { lappend H(vlans) $v } }
     if {![llength $H(vlans)]} { error "show vlan brief lists no VLANs" }
 }
+proc read_template {} {
+    global SW
+    set t [show? "show sdm prefer"]
+    set SW(template) ""; set SW(next) ""; set SW(lite) [regexp {^WS-C2960X.*-LL$} $SW(model)]
+    regexp {current template is\W+(?:the\W+)?([a-z-]+)} $t x SW(template)
+    if {[regexp {next reload[^a-z\n]*(?:the )?template\W+(?:will be|is)\W+(?:the\W+)?([a-z-]+)} $t x n]} { set SW(next) $n }
+    set SW(l3) [expr {!$SW(lite) && ([string match WS-C2960XR* $SW(model)] || [string match *routing* $SW(template)])}]
+}
+proc plan_routing {} {
+    global W H ST SW HOLD SVIS
+    upvar S S
+    set svis $W(svis); set SVIS {}
+    if {$W(routing) && !$SW(l3)} {
+        lappend HOLD "routing: this switch is not ready for it, type: unifi routing on"
+        set svis {}
+    }
+    foreach v $svis {
+        if {[info exists H(svi,$v)] && [lsearch $H(svis) $v] < 0 && [lsearch -glob $H(svi,$v) "ip address *"] >= 0} {
+            lappend HOLD "routing: VLAN $v already has an address on this switch (interface Vlan$v), remove that first"; continue }
+        lappend SVIS $v
+    }
+    set pools {}; foreach n $W(pools) { if {[lsearch -exact $SVIS [lindex [split $n -] 1]] >= 0} { lappend pools $n } }
+    foreach n $H(pools) {
+        if {[lsearch -exact $pools $n] < 0} { step switch "remove DHCP $n" [list "no ip dhcp pool $n"]; continue }
+        if {[lsearch -exact $H(pool,$n) [lindex $W(pool,$n) 0]] < 0 || ([string match "host *" [lindex $W(pool,$n) 0]] && ![string equal [lsort $H(pool,$n)] [lsort $W(pool,$n)]])} {
+            step switch "DHCP $n starts anew" [list "no ip dhcp pool $n"]; set anew($n) 1 }
+    }
+    foreach v [minus $H(svis) $SVIS] { step switch "no longer the router of VLAN $v" [list "no interface Vlan$v"] }
+    if {[llength $W(rules)] && ![info exists H(acl,$W(acl))]} { set H(acl,$W(acl)) 0 }
+    if {[llength $W(rules)] && $H(acl,$W(acl)) != [llength $W(rules)]} {
+        set l [expr {$H(acl,$W(acl)) ? [list "no ip access-list extended $W(acl)"] : {}}]
+        for {set i 0} {$i < [llength $W(rules)]} {incr i 40} { step switch "[llength $W(rules)] rules" [concat $l [list "ip access-list extended $W(acl)"] [lrange $W(rules) $i [expr {$i + 39}]] exit]; set l {} }
+    }
+    foreach v $SVIS {
+        set have {}; if {[info exists H(svi,$v)]} { set have $H(svi,$v) }
+        set out {}
+        foreach l $have { if {([string match "ip helper-address *" $l] || [string match "ip access-group *" $l]) && [lsearch -exact $W(svi,$v) $l] < 0} { lappend out "no $l" } }
+        set out [concat $out [minus $W(svi,$v) $have]]
+        if {[lsearch -exact $have shutdown] >= 0 || [lsearch $H(svis) $v] < 0} { lappend out "no shutdown" }
+        if {[llength $out]} { step switch "router of VLAN $v" [concat [list "interface Vlan$v"] $out] }
+    }
+    set lines {}
+    foreach x $H(excluded) { if {[lsearch -exact $W(excluded) $x] < 0} {
+        foreach n $H(pools) { foreach {k a m} [lindex $H(pool,$n) [lsearch -glob $H(pool,$n) "network *"]] {
+            if {[string equal $k network] && [string equal [net [lindex $x 0] $m] $a]} { lappend lines "no ip dhcp excluded-address $x"; break } } }
+    } }
+    if {[llength $pools]} {
+        set lines [concat $lines [split_lines "ip dhcp excluded-address " [minus $W(excluded) $H(excluded)]]]
+        if {$H(nodhcp)} { lappend lines "service dhcp" }
+    }
+    step switch "DHCP ranges" $lines
+    foreach n $pools {
+        set have {}; if {[info exists H(pool,$n)] && ![info exists anew($n)]} { set have $H(pool,$n) }
+        set out {}
+        foreach l [minus $have $W(pool,$n)] { if {[lsearch -glob $W(pool,$n) "[lindex $l 0] *"] < 0} { lappend out "no $l" } }
+        foreach l [minus $W(pool,$n) $have] {
+            if {[regexp {^client-identifier (.*)$} $l x t]} { regsub -all {(....)} $t {\1.} t; set l "client-identifier [string trimright $t .]" }
+            lappend out $l
+        }
+        if {[llength $out]} { step switch "DHCP $n" [concat [list "ip dhcp pool $n"] $out exit] }
+    }
+    plan_routes $SVIS
+}
+proc split_lines {before items} { set out {}; foreach x $items { lappend out "$before$x" }; return $out }
+proc plan_routes {svis} {
+    global W H ST SW HOLD
+    upvar S S
+    set own {}; set theirs {}
+    foreach k $H(routes) { if {$H(route,$k)} { lappend own $k } else { lappend theirs $k } }
+    if {[llength $svis]} {
+        set want {}
+        foreach k $W(routes) {
+            if {[lsearch -exact $theirs $k] >= 0} continue
+            if {[string match "0.0.0.0 0.0.0.0 *" $k] && [lsearch -glob $theirs "0.0.0.0 0.0.0.0 *"] >= 0} { continue }
+            if {[regexp { Vlan([0-9]+)$} $k x v] && [lsearch -exact $svis $v] < 0} continue
+            lappend want $k
+        }
+        set ip [lindex [split [string range [inform_url] 7 end] :/] 0]
+        set via ""
+        foreach k $own { if {[string match "$ip 255.255.255.255 *" $k]} { set via [lindex $k 2] } }
+        if {[string equal $via ""] && ![info exists SW(near)] && [lsearch -glob $theirs "0.0.0.0 0.0.0.0 *"] < 0} { set via [expr {[string equal $H(defgw) ""] ? $SW(gw) : $H(defgw)}] }
+        if {[ip? $ip] && ![string equal $via ""]} { lappend want "$ip 255.255.255.255 $via" }
+        if {[llength $want] + [llength $theirs] > 16} { lappend HOLD "routing: more than the 16 static routes that a 2960-X can have" }
+    } elseif {$ST(routing) || [llength $own]} { set want {} } else return
+    set out {}
+    if {![llength $svis] && $ST(routing) && $H(routing)} { lappend out "no ip routing" }
+    foreach k [lsort -decreasing [minus $want $own]] { lappend out "ip route $k name unifi" }
+    foreach k [minus $own $want] { lappend out "no ip route $k name unifi" }
+    if {[llength $svis] && !$H(routing)} { lappend out "ip routing" }
+    if {![llength $out]} return
+    if {[string equal $ST(noroute) [sum $out]]} { lappend HOLD "routing: the controller was not reachable with it, so it was undone; it is tried again when you change something in UniFi, or with: unifi routing on"; return }
+    step routing [expr {[llength $svis] ? "routing between networks" : "no routing any more"}] $out
+}
+proc plan_vtp {vlans} {
+    global HOLD
+    upvar S S
+    set high {}; foreach v $vlans { if {$v > 1005} { lappend high $v } }
+    if {![llength $high]} { return $vlans }
+    set t [show? "show vtp status"]; set mode ""; set domain ""
+    regexp {Operating Mode\s*:\s*([A-Za-z]+)} $t x mode
+    regexp -line {VTP Domain Name[ \t]*:[ \t]*(\S*)} $t x domain
+    if {[lsearch {"" transparent off} [string tolower $mode]] >= 0 || [regexp {running[ \t]*:[ \t]*3} $t]} { return $vlans }
+    if {[string equal $domain ""] && [string equal [string tolower $mode] server]} { step switch "VTP off, for VLAN [ranges $high]" {{vtp mode transparent}}; return $vlans }
+    lappend HOLD "VLAN [ranges $high]: needs 'vtp mode transparent', and this switch is in VTP domain $domain; type that yourself if no other switch depends on it"
+    return [minus $vlans $high]
+}
+proc plan_radius {when} {
+    global W H HOLD
+    upvar S S
+    set ours [expr {$H(authc) || [llength $H(radius)] || [llength $H(group)] > 1 || ![string equal $H(group) -]}]
+    if {[string equal $W(dot1x) ""] || ([string equal $W(dot1x) off] && !$ours)} return
+    if {[string equal $W(dot1x) on] && !$H(aaa)} {
+        if {[string equal $when first]} { lappend HOLD "802.1X waits for you: 'aaa new-model' changes how people log in to the switch, so type it yourself (see the guide)"
+            foreach k [array names W *,dot1x] { unset W($k) } }
+        return
+    }
+    set out {}
+    if {[string equal $W(dot1x) on] && [string equal $when first]} {
+        foreach n [minus $W(radius) $H(radius)] { step switch "RADIUS server" [concat $W(radius,$n) exit] }
+        if {![string equal [lsort $W(radius)] [lsort $H(group)]] && [llength $W(radius)]} {
+            set l {}; if {![string equal $H(group) -]} { foreach n [minus $H(group) $W(radius)] { lappend l "no server name $n" } }
+            foreach n [minus $W(radius) $H(group)] { lappend l "server name $n" }
+            step switch "RADIUS group" [concat [list "aaa group server radius unifi"] $l exit]
+        }
+        if {!$H(authc)} { lappend out "aaa authentication dot1x default group unifi" }
+        if {!$H(authz) && $W(dynvlan)} { lappend out "aaa authorization network default group unifi" }
+        if {!$H(mab) && $W(mab)} { lappend out "mab request format attribute 1 groupsize 12 separator - uppercase" }
+        if {!$H(dot1x)} { lappend out "dot1x system-auth-control" }
+    } elseif {[string equal $when last]} {
+        if {[string equal $W(dot1x) off]} {
+            if {$H(dot1x)} { lappend out "no dot1x system-auth-control" }
+            if {$H(authc)} { lappend out "no aaa authentication dot1x default" }
+        }
+        if {$H(authz) && ([string equal $W(dot1x) off] || !$W(dynvlan))} { lappend out "no aaa authorization network default group unifi" }
+        if {[string equal $W(dot1x) off] && ![string equal $H(group) -]} { lappend out "no aaa group server radius unifi" }
+        foreach n [minus $H(radius) $W(radius)] { lappend out "no radius server $n" }
+    }
+    step switch "802.1X" $out
+}
+proc plan_querier {} {
+    global W H ST
+    upvar S S
+    set out {}; set kinds {immediate-leave {querier address} {querier max-response-time} {querier query-interval}}
+    foreach l [minus $H(igmp) $W(igmp)] { if {[lsearch $W(vlans) [lindex $l 0]] >= 0} { foreach k $kinds {
+        if {[string match "$k*" [lrange $l 1 end]] && [lsearch -glob $W(igmp) "[lindex $l 0] $k*"] < 0} { lappend out "no ip igmp snooping vlan [lindex $l 0] $k" } } } }
+    set silent [minus $W(vlans) $W(queriers)]
+    if {[llength $W(queriers)]} {
+        if {[llength [minus $W(queriers) [minus $W(queriers) $H(silent)]]]} { lappend out "no ip igmp snooping querier" "ip igmp snooping querier"; set H(silent) {} } elseif {!$H(querier)} { lappend out "ip igmp snooping querier" }
+        foreach v [minus $silent $H(silent)] { lappend out "no ip igmp snooping vlan $v querier" }
+    } elseif {$H(querier) && [llength $H(silent)]} { lappend out "no ip igmp snooping querier" }
+    foreach l [minus $W(igmp) $H(igmp)] { lappend out "ip igmp snooping vlan $l" }
+    step switch "IGMP querier" $out
+}
 proc allowed {spec} {
     set out {}; set cur ""; set add ""
     foreach r [split $spec ,] {
@@ -655,8 +1083,8 @@ proc allowed {spec} {
     return [lappend out "switchport trunk allowed vlan $add$cur"]
 }
 proc plan {} {
-    global W H ST UPLINK SW
-    set S {}
+    global W H ST UPLINK SW HOLD
+    set S {}; set HOLD {}
     proc step {where what lines} { upvar S S; if {[llength $lines]} { lappend S [list $where $what $lines] } }
     set odd {1002 1003 1004 1005}
     foreach n $ST(sessions) { if {[lsearch $H(sessions) $n] >= 0 && ![info exists W(mirror)]} { step switch mirror [list "no monitor session $n"] } }
@@ -668,7 +1096,7 @@ proc plan {} {
         step switch "spanning tree priority" [list "spanning-tree [expr {[string equal $H(mode) mst] ? "mst 0" : "vlan 1-4094"}] priority $W(priority)"] }
     if {$W(guard) && !$H(guard)} { step switch "BPDU guard recovery" {{errdisable recovery cause bpduguard}} }
     if {$W(loops) && !$H(loops)} { step switch "loop recovery" {{errdisable recovery cause loopback}} }
-    foreach v [minus $W(vlans) [concat $H(vlans) $odd]] { step switch "VLAN $v" [list "vlan $v" exit] }
+    foreach v [plan_vtp [minus $W(vlans) [concat $H(vlans) $odd]]] { step switch "VLAN $v" [list "vlan $v" exit] }
     set up [lindex $UPLINK end]
     if {[llength $UPLINK] && [info exists H($up,mode)] && !$H($up,routed) && [llength $W(vlans)] > 1} {
         if {![string equal $H($up,mode) trunk]} {
@@ -678,6 +1106,8 @@ proc plan {} {
             if {[llength $more]} { step uplink "$up also carries VLAN [ranges $more]" [list "interface $up" "switchport trunk allowed vlan add [ranges $more]"] }
         }
     }
+    plan_routing
+    plan_radius first
     if {![string equal $W(snoop) $H(snoop)] || (![string equal $W(snoop) ""] && $H(option82))} {
         if {![string equal $H(snoop) ""]} { step switch "DHCP snooping" {{no ip dhcp snooping} {no ip dhcp snooping vlan 1-4094}} }
         if {![string equal $W(snoop) ""]} {
@@ -691,9 +1121,14 @@ proc plan {} {
         if {![info exists H($p,vlan)]} { if {[string match Po* $p]} { have_port $p {} } else continue }
         if {$H($p,routed)} { continue }
         set out {}; set what {}
-        foreach k {lag description voice vlan portfast bpdufilter bpduguard isolated storm poe speed keepalive shutdown} {
+        set front {}
+        foreach k {lag description voice vlan portfast bpdufilter bpduguard isolated storm poe speed flow med limit keepalive secure dot1x acl shutdown} {
             if {![info exists W($p,$k)]} continue
             set v $W($p,$k); set h $H($p,$k)
+            if {[string equal $k acl] && ![string equal $h ""] && ![string match unifi-* $h]} {
+                if {![string equal $v ""]} { lappend HOLD "$p has an access list of its own ($h); UniFi's rules are not on it" }
+                continue
+            }
             set again [expr {[string equal $k portfast] && $v && [info exists W($p,vlan)] && ![string equal [lindex $W($p,vlan) 0] [lindex $H($p,vlan) 0]]}]
             if {[string equal $v $h] && !$again} continue
             lappend what $k
@@ -716,12 +1151,29 @@ proc plan {} {
                 poe { lappend out "power inline $v" }
                 speed { if {[string equal $v "auto auto"]} { lappend out "no duplex" "no speed" } else {
                         lappend out "speed [lindex $v 0]" [expr {[string equal [lindex $v 1] auto] ? "no duplex" : "duplex [lindex $v 1]"}] } }
+                flow { lappend out [expr {[string equal $v off] ? "flowcontrol receive off" : "flowcontrol receive $v"}] }
+                med { foreach t {network-policy location inventory-management} { lappend out "[expr {$v ? "" : "no "}]lldp med-tlv-select $t" } }
+                limit { lappend out [expr {[string equal $v ""] ? "no srr-queue bandwidth limit" : "srr-queue bandwidth limit $v"}] }
+                acl { lappend out [expr {[string equal $v ""] ? "no ip access-group $h in" : "ip access-group $v in"}] }
+                secure {
+                    if {$H($p,secured)} { lappend front "no switchport port-security" }
+                    foreach m $H($p,macs) { lappend front "no switchport port-security mac-address $m" }
+                    if {[llength $v]} {
+                        lappend out "switchport port-security maximum [llength $v]" "switchport port-security violation restrict"
+                        foreach m $v { lappend out "switchport port-security mac-address $m" }
+                        lappend out "switchport port-security"
+                    } else { lappend out "no switchport port-security maximum" "no switchport port-security violation" }
+                }
+                dot1x {
+                    foreach l $h { if {[lsearch -exact $v $l] < 0} { regsub {(port-control|host-mode|reauthenticate|inactivity|fail|no-response|pae) .*$} $l {\1} f; lappend front "no $f" } }
+                    foreach l $v { if {[lsearch -exact $h $l] < 0} { lappend out $l } }
+                }
                 keepalive { lappend out [expr {$v ? "keepalive 10" : "no keepalive"}] }
                 shutdown { lappend out [expr {$v ? "shutdown" : "no shutdown"}] }
             }
         }
         if {[info exists W($p,lag)] && ![string equal $W($p,lag) ""] && ![string equal $W($p,lag) $H($p,lag)]} { lappend out "channel-group $W($p,lag) mode active" }
-        if {[llength $out]} { step $p [join $what ", "] [concat [list "interface $p"] $out] }
+        if {[llength $out] || [llength $front]} { step $p [join $what ", "] [concat [list "interface $p"] $front $out] }
     }
     if {[info exists snoop]} { step switch "DHCP snooping" $snoop }
     foreach g [minus $ST(channels) $W(channels)] { if {[lsearch $H(channels) $g] >= 0} { step switch aggregation [list "no interface Port-channel$g"] } }
@@ -736,6 +1188,9 @@ proc plan {} {
     }
     foreach d $ST(drops) { if {[lsearch -exact $H(drops) $d] >= 0 && [lsearch -exact $W(drops) $d] < 0} { step switch "unblock client" [list "no mac address-table static [lindex $d 0] vlan [lindex $d 1] drop"] } }
     foreach d [minus $W(drops) $H(drops)] { step switch "block client" [list "mac address-table static [lindex $d 0] vlan [lindex $d 1] drop"] }
+    plan_radius last
+    plan_querier
+    foreach n $H(acls) { if {![string equal $n $W(acl)]} { step switch "old rules" [list "no ip access-list extended $n"] } }
     foreach v [minus $ST(vlans) [concat $W(vlans) $odd 1]] { if {[lsearch $H(vlans) $v] >= 0} { step switch "remove VLAN $v" [list "no vlan $v"] } }
     return $S
 }
@@ -748,6 +1203,20 @@ proc own {} {
         set ST($k) $keep
     }
 }
+proc route_step {lines} {
+    global ST
+    foreach l $lines { if {[string equal $l "ip routing"]} { set ST(routing) 1 } }
+    save_state
+    foreach l $lines { type [list $l] }
+    for {set i 0; set ok 0} {$i < 9 && !$ok} {incr i} { after 5000; set ok [reachable] }
+    if {$ok} { set ST(noroute) ""; foreach l $lines { if {[string equal $l "no ip routing"]} { set ST(routing) 0 } }; save_state; return }
+    log "the controller is gone after changing the routes: changing them back"
+    set undo {}
+    foreach l $lines { set undo [concat [list [expr {[string match "no *" $l] ? [string range $l 3 end] : "no $l"}]] $undo] }
+    foreach l $undo { type [list $l] }
+    foreach l $lines { if {[string equal $l "ip routing"]} { set ST(routing) 0 } }
+    set ST(noroute) [sum $lines]; save_state
+}
 proc reachable {} {
     regexp {^http://([^:/]+):([0-9]+)} [inform_url] x h p
     if {[catch {socket $h $p} s]} { return 0 }
@@ -755,7 +1224,14 @@ proc reachable {} {
     return 1
 }
 proc push {} {
-    global SET UPLINK LEFT H NOUP
+    global HOLD SAID
+    set HOLD {}
+    push_all
+    if {[llength $HOLD] && ![string equal $SAID $HOLD]} { foreach n $HOLD { log "waiting: $n" } }
+    set SAID $HOLD
+}
+proc push_all {} {
+    global SET UPLINK LEFT H NOUP HOLD
     set LEFT ""
     if {![string equal $SET(apply) on]} return
     if {![llength $UPLINK]} { set LEFT "the uplink port is not known; choose it with: unifi uplink"; return }
@@ -764,7 +1240,7 @@ proc push {} {
         set todo {}
         foreach s $steps { if {!([string equal [lindex $s 0] uplink] && [info exists NOUP])} { lappend todo $s } }
         set steps $todo
-        if {![llength $steps]} { if {[info exists NOUP]} { set LEFT "the uplink could not become a trunk" }; return }
+        if {![llength $steps]} { set LEFT [join $HOLD "; "]; if {[info exists NOUP]} { set LEFT "the uplink could not become a trunk; $LEFT" }; return }
         if {$try == 3} break
         own; save_state
         set names {}
@@ -782,6 +1258,7 @@ proc push {} {
                     } else { type [list "interface $up" [expr {[string match dynamic* $mode] ? "no switchport mode" : "switchport mode $mode"}] "no switchport trunk native vlan"] }
                     set NOUP 1
                 }
+            } elseif {[string equal $where routing]} { route_step $lines
             } elseif {$try == 1} { type $lines } else {
                 set head [lindex $lines 0]
                 if {![string match "interface *" $head]} { type $lines; continue }
@@ -794,11 +1271,12 @@ proc push {} {
     }
     foreach s $steps { append LEFT "[lindex $s 0]: [lindex $s 1]; " }
     log "not applied: $LEFT"
+    append LEFT [join $HOLD "; "]
 }
 proc inform_url {} { global ST SET; return [expr {[string equal $ST(url) ""] ? $SET(inform) : $ST(url)}] }
 proc model {} { global SW; return [lindex {{USPH24P USW-Pro-HD-24-PoE 60786} {US48PRO USW-Pro-48-PoE 60263}} [expr {$SW(copper) == 48}]] }
 proc payload {} {
-    global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED
+    global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED IPS W AUTHED LOCATE
     set now [clock seconds]; set rows {}; set nr 0
     foreach g [array names CH] { set lead($g) ""; foreach m $CH($g) { set chan([lindex $m 0]) $g; if {[string equal $lead($g) ""]} { set lead($g) [lindex $m 0] } } }
     foreach p $SW(ports) {
@@ -834,7 +1312,7 @@ proc payload {} {
         foreach e [lrange $found 0 199] {
             set id "$p,[lindex $e 0]"
             if {![info exists LEARNED($id)]} { set LEARNED($id) $now }
-            lappend t "{\"mac\":\"[lindex $e 0]\",\"vlan\":[lindex $e 1],\"age\":0,\"static\":false,\"uptime\":[expr {$now - $LEARNED($id)}]}"
+            lappend t "{\"mac\":\"[lindex $e 0]\",\"vlan\":[lindex $e 1],\"age\":0,\"static\":false,\"uptime\":[expr {$now - $LEARNED($id)}][expr {[info exists IPS([lindex $e 0],[lindex $e 1])] ? ",\"ip\":\"$IPS([lindex $e 0],[lindex $e 1])\"" : ""}]}"
         }
         if {[llength $t]} { append r ",\"mac_table\":\[[join $t ,]\],\"mac_table_count\":[llength $found]" }
         if {[info exists POE($p)]} {
@@ -842,6 +1320,9 @@ proc payload {} {
             append r ",\"port_poe\":true,\"poe_caps\":3,\"poe_enable\":[jb $on],\"poe_good\":[jb $on],\"poe_mode\":\"[expr {[regexp {off|never} $a] ? "off" : "auto"}]\""
             if {$on} { append r ",\"poe_power\":\"[format %.2f $w]\",\"poe_class\":\"[expr {[regexp {^[0-9]$} $c] ? "Class $c" : "Unknown"}]\"" }
         } else { append r ",\"port_poe\":false" }
+        if {[info exists W($p,control)] && [string equal $W(dot1x) on]} {
+            append r ",\"dot1x_mode\":\"[lindex {force_auth force_unauth auto mac_based} [lsearch {force_authorized force_unauthorized auto mac_based} [expr {[string equal $W($p,control) multi_host] ? "auto" : $W($p,control)}]]]\",\"dot1x_status\":\"[expr {[string equal $W($p,control) force_authorized] || [info exists AUTHED($p)] ? "authorized" : "unauthorized"}]\""
+        }
         if {[info exists ERR($p)]} { append r ",\"error_disabled\":true,\"error_disabled_reason\":[expr {[string match loop* $ERR($p)] ? 1 : 2}]" }
         lappend rows "{$r}"
     }
@@ -858,9 +1339,11 @@ proc payload {} {
     append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
     if {![string equal $HW(temp) ""]} { append b ",\"general_temperature\":$HW(temp)" }
     append b ",\"total_max_power\":[format %.0f $POE(budget)],\"poe_power_used\":\"[format %.2f $POE(used)]\""
+    append b ",\"locating\":[jb $LOCATE]"
+    if {![string equal $SW(rtmac) ""]} { append b ",\"ethernet_table\":\[{\"name\":\"eth0\",\"mac\":\"$SW(mac)\",\"num_port\":[llength $rows]},{\"name\":\"rt0\",\"mac\":\"$SW(rtmac)\"}\]" }
     append b ",\"if_table\":\[{\"name\":\"eth0\",\"mac\":\"$SW(mac)\",\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"up\":true,\"full_duplex\":true,\"speed\":1000,\"num_port\":[llength $rows]}\]"
     append b ",\"sys_stats\":{\"mem_total\":$HW(memt),\"mem_used\":$HW(memu),\"mem_buffer\":0},\"system-stats\":{\"cpu\":\"$HW(cpu)\",\"uptime\":\"$up\",\"mem\":\"[format %.1f [expr {$HW(memt) ? 100.0 * $HW(memu) / $HW(memt) : 0.0}]]\"}"
-    append b ",\"switch_caps\":{\"feature_caps\":[expr {4 | 8 | 16 | 64 | 256 | 8192 | 524288 | 1048576 | ([llength $UPLINK] ? 128 : 0)}],\"feature_caps2\":0,\"stp_caps\":3,\"storm_control_caps\":1,\"vlan_caps\":6,\"max_mirror_sessions\":1,\"max_aggregate_sessions\":24}"
+    append b ",\"switch_caps\":{\"feature_caps\":[expr {2 | 4 | 8 | 16 | 32 | 64 | 256 | 512 | 8192 | 524288 | 1048576 | 67108864 | $SW(l3) | ([llength $UPLINK] ? 128 : 0)}],\"feature_caps2\":0,\"stp_caps\":3,\"storm_control_caps\":1,\"vlan_caps\":6,\"igmp_snoop_caps\":0,\"max_l3_intf\":[expr {$SW(l3) ? 16 : 0}],\"max_static_routes\":[expr {$SW(l3) ? 14 : 0}],\"max_reserved_routes\":0,\"max_global_acls\":32,\"max_custom_ip_acls\":128,\"max_custom_mac_acls\":0,\"max_mirror_sessions\":1,\"max_aggregate_sessions\":24}"
     if {![string equal $LEFT ""]} { append b ",\"commit_errors\":[js [string range $LEFT 0 400]]" }
     return "{$b,\"lldp_table\":\[[join $near ,]\],\"port_table\":\[[join $rows ,]\]}"
 }
@@ -939,7 +1422,7 @@ proc inform {} {
     }
     return 10
 }
-proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) nr $ST(nr) reset $ST(reset)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 proc setparam {name} {
     upvar $name R; global ST DEFKEY SET
     set m(cfgversion) ""
@@ -957,16 +1440,16 @@ proc setparam {name} {
     }
     if {[info exists R(system_cfg)] && $ST(adopted)} {
         set keep {}         ;# accounts and keys for logins this agent does not have are not kept
-        foreach l [split $R(system_cfg) "\n"] { if {[regexp {^(switch\.(vlan|port|stp|dhcp_snoop|jumboframes|routing_enabled|acl|dot1x\.status)|resolv\.host\.1\.name=)} $l]} { lappend keep $l } }
-        set ST(cfg) [join $keep "\n"]; log "new settings from UniFi"; set push 1
+        foreach l [split $R(system_cfg) "\n"] { if {[regexp {^(switch\.(vlan|port|stp|dhcp_snoop|jumboframes|routing_enabled|routing_interface|netconf|acl|dot1x|radius\.auth)|resolv\.host\.1\.name=)} $l]} { lappend keep $l } }
+        set ST(cfg) [join $keep "\n"]; log "new settings from UniFi"; set push 1; set ST(noroute) ""
     }
     if {![string equal $m(cfgversion) ""]} { set ST(cfgversion) $m(cfgversion) }
     save_state
-    if {$push} { push }
+    if {$push} { push; read_wanted }
     return 2
 }
 proc command {name} {
-    upvar $name R; global SW SET POE UPLINK ST
+    upvar $name R; global SW SET POE UPLINK ST LOCATE
     set p ""; set c ""
     if {[info exists R(cmd)]} { set c $R(cmd) }
     foreach k {port_idx port} { if {[info exists R($k)] && [number $R($k) 1 [llength $SW(ports)]]} { set p [lindex $SW(ports) [expr {$R($k) - 1}]] } }
@@ -980,17 +1463,31 @@ proc command {name} {
         if {[string equal $c port-recovery]} { type [list "interface $p" shutdown "no shutdown"]; return }
         if {![info exists POE($p)] || [regexp {off|never} [lindex $POE($p) 0]]} { log "$p has no PoE to cycle"; return }
         type [list "interface $p" "power inline never"]; after 5000; type [list "interface $p" "power inline auto"]
+    } elseif {[string equal $c clear-all-counters] || ([string equal $c clear-counters] && ![string equal $p ""])} {
+        log "reset statistics $p"
+        if {[catch {typeahead "y"}]} { log "this IOS cannot answer its own question, so the statistics stay"; return }
+        show? [string trim "clear counters $p"]
+    } elseif {[regexp {^(un)?set-locate$} $c x off]} { locate [string equal $off ""]
     } else { log "command $c is not supported" }
 }
+proc locate {on} {
+    global LOCATE SW
+    regexp {[0-9]+} [lindex $SW(ports) 0] m
+    set w [expr {$on ? "on" : "off"}]
+    foreach c [list "hw-module beacon switch $m $w" "hw-module beacon $w switch $m" "hw-module switch $m beacon $w"] {
+        if {![catch {show $c}]} { set LOCATE $on; log "locate $w"; return }
+    }
+    log "locate: this IOS has no command for the light"
+}
 proc start {} {
-    global UPLINK LEFT CONTACT BAD NONCE START
-    set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set START [clock seconds]
+    global UPLINK LEFT CONTACT BAD NONCE START LOCATE SW SAID
+    set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set START [clock seconds]
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
-    read_version; read_poe; read_macs; read_slow; find_uplink
+    read_version; read_template; read_poe; read_macs; read_slow; find_uplink
 }
 proc run {} {
-    global SET ST ROUND START
+    global SET ST ROUND START VERSION
     crypto_init
     start
     if {[string equal [inform_url] ""]} { log "no controller set: type unifi"; return }
@@ -999,10 +1496,12 @@ proc run {} {
         set began [clock seconds]
         if {[catch {
             load_set
+            if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
+            if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget }
             read_ports; read_macs; read_poe
-            if {$began - $slow >= 60} { read_slow; find_uplink; set slow $began }
-            if {$first && $ST(adopted) && ![string equal $ST(cfg) ""]} { push }     ;# puts back what was changed by hand
+            if {$began - $slow >= 60} { read_slow; read_wanted; find_uplink; set slow $began }
+            if {$first && $ST(adopted) && ![string equal $ST(cfg) ""]} { push; read_wanted }     ;# puts back what was changed by hand
             set first 0
             set wait [inform]
         } e]} { contact "problem: $e"; set wait 15 }
@@ -1019,15 +1518,17 @@ proc usage {} {
     puts "unifi apply on|off   let UniFi configure this switch"
     puts "unifi uplink <port>  the port towards your network, like Gi1/0/48, or auto"
     puts "unifi controller <address>"
+    puts "unifi routing on     make the switch ready to be the router of networks (needs a restart)"
     puts "unifi forget         be adopted again (after removing the switch in UniFi)"
     puts "unifi restart on|off let UniFi restart the switch"
     puts "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
-    global NOTES
+    global NOTES HOLD
     if {[catch {want; have; set steps [plan]} e]} { puts "No plan: $e"; return }
     if {![llength $steps]} { puts "The switch already has all of UniFi's settings." }
     foreach s $steps { puts "\n[lindex $s 0]: [lindex $s 1]"; foreach l [lindex $s 2] { puts "    $l" } }
+    foreach n $HOLD { puts "waiting: $n" }
     foreach n $NOTES { puts "note: $n" }
 }
 proc console {words} {
@@ -1040,6 +1541,7 @@ proc console {words} {
             puts "controller  [inform_url]"
             puts "adopted     [expr {$ST(adopted) ? "yes" : "no: press Adopt in UniFi"}]"
             puts "uplink      [expr {[llength $UPLINK] ? [join $UPLINK {, }] : "NOT FOUND: set it with unifi uplink <port>"}]"
+            puts "routing     [expr {$SW(l3) ? "ready" : [string match *routing* $SW(next)] ? "ready after a restart of the switch" : "not ready, see: unifi routing on"}]"
             puts "UniFi configures this switch: $SET(apply)"
             puts [show? "show logging | include UNIFI:"]
         }
@@ -1062,6 +1564,17 @@ proc console {words} {
         controller {
             if {![regexp {^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$} $a]} { puts "Give the controller's IP address, like 192.168.1.10"; return }
             set SET(inform) http://$a:8080/inform; set SET(reset) [expr {$SET(reset) + 1}]; save_set; puts "Done. The switch now has to be adopted (again)."
+        }
+        routing {
+            if {![string equal $a on]} { usage; return }
+            if {$SW(lite)} { puts "$SW(model) has the LAN Lite licence, and that cannot route."; return }
+            if {[string length $ST(noroute)]} { set SET(retry) [clock seconds]; save_set }
+            if {$SW(l3)} { puts "Ready. UniFi now offers this switch as the router of a new network."; return }
+            type {{sdm prefer lanbase-routing}}
+            read_template
+            puts "Set for the next start: [expr {[string equal $SW(next) ""] ? "(IOS does not say; look at: show sdm prefer)" : $SW(next)}]"
+            puts "Now restart the switch when that suits you:   write memory   and then   reload"
+            puts "After that, UniFi offers it as the router of a new network."
         }
         forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; puts "Done. Within five minutes the switch asks to be adopted again." }
         restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; puts "Done." }

@@ -1,10 +1,12 @@
 # Catalyst 2960-X in UniFi
 
 A script that runs **on the switch itself** and makes a Catalyst 2960-X (made with the 48-port PoE models in mind) appear in
-UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients in UniFi, and set ports and VLANs there.
+UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients in UniFi, and set ports, VLANs and
+[routing between VLANs](#let-the-switch-route-between-vlans) there.
 No extra computer, no change to IOS.
 
-> **Status.** A real UniFi Network 10.6.111 controller adopts it, and names, VLANs, PoE and a power cycle set there arrived.
+> **Status.** A real UniFi Network 10.6.111 controller adopts it, and what was set there arrived: names, VLANs, PoE,
+> networks routed by the switch with their DHCP, routes, ACLs and port limits.
 > The switch in those tests was **simulated**, with the same old Tcl version that IOS has. Nobody has run this on a real
 > 2960-X yet. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
@@ -52,6 +54,7 @@ No extra computer, no change to IOS.
 | `unifi apply on` / `off` | let UniFi configure the switch, or stop that |
 | `unifi uplink Gi1/0/48` | the port towards your network, if it found the wrong one or none |
 | `unifi controller 192.168.1.10` | another controller |
+| `unifi routing on` | make the switch ready to route between VLANs; needs one restart |
 | `unifi forget` | after you removed the switch in UniFi: be adopted again |
 | `unifi restart on` | let UniFi restart the switch |
 | `unifi test` | how long a report takes on this switch |
@@ -61,13 +64,75 @@ If your IOS does not pass on the words after `unifi`, it shows this list and ask
 ## What works from UniFi
 
 - **Ports**: name, on/off, speed and duplex, untagged and tagged VLANs, voice VLAN, PoE on/off, PoE power cycle, isolation, storm control,
-  edge port, BPDU guard, loop protection, aggregation (LACP), one mirror, re-enabling a port after an error.
-- **Switch**: name, VLANs, rapid spanning tree and priority, IGMP snooping per VLAN, DHCP snooping, blocking a client, jumbo frames
+  edge port, BPDU guard, loop protection, aggregation (LACP), one mirror, re-enabling a port after an error, egress limit, MAC filter,
+  flow control, LLDP-MED, 802.1X.
+- **Switch**: name, VLANs, rapid spanning tree and priority, IGMP snooping and querier per VLAN, DHCP snooping, blocking a client, jumbo frames
   (after a restart of the switch, an IOS rule).
-- **Shown**: link, speed, traffic, errors, clients, neighbours, spanning tree and PoE watts per port; PoE budget, temperature, processor, memory.
+- **Routing**: networks with this switch as router, DHCP server with fixed addresses, DHCP relay, static routes.
+- **Rules**: ACL rules for addresses, networks and ports; network isolation, device isolation, guest networks.
+- **Buttons**: *Locate* (if your IOS has a command for the light), *Reset statistics*, *Restart* (after `unifi restart on`).
+- **Shown**: link, speed, traffic, errors, clients with their addresses, neighbours, spanning tree and PoE watts per port; PoE budget,
+  temperature, processor, memory.
 
-**Not possible or not done**: the dashboard that the 3650 has, 802.1X, MAC filter, egress limit, routing, ACLs, *Locate*, *Reset statistics*,
-firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member is shown. Turn off automatic updates for this switch in UniFi.
+What IOS can do only in part:
+
+| | |
+| --- | --- |
+| Egress limit | in percent of the port's speed, 10 to 90, and roughly. 50 Mbit/s on a gigabit port becomes 100 |
+| ACL rules | they judge what comes **into** a port; not on the uplink. On aggregated ports they work only for traffic the switch routes |
+| ACL rules between MAC addresses | not possible: IOS matches those only for traffic that is not IP |
+| Fixed DHCP addresses | for devices that send a client identifier. The others get an address from the range |
+| 802.1X | needs one step by hand, [below](#8021x) |
+
+**Not possible**: the dashboard that the 3650 has, firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
+is shown. Turn off automatic updates for this switch in UniFi.
+
+## Let the switch route between VLANs
+
+Traffic from VLAN 20 to VLAN 30 then goes through the switch only, not to the gateway and back. UniFi calls this *Layer 3 switching*.
+Traffic to the internet still goes to the gateway, over a VLAN 4040 that UniFi makes for it.
+
+1. Make the switch ready, once. This restarts it, so everything on it is off for some minutes:
+
+       unifi routing on
+       write memory
+       reload
+
+   Afterwards `unifi status` says `routing ready`. (A 2960X model that ends in `-LL` has the LAN Lite licence and cannot route.)
+2. In UniFi, *Settings > Networks*: note the settings of your networks for VLAN 20 and 30, **delete** them, and make them **again** with
+   the same VLAN and addresses and with this switch chosen as **Router**. UniFi does not let you change the router of a network that exists.
+   WiFi networks and ports that used the old ones must be set to the new ones.
+3. Look with `unifi plan`, or simply wait: the switch gets the addresses, DHCP and routes within a minute or so. Devices may need to
+   reconnect to get a new address.
+4. Check on the switch with `show ip route` and `show ip dhcp binding`, and from a device in VLAN 20 with `tracert <device in VLAN 30>`:
+   one hop in between, the switch.
+5. When all is well: `write memory`
+
+Good to know:
+
+- **The gateway no longer sees this traffic**, so its firewall rules and traffic statistics do not cover it. To keep VLAN 20 out of VLAN 30, use
+  the switch's ACL rules or network isolation in UniFi.
+- The network in which the switch itself is managed stays with the gateway; UniFi demands that.
+- The gateway must be managed by the same UniFi controller, and the ports in between must carry VLAN 4040. The USG-3P as Gateway Lite
+  takes the VLAN and the routes from UniFi by itself.
+- A 2960-X has room for 16 static routes. The agent offers UniFi 16 networks and 14 routes.
+- If the controller cannot be reached after routing starts, the routes are undone. `unifi routing on` tries again.
+- An address or default route that you gave the switch yourself is left alone; `unifi status` says when that is in the way.
+- VLAN 4040 needs VTP to stay out of the way. Without a VTP domain the agent does that; with one it asks you.
+
+## 802.1X
+
+802.1X in IOS needs `aaa new-model`, and that changes how **you** log in to the switch. The agent therefore never types it. Do it on the console,
+with a user of your own, and keep that session open until you have logged in a second time:
+
+    configure terminal
+     username admin privilege 15 secret <password>
+     aaa new-model
+     aaa authentication login default local
+     aaa authorization exec default local
+     end
+
+After that the RADIUS server, port modes, MAC authentication and fallback VLAN come from UniFi.
 
 ## Can the web interface of the switch be replaced instead?
 
@@ -81,11 +146,18 @@ place where a 2960-X runs a program of yours by itself is Tcl, started by the Em
 - Nothing is changed until `unifi apply on`. A new controller switches it off again.
 - The **uplink** gets none of UniFi's port settings and is never shut down. It is only made a trunk, so that it carries all your VLANs;
   its untagged VLAN stays what it was. If the controller is gone after that, the change is undone within about a minute.
-- VLANs, aggregations and mirrors that the agent did not make are never removed.
+- VLANs, aggregations, mirrors, addresses, routes, DHCP pools and access lists that the agent did not make are never removed.
+- If the controller is gone after a change of routes, that change is undone as well.
 - After each change the running configuration is read back. What IOS did not take is reported to UniFi and in `unifi status`.
 - The agent stops and starts again every five minutes, so a problem in it does not last. A change in UniFi can take a minute or so.
 
+## Update
+
+Copy the new `unifi2960x.tcl` to the switch and run `tclsh usbflash0:install.tcl` again, as in steps 2 and 3. The adoption and settings stay.
+
 ## Problems
+
+- **Something from UniFi does not arrive.** `unifi plan` shows what is still to be done, what waits for you, and what IOS cannot do.
 
 - **It does not appear in UniFi.** `unifi status`. Is the address right, and does `telnet <controller> 8080` connect?
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running.
@@ -109,6 +181,7 @@ To go back to the ports as they were: `configure replace flash:before-unifi.cfg`
 
 The adoption key is in `flash:unifi2960x.a` and `.b`; whoever has enable rights can read it, as with the running configuration. The
 traffic with the controller is encrypted with it (AES-GCM), and forged or repeated answers are refused. No login is stored.
+With 802.1X on, those files and the running configuration also hold the secret of your RADIUS server.
 
 ## Development
 

@@ -16,10 +16,10 @@ PORT_KEY = [r"description ", r"switchport mode ", r"switchport access vlan ", r"
 HIDDEN = set(["power inline auto", "switchport access vlan 1", "switchport trunk native vlan 1", "speed auto", "duplex auto",
               "switchport port-security maximum 1", "switchport port-security violation shutdown",
               "system mtu 1500", "spanning-tree vlan 1-4094 priority 32768", "spanning-tree mst 0 priority 32768"])
-LONG = {"Gi": "GigabitEthernet", "Te": "TenGigabitEthernet", "Po": "Port-channel"}
+LONG = {"Gi": "GigabitEthernet", "Te": "TenGigabitEthernet", "Po": "Port-channel", "Vl": "Vlan"}
 
 
-NESTED = ("policy-map ", "radius server ", "aaa group server radius ")
+NESTED = ("policy-map ", "radius server ", "aaa group server radius ", "ip dhcp pool ", "ip access-list extended ")
 
 
 class Failed(Exception):
@@ -83,7 +83,7 @@ class FakeIos(object):
                 if line.startswith("no "):
                     self.secs[ctx[1]].remove(line[3:])
                 else:
-                    first = " ".join(line.split()[:1 if line.startswith(("key", "address", "shape")) else 9])
+                    first = " ".join(line.split()[:1 if line.startswith(("key", "address", "shape", "network", "default-router", "dns-server", "lease", "host", "client-id")) else 9])
                     self.secs[ctx[1]] = [l for l in self.secs[ctx[1]] if not l.startswith(first)] + [line.replace("key 0 ", "key ")]
             elif raw.startswith(" ") and ctx and ctx[0] == "if":
                 self.port(ctx[1], line)

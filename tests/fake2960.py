@@ -12,7 +12,11 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "agent")]
 import fakeios
 
 fakeios.GLOBAL_KEY.insert(0, r"system mtu jumbo ")
-fakeios.GLOBAL_KEY.append(r"event manager ")
+fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode "]
+fakeios.PORT_KEY += [r"flowcontrol receive ", r"srr-queue bandwidth limit", r"ip address ", r"ip access-group "]
+fakeios.HIDDEN |= set(["flowcontrol receive off", "vtp mode server", "service dhcp"])
+SECTIONS = ("interface ", "vlan ", "event ") + fakeios.NESTED
+PORTS = {"80": "www", "443": "443", "53": "domain", "22": "22", "23": "telnet"}
 
 
 class Fake2960(fakeios.FakeIos):
@@ -23,6 +27,8 @@ class Fake2960(fakeios.FakeIos):
             self.names = self.names[:48] + ["TenGigabitEthernet1/0/1", "TenGigabitEthernet1/0/2"]
         self.ifs = dict((n, []) for n in self.names)
         self.controller, self.logged, self.cut = controller, [], None
+        self.template, self.next, self.ahead, self.cleared, self.beacon, self.domain = "lanbase-default", None, "", [], None, ""
+        self.arps, self.defgw = [], None
         self.linked = set(self.names[:3] + self.names[47:49])
         self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
                      ("0011.2233.4499", 1, "Gi1/0/48")]
@@ -34,7 +40,7 @@ class Fake2960(fakeios.FakeIos):
 
     def ios_config(self, lines):
         # tclsh hands each argument over without what makes the mode clear: indent what belongs to a section
-        if lines[0].startswith(("interface ", "vlan ", "event ")):
+        if lines[0].startswith(SECTIONS) and not lines[0].startswith("no "):
             lines = [lines[0]] + [l if l == "exit" else " " + l for l in lines[1:]]
         try:
             self.configure(lines)
@@ -42,14 +48,66 @@ class Fake2960(fakeios.FakeIos):
             return "\n".join(r.output for r in exc.failed)
         return ""
 
+    def mode(self):
+        return ([l.split()[-1] for l in self.top if l.startswith("vtp mode")] or ["server"])[0]
+
+    def configure(self, lines):
+        for l in lines:
+            m = re.match(r"^vlan (\d+)$", l)
+            if m and int(m.group(1)) > 1005 and self.mode() == "server":
+                raise fakeios.Failed([fakeios.Result(l, False, "% Failed to create VLANs")])
+            m = re.match(r"^ interface |^interface (Vlan\d+)$", l)
+            if m and m.group(1):
+                self.ifs.setdefault(m.group(1), [])
+        return fakeios.FakeIos.configure(self, lines)
+
+    def glob(self, line):
+        if line.startswith("sdm prefer "):
+            self.next = line.split()[2]
+        elif re.match(r"^no interface Vlan\d+$", line):
+            self.ifs.pop(line[13:], None)
+        elif line.startswith("no ip igmp snooping vlan") and line.endswith("querier") or line in ("no service dhcp",):
+            self.top.append(line)
+        elif line == "service dhcp":
+            self.top.remove("no service dhcp")
+        elif line.startswith("no aaa authentication dot1x default"):
+            self.top = [l for l in self.top if "authentication dot1x" not in l]
+        elif line.startswith("ip route ") and len([l for l in self.top if l.startswith("ip route ")]) >= 16:
+            raise fakeios.Failed([fakeios.Result(line, False, "% limit")])
+        else:
+            fakeios.FakeIos.glob(self, line)
+
+    def reload(self):
+        self.template, self.next = self.next or self.template, None
+
     def execute(self, cmd):
+        ahead, self.ahead = self.ahead, ""
+        if cmd.startswith("clear counters"):
+            if ahead != "y":
+                raise RuntimeError("nobody answers [confirm]")
+            self.cleared.append(cmd[14:].strip())
+            return 'Clear "show interface" counters on all interfaces [confirm]'
+        if re.match(r"^hw-module beacon (on|off) switch 1$", cmd):
+            self.beacon = cmd.split()[2]
+            return ""
+        if cmd == "show sdm prefer":
+            return ' The current template is "%s" template.\n The selected template optimizes the resources in\n%s' % (
+                self.template, ' On next reload, template will be "%s" template.\n' % self.next if self.next else "")
+        if cmd == "show vtp status":
+            return ("VTP Version capable             : 1 to 3\nVTP version running             : 1\nVTP Domain Name                 : %s\n"
+                    "VTP Pruning Mode                : Disabled\nVTP Operating Mode                : %s\n" % (self.domain, self.mode().title()))
+        if "address is" in cmd:
+            return "  Hardware is EtherSVI, address is 0cd0.f8e4.0042 (bia 0cd0.f8e4.0042)\n"
+        if cmd == "show ip arp" and self.defgw:
+            return "Protocol\nInternet  %s   3   0a0b.0c0d.0e0f  ARPA   Vlan1\n" % self.defgw
         if cmd.startswith("send log"):
             self.logged.append(cmd.split("UNIFI: ")[1])
             return ""
         if cmd == "show ip arp":
             return ("Protocol  Address          Age (min)  Hardware Addr   Type   Interface\r\n"
                     "Internet  192.168.1.2             -   0cd0.f8e4.0000  ARPA   Vlan1\r\n"
-                    "Internet  %s            3   0a0b.0c0d.0e0f  ARPA   Vlan1\r\n" % self.controller)
+                    "Internet  %s            3   0a0b.0c0d.0e0f  ARPA   Vlan1\r\n" % self.controller + "".join(
+                        "Internet  %s   0   %s  ARPA   Vlan%d\r\n" % a for a in self.arps))
         if cmd.startswith("show logging"):
             return "\n".join("*Mar  1 00:01:02.000: %%SYS-5-USERLOG_NOTICE: Message from tty1(user id: ): UNIFI: %s" % l for l in self.logged)
         if cmd == "show ip interface brief":
@@ -79,7 +137,13 @@ class Fake2960(fakeios.FakeIos):
         return fakeios.FakeIos.lldp(self).replace("Te1/1/4", "Gi1/0/48")
 
     def running(self):
-        return fakeios.FakeIos.running(self) + "\n"
+        text = fakeios.FakeIos.running(self) + "\n"
+        # as IOS shows them: action padded, well-known ports by name, one-day leases and one-MAC limits left out
+        text = re.sub(r"(?m)^ deny (tcp|udp|ip)", r" deny   \1", text)
+        text = re.sub(r" eq (\d+)", lambda m: " eq " + PORTS.get(m.group(1), m.group(1)), text)
+        text = re.sub(r"(?m)^ lease (\d+) (\d+) 0$", r" lease \1 \2", text)
+        text = re.sub(r"(?m)^ lease (\d+) 0$", r" lease \1", text).replace("\n lease 1\n", "\n")
+        return text
 
 
 def serve(ios):
@@ -90,7 +154,9 @@ def serve(ios):
                 f = bytes.fromhex(line.decode().strip()).decode("latin-1").split("\x1f")
                 try:
                     with lock:
-                        out = "0" + (ios.execute(f[1]) if f[0] == "exec" else ios.ios_config(f[1:]))
+                        if f[0] == "ahead":
+                            ios.ahead = f[1]
+                        out = "0" + ("" if f[0] == "ahead" else ios.execute(f[1]) if f[0] == "exec" else ios.ios_config(f[1:]))
                 except Exception as exc:
                     out = "1%s" % exc
                 self.wfile.write(out.encode("latin-1", "replace").hex().encode() + b"\n")

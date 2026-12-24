@@ -216,6 +216,201 @@ class Agent2960(unittest.TestCase):
         self.assertIn("ip dhcp snooping", self.f.top)
         self.assertNotIn("commit_errors", self.c.seen[-1], self.f.logged)
 
+    def real(self, change=lambda t: t):
+        """What UniFi Network 10.6.111 sent for a site with networks routed by the switch, ACLs, isolation, 802.1X and port limits."""
+        with open(ROOT + "/tests/data/unifi-l3.cfg") as f:
+            self.c.push(change(f.read()))
+
+    def section(self, head):
+        out, on = [], False
+        for l in self.f.running().split("\n"):
+            if on and not l.startswith(" "):
+                break
+            if on:
+                out.append(l.strip())
+            on = on or l == head
+        return out
+
+    def test_routes_between_networks(self):
+        self.f.template = "lanbase-routing"
+        self.f.arps = [("192.168.120.7", "0011.2233.4477", 120)]
+        self.f.macs.append(("0011.2233.4477", 120, "Gi1/0/3"))
+        self.real()
+        self.run_agent(6)
+        self.assertEqual(self.section("interface Vlan120")[:2], ["description UniFi L20", "ip address 192.168.120.1 255.255.255.0"])
+        self.assertIn("ip helper-address 192.168.1.10", self.section("interface Vlan130"))
+        self.assertIn("ip address 10.255.253.2 255.255.255.0", self.section("interface Vlan4040"))
+        for l in ("ip routing", "ip route 0.0.0.0 0.0.0.0 10.255.253.1 name unifi", "ip route 10.8.0.0 255.255.0.0 Null0 name unifi", "vtp mode transparent",
+                  "ip route 172.30.0.0 255.255.0.0 Vlan130 name unifi", "ip dhcp excluded-address 192.168.120.1 192.168.120.5"):
+            self.assertIn(l, self.f.top)
+        self.assertEqual(self.section("ip dhcp pool unifi-120"), ["network 192.168.120.0 255.255.255.0", "default-router 192.168.120.1", "dns-server 1.1.1.1 9.9.9.9"])
+        self.assertIn("client-identifier 0100.1122.3344.01", self.section("ip dhcp pool unifi-120-192.168.120.50"))
+        # the switch's own network and address are not touched, and the uplink carries the VLAN towards the gateway
+        self.assertFalse([l for l in self.f.sent if l == "interface Vlan1"])
+        self.assertEqual([l for l in self.lines(48) if "access-group" in l], [])
+        rules = [l.split()[-1] for l in self.f.running().split("\n") if l.startswith("ip access-list")]
+        self.assertEqual(len(rules), 1)
+        body = self.section("ip access-list extended " + rules[0])
+        self.assertEqual((body[0], body[-1]), ("deny   ip 192.168.120.0 0.0.0.255 192.168.140.0 0.0.0.255", "permit ip any any"))
+        self.assertLess(body.index("permit ip 192.168.140.0 0.0.0.255 host 192.168.140.1"), body.index("deny   ip 192.168.140.0 0.0.0.255 192.168.0.0 0.0.255.255"))
+        for where in (self.lines(5), self.section("interface Vlan120")):
+            self.assertIn("ip access-group %s in" % rules[0], where)
+        self.assertIn("srr-queue bandwidth limit 10", self.lines(20))
+        self.assertIn("switchport port-security mac-address 0011.2233.4401", self.lines(21))
+        x = self.c.seen[-1]
+        self.assertEqual(x["switch_caps"]["feature_caps"] & 1, 1)
+        self.assertEqual([(e["name"], e["mac"]) for e in x["ethernet_table"]], [("eth0", x["mac"]), ("rt0", "0c:d0:f8:e4:00:42")])
+        self.assertTrue([l for l in self.f.logged if l.startswith("waiting: 802.1X")])
+        self.assertNotIn("router", x["commit_errors"])
+        self.assertIn("aaa new-model", x["commit_errors"])
+        self.assertEqual([m["ip"] for m in x["port_table"][2]["mac_table"]], ["192.168.120.7"])
+        # nothing left to do in a second round
+        n = len(self.f.sent)
+        self.run_agent(2)
+        self.assertEqual(self.f.sent[n:], [])
+        # one network changes, one goes away, the rules go: only that is typed
+        def change(t):
+            keep = [l for l in t.split("\n") if not l.startswith(("switch.acl.", "switch.routing_interface.5.", "switch.dhcp_guard")) and "guest" not in l]
+            return "\n".join(keep).replace("ipend=192.168.120.254", "ipend=192.168.120.100").replace("dns.2=9.9.9.9", "dns.2=8.8.8.8")
+        self.real(change)
+        self.run_agent(6)
+        self.assertEqual(self.section("interface Vlan140"), [])
+        self.assertNotIn("Vlan140", self.f.ifs)
+        self.assertFalse([l for l in self.f.running().split("\n") if "unifi-140" in l or "access-group" in l or "access-list" in l])
+        self.assertIn("dns-server 1.1.1.1 8.8.8.8", self.section("ip dhcp pool unifi-120"))
+        self.assertIn("ip dhcp excluded-address 192.168.120.101 192.168.120.254", self.f.top)
+        self.assertFalse([l for l in self.f.top if "192.168.140" in l])
+        self.assertNotIn("no ip dhcp pool unifi-120", self.f.sent)
+        # no switch-routed networks any more: the switch is as before
+        self.config("", (1, 20))
+        self.run_agent(6)
+        self.assertFalse([l for l in self.f.running().split("\n") if "ip route" in l or l == "ip routing" or "pool" in l or "excluded" in l or "interface Vlan" in l and l != "interface Vlan1"])
+
+    def test_routing_waits_for_the_template(self):
+        self.real()
+        self.run_agent()
+        x = self.c.seen[-1]
+        self.assertEqual((x["switch_caps"]["feature_caps"] & 1, x["switch_caps"]["max_l3_intf"]), (0, 0))
+        self.assertIn("unifi routing on", x["commit_errors"])
+        self.assertNotIn("ip routing", self.f.top)
+        self.assertNotIn("Vlan120", self.f.ifs)
+        self.assertIn("reload", self.run_agent(words=("routing", "on")))
+        self.assertIn("ready after a restart", self.run_agent(words=("status",)))
+        self.f.reload()
+        self.run_agent(6)
+        self.assertIn("ip routing", self.f.top)
+        self.assertEqual(self.c.seen[-1]["switch_caps"]["feature_caps"] & 1, 1)
+
+    def test_routing_that_cuts_the_controller_off_is_undone(self):
+        self.f.template, self.f.defgw = "lanbase-routing", "192.168.1.1"      # the controller is in another network
+        self.f.top.append("ip default-gateway 192.168.1.1")
+        self.real()
+        ask, addr = self.f.ios_config, self.c.server.server_address
+
+        def cutting(lines):
+            out = ask(lines)
+            if "ip routing" in self.f.top and self.c.server:
+                self.c.server.shutdown()
+                self.c.server.server_close()
+                self.c.server = None
+            return out
+        self.f.ios_config = cutting
+        self.run_agent(5)
+        self.assertIn("ip route 127.0.0.1 255.255.255.255 192.168.1.1 name unifi", self.f.sent)
+        self.assertTrue([l for l in self.f.logged if "changing them back" in l], self.f.logged)
+        self.assertFalse([l for l in self.f.top if l.startswith("ip rout")])
+        self.assertIn("ip default-gateway 192.168.1.1", self.f.top)
+        n = len(self.f.sent)
+        self.run_agent(3)       # not again and again
+        self.assertNotIn("ip routing", self.f.sent[n:])
+        self.c.server = type("S", (), {"shutdown": lambda s: None, "server_close": lambda s: None})()
+
+    def test_addresses_and_vtp_of_somebody_else(self):
+        self.f.template, self.f.domain = "lanbase-routing", "HOME"
+        self.f.ifs["Vlan120"] = ["ip address 192.168.120.9 255.255.255.0"]
+        self.f.top += ["ip route 0.0.0.0 0.0.0.0 192.168.1.1", "ip dhcp excluded-address 172.20.0.1", "ip routing"]
+        self.real()
+        self.run_agent(5)
+        self.assertEqual(self.f.ifs["Vlan120"], ["ip address 192.168.120.9 255.255.255.0"])
+        self.assertNotIn("ip route 0.0.0.0 0.0.0.0 10.255.253.1 name unifi", self.f.top)
+        self.assertNotIn("vtp mode transparent", self.f.sent)
+        for text in ("already has an address", "VTP domain HOME"):
+            self.assertIn(text, self.c.seen[-1]["commit_errors"])
+        self.config("", (1, 20))
+        self.run_agent(5)
+        for l in ("ip routing", "ip route 0.0.0.0 0.0.0.0 192.168.1.1", "ip dhcp excluded-address 172.20.0.1"):
+            self.assertIn(l, self.f.top)
+        self.assertIn("Vlan120", self.f.ifs)
+
+    def test_update_asks_for_the_settings_again(self):
+        self.config("", (1, 20))
+        self.run_agent()
+        for x in "ab":
+            f = self.d + "/unifi2960x." + x
+            if os.path.exists(f):
+                text = open(f).read().replace("ver=2.0", "ver=1.0")
+                open(f, "w").write(text)
+        n = len(self.c.seen)
+        self.run_agent(2)
+        self.assertEqual(self.c.seen[n]["cfgversion"], "?")
+        self.assertNotEqual(self.c.seen[-1]["cfgversion"], "?")
+
+    def test_radius(self):
+        self.f.top.append("aaa new-model")
+        self.f.sessions = {"Gi1/0/23": "0011.2233.4423"}
+        self.real()
+        self.run_agent(5)
+        name = [l.split()[-1] for l in self.f.running().split("\n") if l.startswith("radius server")][0]
+        self.assertEqual(self.section("radius server " + name), ["address ipv4 192.168.1.1 auth-port 1812 acct-port 1813", "key radsecret"])
+        self.assertEqual(self.section("aaa group server radius unifi"), ["server name " + name])
+        for l in ("authentication host-mode multi-host", "authentication port-control auto", "authentication event fail action authorize vlan 20", "dot1x pae authenticator"):
+            self.assertIn(l, self.lines(22))
+        self.assertIn("mab", self.lines(23))
+        self.assertNotIn("dot1x pae authenticator", self.lines(5))
+        rows = self.c.seen[-1]["port_table"]
+        self.assertEqual([(rows[i]["dot1x_mode"], rows[i]["dot1x_status"]) for i in (4, 21, 22)],
+                         [("force_auth", "authorized"), ("auto", "unauthorized"), ("mac_based", "authorized")])
+        n = len(self.f.sent)
+        self.run_agent(2)
+        self.assertEqual(self.f.sent[n:], [])
+        self.real(lambda t: t.replace("secret=radsecret", "secret=other").replace("switch.port.23.dot1x.mode=mac_based", "switch.port.23.dot1x.mode=auto"))
+        self.run_agent(5)
+        self.assertEqual(self.f.running().count("\nradius server"), 1)
+        self.assertIn("key other", self.f.running())
+        self.assertNotIn("mab", self.lines(23))
+        self.config("switch.dot1x.status=disabled")
+        self.run_agent(5)
+        self.assertFalse([l for l in self.f.running().split("\n") if "radius" in l or "dot1x" in l or "authentication" in l])
+        self.assertIn("aaa new-model", self.f.top)
+
+    def test_other_port_settings(self):
+        self.config("switch.port.5.flowctrl=enabled\nswitch.port.5.lldpmed.opmode=disabled\nswitch.port.6.egress_rate_limit_kbps=500000\n"
+                    "switch.port.7.port-security=enabled\nswitch.port.7.port-security.mac.1=00:11:22:33:44:07\n"
+                    "switch.vlan.2.igmp_querier_status=true\nswitch.vlan.2.igmp_querier=192.168.20.1\nswitch.vlan.2.igmp_fastleave=true")
+        self.run_agent(5)
+        self.assertNotIn("commit_errors", self.c.seen[-1], self.f.logged)
+        self.assertIn("flowcontrol receive desired", self.lines(5))
+        self.assertIn("no lldp med-tlv-select network-policy", self.lines(5))
+        self.assertIn("srr-queue bandwidth limit 50", self.lines(6))
+        self.assertIn("switchport port-security mac-address 0011.2233.4407 vlan 30", self.lines(7))
+        for l in ("ip igmp snooping querier", "ip igmp snooping vlan 20 querier address 192.168.20.1", "ip igmp snooping vlan 20 immediate-leave",
+                  "no ip igmp snooping vlan 30 querier"):
+            self.assertIn(l, self.f.top)
+        self.config("switch.vlan.2.port.7.mode=\nswitch.vlan.3.port.7.mode=\nswitch.port.7.port-security=enabled\nswitch.port.7.port-security.mac.1=00:11:22:33:44:08")
+        self.run_agent(5)
+        self.assertNotIn("commit_errors", self.c.seen[-1], self.f.logged)
+        self.assertEqual([l for l in self.lines(7) if "mac-address" in l], ["switchport port-security mac-address 0011.2233.4408"])
+        self.assertFalse([l for l in self.lines(5) + self.lines(6) if l.startswith(("flow", "no lldp", "srr"))])
+        self.assertFalse([l for l in self.f.top if "querier" in l and not l.startswith("no ")])
+
+    def test_locate_and_statistics(self):
+        self.config("", (1,))
+        self.run_agent()
+        self.c.once = [{"_type": "cmd", "cmd": "set-locate"}, {"_type": "cmd", "cmd": "clear-counters", "port": 4}, {"_type": "cmd", "cmd": "clear-all-counters"}]
+        self.run_agent()
+        self.assertEqual((self.f.beacon, self.f.cleared), ("on", ["Gi1/0/4", ""]))
+        self.assertTrue(self.c.seen[-1]["locating"])
+
     def test_no_uplink_no_changes(self):
         self.f.macs = []
         self.config()
