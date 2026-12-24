@@ -127,8 +127,14 @@ What IOS can do only in part:
 | Fixed DHCP addresses | for devices that send a client identifier. The others get an address from the range |
 | 802.1X | needs one step by hand, [below](#8021x) |
 
-**Not possible**: the dashboard that the 3650 has, firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
-is shown. Turn off automatic updates for this switch in UniFi.
+**Not possible**: the dashboard that the 3650 has, real firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
+is shown.
+
+**Updates.** The agent tells UniFi a very high firmware version, so that no update is offered. Should UniFi send one all the same, the agent only pretends: nothing is
+downloaded or installed, and UniFi sees the version that it asked for. Updates of IOS itself are up to you.
+
+**Address.** UniFi shows `192.0.2.x` until the switch is adopted, so that it does not try to sign in to IOS by SSH, and the real address after that. UniFi does not need
+SSH for this switch at any time.
 
 ## Let the switch route between VLANs
 

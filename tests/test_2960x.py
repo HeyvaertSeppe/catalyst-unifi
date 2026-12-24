@@ -497,6 +497,30 @@ class Agent2960(unittest.TestCase):
         self.run_agent(words=("uplink", "Gi1/0/48"))
         self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
 
+    def test_own_address_pace_and_version(self):
+        self.f.arps = [("10.1.2.3", "0011.2233.4488", 10)]
+        self.run_agent()
+        first, last = self.c.seen[0], self.c.seen[-1]
+        self.assertEqual(first["ip"][:8], "192.0.2.")     # not yet adopted: UniFi must not try SSH
+        self.assertEqual(last["ip"], "192.168.1.2")       # the one in the controller's VLAN
+        self.assertEqual(last["inform_min_interval"], 90)
+        self.assertGreater([int(x) for x in last["version"].split(".")], [20])
+
+    def test_an_update_is_only_pretended(self):
+        self.config("")
+        self.run_agent()
+        for ask, seen in (({"version": "7.2.123.16565", "url": "https://x/y.bin"}, "7.2.123.16565"),
+                          ({"url": "https://x/unifi-firmware/ab-US48PRO-7.3.4.17000-cd.bin"}, "7.3.4.17000"),
+                          ({"version": "\",\"x", "url": "https://x/y.bin"}, "7.3.4.17000")):
+            self.c.once = [dict(ask, _type="upgrade")]
+            self.f.sent[:] = []
+            self.run_agent()
+            self.assertEqual(self.c.seen[-1]["version"], seen)
+            self.assertEqual(self.f.sent, [])
+        # and it stays so in the next round
+        self.run_agent()
+        self.assertEqual(self.c.seen[-1]["version"], "7.3.4.17000")
+
     def test_no_uplink_no_changes(self):
         self.f.macs = []
         self.config()

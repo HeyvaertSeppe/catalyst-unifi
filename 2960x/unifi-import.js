@@ -113,7 +113,16 @@
   };
 
   try {
-    const found = (await call("stat/device")).filter(d => d.adopted && mine(d));
+    // UniFi shows what a switch reports only once it is Online
+    let found = [];
+    for (let i = 0; i < 90; i++) {
+      const all = (await call("stat/device")).filter(d => d.adopted);
+      found = all.filter(mine);
+      if (found.length || !all.some(d => d.type === "usw" && d.state !== 1)) break;
+      if (i === 0) say("The switch is adopted, but UniFi is still getting it ready. Leave this page open: this goes on by itself (up to fifteen minutes)...");
+      if (i === 89) return say("The switch is still not ready. Type on the switch: unifi status", true);
+      await wait(10000);
+    }
     const todo = found.filter(d => mine(d).groups);
     if (!found.length) say("No Catalyst with the agent 2.1 or later is adopted here. Is this the right site? After adopting, wait five minutes.", true);
     else if (!todo.length) say(`${found.map(d => d.name).join(", ")}: UniFi manages it already, or it has not reported its settings yet (wait five minutes).`);

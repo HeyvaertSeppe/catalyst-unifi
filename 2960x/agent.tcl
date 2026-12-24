@@ -7,7 +7,8 @@
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
 
 set VERSION 2.1
-set FIRMWARE 7.1.26.15869
+# newer than any firmware there is, so that UniFi offers no update: it could not be installed here
+set FIRMWARE 99.99.99.99999
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 270
 if {[info exists env(ROUND)]} { set ROUND $env(ROUND) }
@@ -72,7 +73,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 fw "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -312,8 +313,8 @@ proc find_uplink {} {
         set arp [show? "show ip arp"]
         set hop ""
         foreach l [split $arp "\n"] { if {[string equal [lindex [split [string trim $l]] 0] Internet]} {
-            if {[regexp {^Internet\s+(\S+)\s+\S+\s+([0-9a-f.]+)\s} $l x a m]} { set seen($a) [mac $m]
-                if {[regexp {Vlan([0-9]+)\s*$} $l x v]} { set IPS([mac $m],$v) $a } } } }
+            if {[regexp {^Internet\s+(\S+)\s+(\S+)\s+([0-9a-f.]+)\s} $l x a age m]} { set seen($a) [mac $m]
+                if {[regexp {Vlan([0-9]+)\s*$} $l x v]} { set IPS([mac $m],$v) $a; set on($a) $v; if {[string equal $age -]} { set own($v) $a } } } } }
         if {[info exists seen($ip)]} { set hop $seen($ip); set SW(near) 1 }
         set gw ""
         if {![regexp {Gateway of last resort is ([0-9.]+)} [show? "show ip route"] x gw]} { regexp -line {^ip default-gateway (\S+)} [show? "show running-config | include default-gateway"] x gw }
@@ -321,6 +322,10 @@ proc find_uplink {} {
         set SW(gw) $gw
         # The router comes first: the controller may well hang on a port of its own. Is the router's port not in the table just
         # now, then a ping brings it back; a wrong uplink is worse than none.
+        # the switch's own address: the one on the side of the controller, else of the router
+        set SW(ip) ""
+        foreach a [list $ip $gw] { if {[string equal $SW(ip) ""] && [info exists on($a)] && [info exists own($on($a))]} { set SW(ip) $own($on($a)) } }
+        if {[string equal $SW(ip) ""]} { regexp {\n\S+\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s[^\n]*up\s+up} "\n[show? {show ip interface brief}]" x SW(ip) }
         if {[info exists seen($gw)]} {
             set hop $seen($gw)
             if {[string equal $p ""] && [string equal [port_of $hop] ""]} { show? "ping $gw repeat 2 timeout 1"; read_macs }
@@ -1414,12 +1419,15 @@ proc payload {} {
     foreach {code name sys} [model] break
     regsub -all : $SW(mac) "" serial
     scan [string range $serial 10 11] %x tail
-    # Not the switch's own address, on purpose: with that one, UniFi would adopt by SSH and meet IOS's login there.
+    # inform_min_interval: a report every minute or so is all this processor can do. UniFi expects one every 20 seconds unless told,
+    # and shows the switch as offline when two are missing.
+    # Until it is adopted, not the switch's own address, on purpose: with that one, UniFi would adopt by SSH and meet IOS's login there.
     set ip 192.0.2.[expr {$tail % 254 + 1}]
+    if {$ST(adopted) && [ip? $SW(ip)]} { set ip $SW(ip) }
     set up [expr {$SW(up) + $now - $START}]
-    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"$FIRMWARE\",\"required_version\":\"4.3.22\",\"manufacturer_id\":61,\"board_rev\":20"
+    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"[expr {[string equal $ST(fw) ""] ? $FIRMWARE : $ST(fw)}]\",\"required_version\":\"4.3.22\",\"manufacturer_id\":61,\"board_rev\":20"
     append b ",\"hostname\":[js $SW(host)],\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"inform_url\":[js [inform_url]],\"default\":[jb [expr {!$ST(adopted)}]],\"state\":[expr {$ST(adopted) ? 2 : 1}]"
-    append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
+    append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"inform_min_interval\":90,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
     if {![string equal $HW(temp) ""]} { append b ",\"general_temperature\":$HW(temp)" }
     append b ",\"total_max_power\":[format %.0f $POE(budget)],\"poe_power_used\":\"[format %.2f $POE(used)]\""
     append b ",\"locating\":[jb $LOCATE]"
@@ -1511,11 +1519,20 @@ proc inform {} {
                 type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
                 show? "event manager run unifi-reload"
             } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
-        upgrade { log "firmware update ignored: this is a Catalyst (turn off automatic updates for it in UniFi)" }
+        upgrade {
+            # nothing is fetched or installed; UniFi sees the version that it asked for, and is content
+            set v ""
+            if {[info exists R(version)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?} $R(version) v }
+            if {[string equal $v ""] && [info exists R(url)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+} $R(url) v }
+            if {[string equal $v ""]} { log "update from UniFi ignored: it names no version" } else {
+                set ST(fw) $v; save_state; log "UniFi sees version $v from now on; nothing was installed"
+                return 2
+            }
+        }
     }
     return 10
 }
-proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 
 proc setparam {name} {
     upvar $name R; global ST DEFKEY SET
@@ -1590,7 +1607,7 @@ proc run {} {
     crypto_init
     start
     if {[string equal [inform_url] ""]} { log "no controller set: type unifi"; return }
-    set slow $START; set first 1
+    set slow $START; set first 1; set quick 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
         if {[catch {
@@ -1610,8 +1627,13 @@ proc run {} {
         # never more than about a quarter of the switch's time, whatever UniFi asks
         set busy [expr {[clock seconds] - $began}]
         if {$wait > 4 && $wait < 15} { set wait 15 }
-        if {$wait < $busy * 3} { set wait [expr {$busy * 3}] }
+        # UniFi has just sent something and waits for what comes of it: then at once, but not without end
+        if {$wait <= 3 && $quick < 6} { incr quick } elseif {$wait < $busy * 3} { set wait [expr {$busy * 3}] }
+        if {$wait > 3} { set quick 0 }
         if {$wait > 60} { set wait 60 }
+        # the last report comes at the end of the round, because the next round needs a while to begin
+        set left [expr {$ROUND - ([clock seconds] - $START) - $busy}]
+        if {$wait > $left} { set wait [expr {$left > 0 ? $left : 0}] }
         after [expr {$wait * 1000}]
     }
 }
