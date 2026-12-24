@@ -15,21 +15,38 @@ No extra computer, no change to IOS.
 
 - A 2960-X with IOS 15.2(7)E or later (`show version`). Older versions may do; the installer checks.
 - The IP address of your UniFi controller. The switch must be able to reach it on port 8080.
-- A USB stick (FAT32), or a TFTP server.
+- A computer that reaches the switch over the network, or a USB stick that the switch accepts (many are not; see step 1).
 
 ## Install
 
-1. **Copy two files** from [`dist/2960x/`](../dist/2960x), `install.tcl` and `unifi2960x.tcl`, to a USB stick (FAT32) and put it in the
-   USB port of the switch. Without a stick, use TFTP:
+1. **Copy two files** from [`dist/2960x/`](../dist/2960x), `install.tcl` and `unifi2960x.tcl`, to the flash of the switch. (On GitHub, use
+   *Download raw file*; the page itself is not the file.) Choose one way:
 
-       copy tftp://<your computer>/install.tcl flash:install.tcl
-       copy tftp://<your computer>/unifi2960x.tcl flash:unifi2960x.tcl
+   - **SCP**, if you sign in to the switch by SSH with a user of privilege 15. On the switch: `configure terminal`, `ip scp server enable`, `end`.
+     Then on your computer (Windows, Mac or Linux), in the folder with the two files, one command per file:
+
+         scp -O -oHostKeyAlgorithms=+ssh-rsa -oKexAlgorithms=+diffie-hellman-group14-sha1 install.tcl <user>@<switch>:flash:install.tcl
+         scp -O -oHostKeyAlgorithms=+ssh-rsa -oKexAlgorithms=+diffie-hellman-group14-sha1 unifi2960x.tcl <user>@<switch>:flash:unifi2960x.tcl
+
+     *unknown option -- O*? Leave out `-O`. Afterwards you can turn it off again: `no ip scp server enable`.
+   - **TFTP**, with a TFTP server such as Tftpd64 on your computer:
+
+         copy tftp://<your computer>/install.tcl flash:install.tcl
+         copy tftp://<your computer>/unifi2960x.tcl flash:unifi2960x.tcl
+
+   - **USB stick.** The switch is picky: small old sticks (USB 2.0, 8 GB or less, FAT32) have the best chance. `USB_FLASH_READY_TEST_FAILED` or
+     `MSCD_StartStop failure` means that the switch cannot use this stick; take another one, or SCP or TFTP. When it does work:
+
+         copy usbflash0:install.tcl flash:install.tcl
+         copy usbflash0:unifi2960x.tcl flash:unifi2960x.tcl
+
+   `dir flash:` must show both files, as large as on your computer.
 
 2. **Run the installer.** On the console or by SSH, in enable mode (`Switch#`):
 
-       tclsh usbflash0:install.tcl
+       tclsh flash:install.tcl
 
-   (`tclsh flash:install.tcl` after TFTP.) It asks for the controller's address, checks the switch, **makes a backup of the
+   It asks for the controller's address, checks the switch, **makes a backup of the
    configuration** (`flash:before-unifi-<date>.cfg`) and starts the agent. **It changes none of your ports.**
 3. **Adopt.** Within five minutes the switch is in UniFi, *UniFi Devices*: press **Adopt**.
 4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
@@ -179,7 +196,7 @@ place where a 2960-X runs a program of yours by itself is Tcl, started by the Em
 
 ## Update
 
-Copy the new files to the switch and run `tclsh usbflash0:install.tcl` again, as in steps 1 and 2. The adoption and settings stay.
+Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. The adoption and settings stay.
 
 ## Problems
 
