@@ -209,7 +209,7 @@ Measured with a simulated switch at the speed of a real 2960X-48LPS-L, against a
 
 | | about |
 | --- | --- |
-| A cable out or in shows in UniFi, *Power Cycle* | 10 to 25 seconds |
+| A cable out or in shows in UniFi, *Power Cycle* | 10 to 30 seconds |
 | PoE or a port off or on | 15 to 30 seconds |
 | Other settings, like a VLAN or a name | half a minute to a minute (estimate, not measured) |
 
