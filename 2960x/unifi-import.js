@@ -113,18 +113,20 @@
   };
 
   try {
-    // UniFi shows what a switch reports only once it is Online
-    let found = [];
-    for (let i = 0; i < 90; i++) {
-      const all = (await call("stat/device")).filter(d => d.adopted);
+    // UniFi shows the settings that a switch sends along only some reports after it came online, and this switch sends about one a minute
+    let found = [], all = [];
+    for (let i = 0; i < 60; i++) {
+      all = (await call("stat/device")).filter(d => d.adopted && d.type === "usw");
       found = all.filter(mine);
-      if (found.length || !all.some(d => d.type === "usw" && d.state !== 1)) break;
-      if (i === 0) say("The switch is adopted, but UniFi is still getting it ready. Leave this page open: this goes on by itself (up to fifteen minutes)...");
-      if (i === 89) return say("The switch is still not ready. Type on the switch: unifi status", true);
+      const busy = all.some(d => d.state !== 1);
+      if (found.some(d => mine(d).groups || mine(d).state === "on") || !all.length || (i >= 36 && !busy)) break;
+      if (i === 0) say("Waiting until the settings of the switch arrive in UniFi. Leave this page open: this goes on by itself (up to ten minutes)...");
       await wait(10000);
     }
     const todo = found.filter(d => mine(d).groups);
-    if (!found.length) say("No Catalyst with the agent 2.1 or later is adopted here. Is this the right site? After adopting, wait five minutes.", true);
+    if (!all.length) say("No switch is adopted here. Is this the right site?", true);
+    else if (!found.length) say("The settings of the switch did not arrive. UniFi has: " +
+      all.map(d => `${d.name || d.model}, ${d.model}, state ${d.state}, version ${d.version}, sys_stats: ${Object.keys(d.sys_stats || {}).join(" ") || "none"}`).join("; "), true);
     else if (!todo.length) say(`${found.map(d => d.name).join(", ")}: UniFi manages it already, or it has not reported its settings yet (wait five minutes).`);
     for (const d of todo) await take(d);
   } catch (e) { say(String(e.message || e), true); }

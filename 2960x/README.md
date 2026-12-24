@@ -130,8 +130,8 @@ What IOS can do only in part:
 **Not possible**: the dashboard that the 3650 has, real firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
 is shown.
 
-**Updates.** The agent tells UniFi a very high firmware version, so that no update is offered. Should UniFi send one all the same, the agent only pretends: nothing is
-downloaded or installed, and UniFi sees the version that it asked for. Updates of IOS itself are up to you.
+**Updates.** UniFi may offer an update for this switch. Press *Update*: the agent only pretends. Nothing is downloaded or installed, UniFi sees the version that
+it asked for, and the notice is gone until Ubiquiti brings out the next one. Updates of IOS itself are up to you.
 
 **Address.** UniFi shows `192.0.2.x` until the switch is adopted, so that it does not try to sign in to IOS by SSH, and the real address after that. UniFi does not need
 SSH for this switch at any time.

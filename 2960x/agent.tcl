@@ -7,7 +7,7 @@
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
 
 set VERSION 2.1
-# newer than any firmware there is, so that UniFi offers no update: it could not be installed here
+# newer than any firmware there is; UniFi may offer an update all the same, see upgrade
 set FIRMWARE 99.99.99.99999
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 270
