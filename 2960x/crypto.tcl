@@ -159,13 +159,26 @@ proc gcm_seal {hex iv aad text} {
     return $c[gcm_tag $j $aad $w $size]
 }
 
-proc gcm_open {hex iv aad data} {
+# Opening goes in two steps, so that the agent can use the beginning of a long answer while the rest is still closed:
+# gcm_check says whether all of it is genuine, gcm_part gives the blocks of 16 bytes from..to-1.
+proc gcm_check {hex iv aad data} {
     global gcm
     set size [expr {[string length $data] - 16}]
     if {$size < 1} { error "answer too short" }
     set j [gcm_start $hex $iv]
-    set c [string range $data 0 [expr {$size - 1}]]
-    binary scan [pad16 $c] I* w
+    binary scan [pad16 [string range $data 0 [expr {$size - 1}]]] I* w
     if {[string compare [gcm_tag $j $aad $w $size] [string range $data $size end]] != 0} { error "answer is not from this controller" }
-    return [string range [binary format I* [aes_ctr $gcm(w) $j $w]] 0 [expr {$size - 1}]]
+    return [list $j $w $size]
+}
+proc gcm_part {open from to} {
+    global gcm
+    foreach {j w size} $open break
+    set d [expr {([lindex $j 3] + $from) & 0xffffffff}]
+    set out [binary format I* [aes_ctr $gcm(w) [lreplace $j 3 3 $d] [lrange $w [expr {$from * 4}] [expr {$to * 4 - 1}]]]]
+    if {$to * 16 > $size} { set out [string range $out 0 [expr {$size - $from * 16 - 1}]] }
+    return $out
+}
+proc gcm_open {hex iv aad data} {
+    set o [gcm_check $hex $iv $aad $data]
+    return [gcm_part $o 0 [expr {([lindex $o 2] + 15) / 16}]]
 }

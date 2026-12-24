@@ -8,8 +8,9 @@ No extra computer, no change to IOS.
 > **Status.** A real UniFi Network 10.6 controller adopts it, and what was set there arrived: names, VLANs, PoE,
 > networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
 > configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
-> The switch in those tests was **simulated**. On a real 2960X-48LPS-L the installer, the backup and the encryption have run (17 seconds
-> for the first report); the rest has not been confirmed on a real switch yet. Try it at a moment when the network may be down for a while, with a console cable at hand.
+> The switch in those tests was **simulated**. On a real 2960X-48LPS-L (IOS 15.2(7)E13) the installer, the backup, adoption, clients, PoE
+> watts, the pretended update and taking over the settings have worked. The faster reports of version 2.2 have been measured with a
+> simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
 ## What you need
 
@@ -100,6 +101,7 @@ Good to know:
 | `unifi routing on` | make the switch ready to route between VLANs; needs one restart |
 | `unifi forget` | after you removed the switch in UniFi: be adopted again |
 | `unifi restart on` | let UniFi restart the switch |
+| `unifi pace fast` / `calm` | how often it reports to UniFi: as often as it can, or with less work for the switch |
 | `unifi test` | how long a report takes on this switch |
 
 If your IOS does not pass on the words after `unifi`, it shows this list and asks for them.
@@ -198,7 +200,21 @@ place where a 2960-X runs a program of yours by itself is Tcl, started by the Em
 - VLANs, aggregations, mirrors, addresses, routes, DHCP pools and access lists that the agent did not make are never removed.
 - If the controller is gone after a change of routes, that change is undone as well.
 - After each change the running configuration is read back. What IOS did not take is reported to UniFi and in `unifi status`.
-- The agent stops and starts again every five minutes, so a problem in it does not last. A change in UniFi can take a minute or so.
+- The agent stops and starts again every five minutes, so a problem in it does not last. The switch does all
+  encryption itself, so it is slower than a real UniFi switch; see [How fast](#how-fast).
+
+## How fast
+
+Measured with a simulated switch at the speed of a real 2960X-48LPS-L, against a real UniFi Network 10.6:
+
+| | about |
+| --- | --- |
+| A cable out or in shows in UniFi, *Power Cycle* | 10 to 25 seconds |
+| PoE or a port off or on | 15 to 30 seconds |
+| Other settings, like a VLAN or a name | half a minute to a minute (estimate, not measured) |
+
+UniFi sends all settings of all ports at each change, some 20 KB, and decrypting that takes this switch most of 20 seconds. PoE and
+port changes are therefore made while the rest is still being decrypted.
 
 ## Update
 
@@ -211,7 +227,8 @@ Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in 
 - **It does not appear in UniFi.** `unifi status`. Is the address right, and does `telnet <controller> 8080` connect?
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running.
 - **You use TACACS or `aaa authorization`.** The event manager needs a user name then: `event manager session cli username <name>`.
-- **Slow switch.** `unifi test` shows the time a report takes. The agent never uses more than about a quarter of the time.
+- **Slow switch.** `unifi test` shows the time a report takes. `unifi pace calm` lets the agent work about a quarter of
+  the time; otherwise it is about half, and more in the minutes after a change.
 - **Devices take 30 seconds to connect.** That is spanning tree on a port with tagged VLANs. Give ports for ordinary devices one network in
   UniFi, without tagged VLANs, or set them as edge ports.
 

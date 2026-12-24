@@ -6,11 +6,11 @@
 # Files: flash:unifi2960x.set   what you choose (written by `unifi` only)
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
 
-set VERSION 2.1
+set VERSION 2.2
 # newer than any firmware there is; UniFi may offer an update all the same, see upgrade
 set FIRMWARE 99.99.99.99999
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
-set ROUND 270
+set ROUND 288
 if {[info exists env(ROUND)]} { set ROUND $env(ROUND) }
 if {![info exists FLASH]} { set FLASH "flash:" }
 
@@ -62,7 +62,7 @@ proc write_file {name text} { set f [open $name w]; puts -nonewline $f $text; cl
 proc load_set {} {
     global SET FLASH
     catch {unset SET}
-    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0}
+    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0 pace fast}
     foreach l [split [read_file ${FLASH}unifi2960x.set] "\n"] { if {[regexp {^([a-z]+)=(.*)$} $l x k v]} { set SET($k) $v } }
 }
 proc save_set {} {
@@ -235,8 +235,8 @@ proc read_macs {} {
     }
 }
 # Watts: what the port measures when IOS shows that, otherwise what IOS has set aside for the device.
-proc read_poe {} {
-    global POE
+proc read_poe {{all 1}} {
+    global POE DRAW         ;# what each port really draws, asked less often
     catch {unset POE}
     set POE(budget) 0.0; set POE(used) 0.0
     foreach l [split [show? "show power inline"] "\n"] {
@@ -245,9 +245,9 @@ proc read_poe {} {
             set POE($p) [list $a [string equal $o on] $w $c]
         }
     }
-    foreach l [split [show? "show power inline police"] "\n"] {
-        if {[regexp {^(\S+)\s.*\s([0-9.]+)\s*$} $l x p w] && [info exists POE($p)] && $w > 0} { set POE($p) [lreplace $POE($p) 2 2 $w] }
-    }
+    if {$all} { catch {unset DRAW}
+        foreach l [split [show? "show power inline police"] "\n"] { if {[regexp {^(\S+)\s.*\s([0-9.]+)\s*$} $l x p w] && $w > 0} { set DRAW($p) $w } } }
+    foreach p [array names DRAW] { if {[info exists POE($p)] && [lindex $POE($p) 1]} { set POE($p) [lreplace $POE($p) 2 2 $DRAW($p)] } }
     foreach p [array names POE */*] { if {[lindex $POE($p) 1]} { set POE(used) [expr {$POE(used) + [lindex $POE($p) 2]}] } }
 }
 # Who is let in by 802.1X, and the address the switch routes with; needs to know what UniFi wants
@@ -1289,12 +1289,13 @@ proc reachable {} {
     catch {close $s}
     return 1
 }
-proc push {} {
+proc push {{once 0}} {
     global HOLD SAID
     set HOLD {}
-    push_all
+    set more [push_all $once]
     if {[llength $HOLD] && ![string equal $SAID $HOLD]} { foreach n $HOLD { log "waiting: $n" } }
     set SAID $HOLD
+    return $more
 }
 # `apply auto`: is it time?
 proc compare {} {
@@ -1312,18 +1313,19 @@ proc compare {} {
     if {![string equal $was $DIFF]} { log $DIFF }
     return 0
 }
-proc push_all {} {
+# With once, it types the changes and leaves the check to the next time; then it gives 1.
+proc push_all {once} {
     global SET ST UPLINK LEFT H NOUP HOLD
     set LEFT ""
-    if {[string equal $SET(apply) auto] && !$ST(same)} { if {![compare]} return }
-    if {![applying]} return
-    if {![llength $UPLINK]} { set LEFT "the uplink port is not known; choose it with: unifi uplink"; return }
+    if {[string equal $SET(apply) auto] && !$ST(same)} { if {![compare]} { return 0 } }
+    if {![applying]} { return 0 }
+    if {![llength $UPLINK]} { set LEFT "the uplink port is not known; choose it with: unifi uplink"; return 0 }
     foreach try {1 2 3} {
-        if {[catch {want; have; set steps [plan]} e]} { set LEFT $e; return }
+        if {[catch {want; have; set steps [plan]} e]} { set LEFT $e; return 0 }
         set todo {}
         foreach s $steps { if {!([string equal [lindex $s 0] uplink] && [info exists NOUP])} { lappend todo $s } }
         set steps $todo
-        if {![llength $steps]} { set LEFT [join $HOLD "; "]; if {[info exists NOUP]} { set LEFT "the uplink could not become a trunk; $LEFT" }; return }
+        if {![llength $steps]} { set LEFT [join $HOLD "; "]; if {[info exists NOUP]} { set LEFT "the uplink could not become a trunk; $LEFT" }; return 0 }
         if {$try == 3} break
         own; save_state
         set names {}
@@ -1352,39 +1354,47 @@ proc push_all {} {
                 }
             }
         }
+        if {$once} { return 1 }
     }
     foreach s $steps { append LEFT "[lindex $s 0]: [lindex $s 1]; " }
     log "not applied: $LEFT"
     append LEFT [join $HOLD "; "]
+    return 0
 }
 
 # --- UniFi -------------------------------------------------------------------------------------------------------------
 proc inform_url {} { global ST SET; return [expr {[string equal $ST(url) ""] ? $SET(inform) : $ST(url)}] }
 proc model {} { global SW; return [lindex {{USPH24P USW-Pro-HD-24-PoE 60786} {US48PRO USW-Pro-48-PoE 60263}} [expr {$SW(copper) == 48}]] }
 
-proc payload {} {
+# The clients go along only now and then (full): UniFi remembers them, and they are a good part of a report. The same for the
+# broadcast and multicast counters, which nearly nobody looks at.
+proc payload {{full 1}} {
     global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED IPS W AUTHED LOCATE SET VERSION TAKEN DIFF
     set now [clock seconds]; set rows {}; set nr 0
     foreach g [array names CH] { set lead($g) ""; foreach m $CH($g) { set chan([lindex $m 0]) $g; if {[string equal $lead($g) ""]} { set lead($g) [lindex $m 0] } } }
     foreach p $SW(ports) {
         incr nr
         if {![info exists IF($p,up)]} { continue }
+        regexp {^(.*/)([0-9]+)$} $p x slot last
         set up $IF($p,up); set cage [cage $p]; set ten [string match Te* $p]
-        set r "\"port_idx\":$nr,\"name\":\"$p\",\"enable\":[jb $IF($p,enable)],\"up\":[jb $up],\"media\":\"[expr {$ten ? "SFP+" : $cage ? "SFP" : "GE"}]\",\"speed\":$IF($p,speed),\"full_duplex\":[jb $IF($p,full)],\"speed_caps\":[expr {$ten ? 1048928 : 1048623}],\"autoneg\":[jb [expr {!$cage}]],\"is_uplink\":[jb [expr {[string equal $p [lindex $UPLINK 0]]}]]"
-        foreach {k n} {rxb rx_bytes txb tx_bytes rxp rx_packets txp tx_packets rxbc rx_broadcast txbc tx_broadcast rxmc rx_multicast txmc tx_multicast rxe rx_errors txe tx_errors rxd rx_dropped txd tx_dropped} {
-            if {$up || ![string equal $IF($p,$k) 0]} { append r ",\"$n\":$IF($p,$k)" }
+        set r "\"port_idx\":\001$nr,\"name\":\"$slot\001$last\",\001\"enable\":[jb $IF($p,enable)],\"up\":[jb $up],\"media\":\"[expr {$ten ? "SFP+" : $cage ? "SFP" : "GE"}]\",\"speed\":$IF($p,speed),\"full_duplex\":[jb $IF($p,full)],\"speed_caps\":[expr {$ten ? 1048928 : 1048623}],\"autoneg\":[jb [expr {!$cage}]],\"is_uplink\":[jb [expr {[string equal $p [lindex $UPLINK 0]]}]]"
+        foreach {k n} [expr {$full ? {rxb rx_bytes txb tx_bytes rxp rx_packets txp tx_packets rxe rx_errors txe tx_errors rxd rx_dropped txd tx_dropped rxbc rx_broadcast txbc tx_broadcast rxmc rx_multicast txmc tx_multicast}
+            : {rxb rx_bytes txb tx_bytes rxp rx_packets txp tx_packets rxe rx_errors txe tx_errors rxd rx_dropped txd tx_dropped}}] {
+            if {$up || ![string equal $IF($p,$k) 0]} { append r ",\"$n\":\001$IF($p,$k)" }
         }
         if {[info exists LAST($p)] && $now > [lindex $LAST($p) 0]} {
             set d [expr {$now - [lindex $LAST($p) 0]}]
             set a [expr {[less $IF($p,rxb) [lindex $LAST($p) 1]] / double($d)}]; set b [expr {[less $IF($p,txb) [lindex $LAST($p) 2]] / double($d)}]
-            append r [format {,"rx_bytes-r":%.1f,"tx_bytes-r":%.1f,"bytes-r":%.1f} $a $b [expr {$a + $b}]]
+            append r [format ",\"rx_bytes-r\":\001%.0f,\"tx_bytes-r\":\001%.0f,\"bytes-r\":\001%.0f" $a $b [expr {$a + $b}]]
         }
+        append r "\001"
         set LAST($p) [list $now $IF($p,rxb) $IF($p,txb)]
         if {$up} {
             set t {forwarding designated 0 0}
             if {[info exists STP($p)]} { set t $STP($p) } elseif {[info exists chan($p)] && [info exists STP(Po$chan($p))]} { set t $STP(Po$chan($p)) }
             append r ",\"stp_state\":\"[lindex $t 0]\",\"stp_role\":\"[lindex $t 1]\",\"stp_pathcost\":[lindex $t 2],\"stp_edge_port\":[jb [lindex $t 3]]"
         } else { append r ",\"stp_state\":\"disabled\"" }
+        append r "\001"
         set found {}
         if {[info exists MACS($p)]} { set found $MACS($p) }
         if {[info exists chan($p)]} {
@@ -1399,9 +1409,9 @@ proc payload {} {
         foreach e [lrange $found 0 199] {
             set id "$p,[lindex $e 0]"
             if {![info exists LEARNED($id)]} { set LEARNED($id) $now }
-            lappend t "{\"mac\":\"[lindex $e 0]\",\"vlan\":[lindex $e 1],\"age\":0,\"static\":false,\"uptime\":[expr {$now - $LEARNED($id)}][expr {[info exists IPS([lindex $e 0],[lindex $e 1])] ? ",\"ip\":\"$IPS([lindex $e 0],[lindex $e 1])\"" : ""}]}"
+            lappend t "{\"mac\":\001\"[lindex $e 0]\",\"vlan\":[lindex $e 1],\"age\":0,\"static\":false,\"uptime\":\001[expr {$now - $LEARNED($id)}][expr {[info exists IPS([lindex $e 0],[lindex $e 1])] ? ",\"ip\":\"$IPS([lindex $e 0],[lindex $e 1])\"" : ""}]}"
         }
-        if {[llength $t]} { append r ",\"mac_table\":\[[join $t ,]\],\"mac_table_count\":[llength $found]" }
+        if {$full && [llength $t]} { append r ",\"mac_table\":\[[join $t ,]\],\"mac_table_count\":[llength $found]" }
         if {[info exists POE($p)]} {
             foreach {a on w c} $POE($p) break
             append r ",\"port_poe\":true,\"poe_caps\":3,\"poe_enable\":[jb $on],\"poe_good\":[jb $on],\"poe_mode\":\"[expr {[regexp {off|never} $a] ? "off" : "auto"}]\""
@@ -1440,7 +1450,7 @@ proc payload {} {
     # STP 64, DHCP snooping 128, IGMP snooping 256, MAC filter 512, LACP 8192, jumbo 524288, re-enable port 1048576, IGMP querier 67108864
     append b ",\"switch_caps\":{\"feature_caps\":[expr {2 | 4 | 8 | 16 | 32 | 64 | 256 | 512 | 8192 | 524288 | 1048576 | 67108864 | $SW(l3) | ([llength $UPLINK] ? 128 : 0)}],\"feature_caps2\":0,\"stp_caps\":3,\"storm_control_caps\":1,\"vlan_caps\":6,\"igmp_snoop_caps\":0,\"max_l3_intf\":[expr {$SW(l3) ? 16 : 0}],\"max_static_routes\":[expr {$SW(l3) ? 14 : 0}],\"max_reserved_routes\":0,\"max_global_acls\":32,\"max_custom_ip_acls\":128,\"max_custom_mac_acls\":0,\"max_mirror_sessions\":1,\"max_aggregate_sessions\":24}"
     if {![string equal $LEFT ""]} { append b ",\"commit_errors\":[js [string range $LEFT 0 400]]" }
-    return "{$b,\"lldp_table\":\[[join $near ,]\],\"port_table\":\[[join $rows ,]\]}"
+    return "{$b,\"lldp_table\":\[[join $near ,]\],\"port_table\":\[[join $rows ",\001"]\]}"
 }
 
 # A nonce must never repeat under one key. The clock of a switch without NTP starts over at every boot, so the
@@ -1478,12 +1488,13 @@ proc post {url data} {
 }
 proc contact {text} { global CONTACT; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text } }
 
-proc inform {} {
+# The seconds until the next report, 3 or less when UniFi waits for one.
+proc inform {{full 1}} {
     global ST SW DEFKEY BAD
     gcm_key $ST(key)
-    set text [payload]; set iv [nonce]
+    set text [snappy [payload $full]]; set iv [nonce]
     regsub -all : $SW(mac) "" m
-    set head "TNBU[binary format IH12S 0 $m 9]$iv[binary format II 1 [expr {[string length $text] + 16}]]"
+    set head "TNBU[binary format IH12S 0 $m 13]$iv[binary format II 1 [expr {[string length $text] + 16}]]"
     if {[catch {post [inform_url] "$head[gcm_seal $ST(key) $iv $head $text]"} r]} { contact "no answer from [inform_url]: $r"; return 15 }
     foreach {status raw} $r break
     if {$status == 404 && !$ST(adopted)} { contact "waiting: press Adopt in UniFi"; return 10 }
@@ -1497,14 +1508,11 @@ proc inform {} {
         binary scan $raw a4IH12Sa16II magic v hw flags riv x size
         if {![string equal $magic TNBU] || ![string equal $hw $m]} { error "not an answer for this switch" }
         if {($flags & 15) != 9} { error "answer in a form this agent does not know (flags $flags)" }
-        json_read [gcm_open $ST(key) $riv [string range $raw 0 39] [string range $raw 40 [expr {39 + $size}]]] R
+        json_read [read_answer [gcm_check $ST(key) $riv [string range $raw 0 39] [string range $raw 40 [expr {39 + $size}]]]] R
         if {![info exists R(_type)]} { error "answer without a type" }
     } e]} { contact "answer not readable: $e"; return 10 }
     contact [expr {$ST(adopted) ? "connected" : "being adopted"}]
-    if {[string equal $R(_type) noop]} {
-        if {[info exists R(interval)] && [number $R(interval) 1 60]} { return $R(interval) }
-        return 10
-    }
+    if {[string equal $R(_type) noop]} { return 4 }
     # an old answer played back by someone on the network has an old time in it
     if {$ST(adopted) && [info exists R(server_time_in_utc)] && [regexp {^[0-9]+$} $R(server_time_in_utc)]} {
         if {double("$R(server_time_in_utc).0") <= double("$ST(last).0")} { log "an old answer was ignored"; return 10 }
@@ -1513,7 +1521,7 @@ proc inform {} {
     switch -exact -- $R(_type) {
         setparam { return [setparam R] }
         setdefault { log "UniFi removed this switch; its settings stay as they are"; forget; return 5 }
-        cmd { command R; return 3 }
+        cmd { command R; return 1 }
         reboot { global SET
             if {[string equal $SET(restart) on]} { log "restart, asked by UniFi"
                 type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
@@ -1534,9 +1542,66 @@ proc inform {} {
 }
 proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 
+# Turning PoE or a port on or off is what someone stands waiting for. But UniFi sends all settings of all ports every time,
+# some 20 KB, and it takes the switch most of twenty seconds to decrypt that and seconds more to read its own configuration.
+# So such a change is made as soon as it comes by. push does the rest, and checks these.
+proc flip {idx key value} {
+    global SW POE UPLINK OLD FLIPPED
+    set p [lindex $SW(ports) [expr {$idx - 1}]]
+    if {![port? $p] || [lsearch -exact $UPLINK $p] >= 0 || ([string equal $key poe] && ![info exists POE($p)])} return
+    # the ports of a group are left to push
+    if {![info exists OLD($idx,opmode)] || ![string equal $OLD($idx,opmode) switch]} return
+    set off [expr {[string equal $key poe] ? "shutdown" : "disabled"}]
+    set was [expr {[info exists OLD($idx,$key)] && [string equal $OLD($idx,$key) $off]}]
+    if {[info exists FLIPPED($idx,$key)]} { set was $FLIPPED($idx,$key) }
+    set now [string equal $value $off]
+    if {$was == $now} return
+    set FLIPPED($idx,$key) $now
+    set do [expr {[string equal $key poe] ? ($now ? "power inline never" : "power inline auto") : ($now ? "shutdown" : "no shutdown")}]
+    log "$p: $do"; type [list "interface $p" $do]
+}
+proc old_settings {} {
+    global ST OLD FLIPPED
+    catch {unset OLD}; catch {unset FLIPPED}
+    foreach l [split $ST(cfg) "\n"] { if {[regexp {^switch\.port\.([0-9]+)\.(poe|status|opmode)=(.*)$} $l x i k v]} { set OLD($i,$k) $v } }
+}
+# Gives 1 when nothing else has changed. A line that is gone means: on.
+proc at_once {new} {
+    global SW ST OLD
+    if {![applying]} { return 0 }
+    if {![info exists OLD]} { old_settings }
+    set d {}; set c {}
+    foreach l [split $new "\n"] { if {[regexp {^switch\.port\.([0-9]+)\.(poe|status)=(.*)$} $l x i k v]} { set b($i,$k) $v } else { lappend d $l } }
+    foreach l [split $ST(cfg) "\n"] { if {![regexp {^switch\.port\.[0-9]+\.(poe|status)=} $l]} { lappend c $l } }
+    set i 0
+    foreach p $SW(ports) { incr i; foreach k {poe status} { flip $i $k [expr {[info exists b($i,$k)] ? $b($i,$k) : ""}] } }
+    return [string equal [lsort $c] [lsort $d]]
+}
+# The text of an answer. A long one from the present controller is used while it is being opened, if it is not an old one
+# that someone plays back: its time stands at the end.
+proc read_answer {open} {
+    global ST OLD
+    catch {unset OLD}
+    set n [expr {([lindex $open 2] + 15) / 16}]
+    if {$n < 250} { return [gcm_part $open 0 $n] }
+    old_settings
+    set text [gcm_part $open 0 32]; set tail [gcm_part $open [expr {$n - 40}] $n]
+    if {![applying] || [string equal $ST(cfg) ""] || ![regexp {^\{"_type" *: *"setparam"} $text] || ![regexp {"server_time_in_utc" *: *"?([0-9]+)"?} $tail x t]
+        || double("$t.0") <= double("$ST(last).0")} { return $text[gcm_part $open 32 [expr {$n - 40}]]$tail }
+    set rest $text
+    for {set i 32} {$i < $n - 40} {incr i 80} {
+        set part [gcm_part $open $i [expr {$i + 80 < $n - 40 ? $i + 80 : $n - 40}]]
+        append text $part; append rest $part
+        while {[set at [string first "\\n" $rest]] >= 0} {
+            if {[regexp {^switch\.port\.([0-9]+)\.(poe|status)=([a-z]+)$} [string range $rest 0 [expr {$at - 1}]] x p k v]} { flip $p $k $v }
+            set rest [string range $rest [expr {$at + 2}] end]
+        }
+    }
+    return $text$tail
+}
 proc setparam {name} {
-    upvar $name R; global ST DEFKEY SET
-    set m(cfgversion) ""
+    upvar $name R; global ST DEFKEY SET CHECK
+    set quick 0; set m(cfgversion) ""
     if {[info exists R(mgmt_cfg)]} { foreach l [split $R(mgmt_cfg) "\n"] { if {[regexp {^([^=]+)=(.*)$} $l x k v]} { set m($k) $v } } }
     if {[info exists R(cfgversion)]} { set m(cfgversion) $R(cfgversion) }
     foreach k {mgmt.servers.1.url servers.1.url} { if {[info exists m($k)] && [regexp {^http://[0-9.]+(:[0-9]+)?/inform$} $m($k)]} { set ST(url) $m($k) } }
@@ -1552,12 +1617,15 @@ proc setparam {name} {
     if {[info exists R(system_cfg)] && $ST(adopted)} {
         set keep {}         ;# accounts and keys for logins this agent does not have are not kept
         foreach l [split $R(system_cfg) "\n"] { if {[regexp {^(switch\.(vlan|port|stp|dhcp_snoop|jumboframes|routing_enabled|routing_interface|netconf|acl|dot1x|radius\.auth)|resolv\.host\.1\.name=)} $l]} { lappend keep $l } }
-        set ST(cfg) [join $keep "\n"]; log "new settings from UniFi"; set push 1; set ST(noroute) ""
+        if {![string equal $ST(cfg) ""]} { set quick [at_once [join $keep "\n"]] }
+        set ST(cfg) [join $keep "\n"]; log "new settings from UniFi"; set ST(noroute) ""
+        if {$quick} { set CHECK [expr {[clock seconds] + 60}] } else { set push 1 }
     }
     if {![string equal $m(cfgversion) ""]} { set ST(cfgversion) $m(cfgversion) }
     save_state
-    if {$push} { push; read_wanted }
-    return 2
+    # UniFi waits for a report: the check of what was typed comes after it
+    if {$push} { if {[push 1]} { set CHECK 1 }; read_wanted }
+    return 1
 }
 proc command {name} {
     upvar $name R; global SW SET POE UPLINK ST LOCATE
@@ -1596,18 +1664,30 @@ proc locate {on} {
 
 # --- the round ---------------------------------------------------------------------------------------------------------
 proc start {} {
-    global UPLINK LEFT CONTACT BAD NONCE START LOCATE SW SAID TAKEN DIFF
-    set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set START [clock seconds]
+    global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START
+    if {![info exists START]} { set START [clock seconds] }
+    set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
     read_version; read_template; read_poe; read_macs; read_slow; find_uplink
 }
+# Waits, but not longer than until a port changes: a cable pulled out has to show in UniFi soon.
+proc pause {secs} {
+    global PORTS
+    set end [expr {[clock seconds] + $secs}]
+    while {[set left [expr {$end - [clock seconds]}]] > 0} {
+        after [expr {$left > 2 ? 2000 : $left * 1000}]
+        if {![string equal [show? "show interfaces status"] $PORTS]} { return 1 }
+    }
+    return 0
+}
 proc run {} {
-    global SET ST ROUND START VERSION TAKEN
+    global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK
+    set START [clock seconds]
     crypto_init
     start
     if {[string equal [inform_url] ""]} { log "no controller set: type unifi"; return }
-    set slow $START; set first 1; set quick 0
+    set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
         if {[catch {
@@ -1617,24 +1697,34 @@ proc run {} {
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
             if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget }
-            read_ports; read_macs; read_poe
+            set PORTS [show? "show interfaces status"]
+            read_ports
+            if {$first != 1} { read_poe [expr {$began - $macs >= 20}] }
+            if {$began - $macs >= 20} { read_macs; set macs $began }
             if {$began - $slow >= 60} { read_slow; read_wanted; find_uplink; set slow $began }
-            if {$first && $ST(adopted) && ![string equal $ST(cfg) ""]} { push; read_wanted }     ;# puts back what was changed by hand
+            # puts back what was changed by hand. While UniFi still takes over, its script needs the outcome in the first report;
+            # after that the report goes first, because someone may be waiting
+            if {$ST(adopted) && ![string equal $ST(cfg) ""] && ($first == 2 || ($first && ![applying]) || ($CHECK && $began >= $CHECK))} { set CHECK 0; push; read_wanted }
             if {$first && ![applying]} { if {[catch {have; set TAKEN [take]} e]} { log "the settings of the switch are not readable: $e" } }
-            set first 0
-            set wait [inform]
+            set now {}; foreach p [lsort [array names MACS]] { lappend now $p $MACS($p) }
+            set full [expr {![string equal $now $clients] || $began - $told >= 45}]
+            set wait [inform $full]
+            if {$full} { set clients $now; set told $began }
+            set first [expr {$first == 1 && [applying] ? 2 : 0}]
         } e]} { contact "problem: $e"; set wait 15 }
-        # never more than about a quarter of the switch's time, whatever UniFi asks
+        # about half of the switch's time, or a quarter when it has to be calm
         set busy [expr {[clock seconds] - $began}]
-        if {$wait > 4 && $wait < 15} { set wait 15 }
-        # UniFi has just sent something and waits for what comes of it: then at once, but not without end
-        if {$wait <= 3 && $quick < 6} { incr quick } elseif {$wait < $busy * 3} { set wait [expr {$busy * 3}] }
-        if {$wait > 3} { set quick 0 }
-        if {$wait > 60} { set wait 60 }
+        if {$first == 2} { set wait 0
+        } elseif {$wait <= 3 && $quick < 6} { incr quick; set hot [expr {$began + 300}]      ;# UniFi has just sent something: report what came of it at once, but not without end
+        } else {
+            set quick 0; set least [expr {$busy < 3 || $began < $hot ? 3 : $busy}]      ;# someone is at work: for some minutes hardly a pause
+            if {[string equal $SET(pace) calm]} { set least [expr {$busy < 5 ? 15 : $busy > 20 ? 60 : $busy * 3}] }
+            if {$wait < $least} { set wait $least }
+        }
         # the last report comes at the end of the round, because the next round needs a while to begin
         set left [expr {$ROUND - ([clock seconds] - $START) - $busy}]
         if {$wait > $left} { set wait [expr {$left > 0 ? $left : 0}] }
-        after [expr {$wait * 1000}]
+        if {[pause $wait] && $hot < $began + 60} { set hot [expr {$began + 60}] }
     }
 }
 
@@ -1650,6 +1740,7 @@ proc usage {} {
     puts "unifi routing on     make the switch ready to be the router of networks (needs a restart)"
     puts "unifi forget         be adopted again (after removing the switch in UniFi)"
     puts "unifi restart on|off let UniFi restart the switch"
+    puts "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
     puts "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
@@ -1714,11 +1805,12 @@ proc console {words} {
             puts "After that, UniFi offers it as the router of a new network."
         }
         forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; puts "Done. Within five minutes the switch asks to be adopted again." }
+        pace { if {[lsearch {fast calm} $a] < 0} { usage; return }; set SET(pace) $a; save_set; puts "Done." }
         restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; puts "Done." }
         test { crypto_init; set t [clock seconds]; gcm_key 00112233445566778899aabbccddeeff
             set k [clock seconds]; read_ports; set r [clock seconds]
-            set text [payload]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $text
-            puts "key [expr {$k - $t}] s, reading the ports [expr {$r - $k}] s, one report of [string length $text] bytes [expr {[clock seconds] - $r}] s" }
+            set text [payload]; set small [snappy $text]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $small
+            puts "key [expr {$k - $t}] s, reading the ports [expr {$r - $k}] s, one report of [string length $text] bytes, [string length $small] when compressed, [expr {[clock seconds] - $r}] s" }
         default { usage }
     }
 }

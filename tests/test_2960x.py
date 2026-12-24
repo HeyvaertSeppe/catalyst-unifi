@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -14,16 +15,27 @@ import fake2960
 import controller
 import aes
 import inform
+import snappy
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TCLSH = os.environ.get("TCLSH", "tclsh")
 
 
 def plain(obj, mac, key):
-    """As the real controller answers a device that does not compress."""
-    body, iv = json.dumps(obj).encode(), os.urandom(16)
+    """As the real controller answers, also a device that compresses: it never does so itself."""
+    body, iv = json.dumps(obj, separators=(",", ":")).encode(), os.urandom(16)
     head = inform.HEADER.pack(b"TNBU", 0, bytes.fromhex(mac.replace(":", "")), 9, iv, 1, len(body) + 16)
     return head + aes.GCM(bytes.fromhex(key)).seal(iv, body, head)
+
+
+def unpack(raw, key, mac=None):
+    flags = inform.HEADER.unpack(raw[:40])[3]
+    assert flags == 13, flags
+    try:
+        body = aes.GCM(bytes.fromhex(key)).open(raw[16:32], raw[40:], raw[:40])
+    except ValueError as exc:
+        raise inform.InformError(str(exc))
+    return json.loads(snappy.decompress(body).decode())
 
 
 CFG = """switch.port.5.name=Kantoor "AP" \\ 1
@@ -56,14 +68,14 @@ resolv.host.1.name=Kast 1"""
 
 class Agent2960(unittest.TestCase):
     def setUp(self):
-        self.old, controller.inform.encode = inform.encode, plain
+        self.old, inform.encode, inform.decode = (inform.encode, inform.decode), plain, unpack
         self.c, self.f, self.d = controller.Controller(), fake2960.Fake2960(), tempfile.mkdtemp()
         self.port = fake2960.serve(self.f)
         self.c.adopt = True
         self.set("on")
 
     def tearDown(self):
-        inform.encode = self.old
+        inform.encode, inform.decode = self.old
         self.c.close()
         self.f.server.shutdown()
         self.f.server.server_close()
@@ -264,7 +276,7 @@ class Agent2960(unittest.TestCase):
         self.assertTrue([l for l in self.f.logged if l.startswith("waiting: 802.1X")])
         self.assertNotIn("router", x["commit_errors"])
         self.assertIn("aaa new-model", x["commit_errors"])
-        self.assertEqual([m["ip"] for m in x["port_table"][2]["mac_table"]], ["192.168.120.7"])
+        self.assertEqual([m["ip"] for y in self.c.seen for m in y["port_table"][2].get("mac_table", ())][-1], "192.168.120.7")
         # nothing left to do in a second round
         n = len(self.f.sent)
         self.run_agent(2)
@@ -520,6 +532,87 @@ class Agent2960(unittest.TestCase):
         # and it stays so in the next round
         self.run_agent()
         self.assertEqual(self.c.seen[-1]["version"], "7.3.4.17000")
+
+    def answers(self, *replies):
+        """Hands these out one by one, and notes when, what was typed and what was reported."""
+        ask, self.log = self.c.answer, []
+
+        def answer(raw):
+            out = ask(raw)
+            self.log.append((time.time(), len(self.f.sent), self.c.seen[-1]))
+            return out
+        self.c.answer = answer
+
+    def test_poe_and_ports_go_first(self):
+        self.config("switch.port.6.poe=shutdown", (1,))
+        self.run_agent()
+        n, asked, ask = len(self.f.sent), [], self.f.execute
+        self.f.execute = lambda cmd: (asked.append((cmd, len(self.f.sent) - n)), ask(cmd))[1]
+        self.config("switch.port.2.poe=shutdown\nswitch.port.3.status=disabled\nswitch.port.48.status=disabled\nswitch.port.48.poe=shutdown", (1,))
+        self.c.known, seen = True, len(self.c.seen)
+        self.run_agent()
+        typed = [l.strip() for l in self.f.sent[n:]]
+        self.assertEqual(sorted(zip(typed[::2], typed[1::2])), [("interface Gi1/0/2", "power inline never"), ("interface Gi1/0/3", "shutdown"),
+                                                                ("interface Gi1/0/6", "power inline auto")])
+        # typed before the whole configuration was read, and in the very next report
+        self.assertEqual([x for c, x in asked if c == "show running-config"][0], 6)
+        row = self.c.seen[seen + 1]["port_table"]
+        self.assertEqual([row[i]["poe_mode"] for i in (1, 5)] + [row[2]["enable"], row[47]["enable"]], ["off", "auto", False, True])
+
+    def test_a_long_answer_is_used_while_it_opens(self):
+        """The order in which it happens: port 2 is switched before port 40 has been read; nothing on a forged or old answer."""
+        pad = "".join("switch.port.%d.lldpmed.x=%s\n" % (i, "y" * 300) for i in range(1, 49))
+        self.config(pad, (1,))
+        self.run_agent()
+        n, old = len(self.f.sent), self.c.last
+        cfg = self.c.cfg.replace("port.2.poe=auto", "port.2.poe=shutdown").replace("port.40.poe=auto", "port.40.poe=shutdown")
+        text = self.read("unifi2960x.a") + self.read("unifi2960x.b")
+        last = max(int(x) for x in re.findall(r"last=(\d+)", text))
+        mk = lambda at: plain({"_type": "setparam", "system_cfg": cfg, "server_time_in_utc": str(at)}, "0c:d0:f8:e4:00:00", controller.KEY)
+        good = mk(last + 5000)
+        for raw in (mk(last), good[:9000] + bytes([good[9000] ^ 1]) + good[9001:]):
+            self.c.raw = raw
+            self.run_agent(1)
+            self.assertEqual(self.f.sent[n:], [])
+        self.c.raw = good
+        self.run_agent(1)
+        self.assertEqual([l.strip() for l in self.f.sent[n:]], ["interface Gi1/0/2", "power inline never", "interface Gi1/0/40", "power inline never"])
+        at = [i for i, l in enumerate(self.f.logged) if "power inline never" in l] + [i for i, l in enumerate(self.f.logged) if "new settings" in l][-1:]
+        self.assertEqual(at, sorted(at))
+
+    def test_a_cable_pulled_out_shows_soon(self):
+        self.config("", (1,))
+        self.run_agent()
+        self.answers()
+        t = threading.Timer(3, lambda: self.f.linked.discard("GigabitEthernet1/0/2"))
+        t.start()
+        began = time.time()
+        self.run_agent(8)
+        gone = [at - began for at, _, x in self.log if not x["port_table"][1]["up"]]
+        self.assertTrue(gone and 2.5 < gone[0] < 5, gone)
+
+    def test_clients_go_along_when_they_change(self):
+        self.config("", (1,))
+        self.run_agent()
+        n = len(self.c.seen)
+        self.run_agent(12)
+        have = ["mac_table" in x["port_table"][0] for x in self.c.seen[n:]]
+        self.assertEqual((have[0], have.count(True)), (True, 1), have)
+        self.assertGreater(len(have), 2)
+        for x in self.c.seen[n:]:       # everything else is in every report, or UniFi forgets it
+            self.assertIn("rx_bytes", x["port_table"][0])
+            self.assertIn("poe_mode", x["port_table"][0])
+            self.assertTrue(x["switch_caps"] and x["sys_stats"])
+
+    def test_pace(self):
+        self.config("", (1,))
+        self.run_agent()
+        self.assertIn("Done", self.run_agent(words=("pace", "calm")))
+        self.assertIn("pace=calm", self.read("unifi2960x.set"))
+        self.assertIn("unifi pace", self.run_agent(words=("pace", "x")))
+        n = len(self.c.seen)
+        self.run_agent(8)
+        self.assertLessEqual(len(self.c.seen) - n, 4)
 
     def test_no_uplink_no_changes(self):
         self.f.macs = []
