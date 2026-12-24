@@ -4,9 +4,10 @@ An image that turns a TP-Link Omada EAP245 into an access point that UniFi Netwo
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,
 [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) and a few settings; no Ubiquiti software.
 
-> **Status: built, but never started.** Not on a real EAP245 and not on a virtual machine. The images fit the flash (10.5 of 14.2 MB on
-> the v3). unifi-openwrt itself is reported to work with UniFi Network 10.6 and with a router that has the same processor
-> (Archer C7 v5). Begin with one EAP245 that you can do without for a while.
+> **Status: built, but never started on an access point.** The images fit the flash (10.5 of 14.2 MB on the v3). Tried so far, piece by piece:
+> what a real UniFi Network 10.6 sends for WPA Enterprise and meshing, and that it shows one (pretend) access point meshed to another;
+> that OpenWrt's own programs take the settings; the mesh logic and VLANs over a mesh link in simulations. Radio traffic was not tried.
+> Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
 
@@ -41,12 +42,37 @@ The port of your switch: the network of the access points as native network, and
 
 According to unifi-openwrt (its README has the whole list):
 
-- **Works**: Wi-Fi networks with WPA2/WPA3, hidden, guests, client isolation, VLANs, schedules, speed limits, channel, width and power, fast
+- **Wi-Fi**: networks with WPA2/WPA3, hidden, guests, client isolation, VLANs, schedules, speed limits, channel, width and power, fast
   roaming, block and reconnect, clients with signal and traffic, statistics, locate, restart.
-- **Does not work**: WPA Enterprise (such a network is left off), DFS events, the debug terminal. A firmware update from UniFi is never installed.
-- **Meshing is off.** unifi-openwrt can use a mesh link as its own uplink, but not serve other access points and not carry VLANs over it. On the
-  EAP245 v3 its check for a cable looks at a connection inside the device that is always there, so it would not notice that the cable is out.
-  Use a cable.
+
+Added here (`unifi-openwrt.patch`):
+
+- **WPA Enterprise** (WPA2) with your own RADIUS servers, accounting, and a VLAN per user from RADIUS. UniFi does not offer WPA3 Enterprise
+  to a UAP-AC-Pro.
+- **Meshing in both directions**, on 5 GHz, when it is on in UniFi. Without a cable for 20 seconds the access point looks for
+  another one; with a cable, or a mesh link of its own, it serves others. All VLANs go along. As soon as a cable is back the wireless link goes.
+  A device on the second socket counts as a cable too, so leave both sockets empty on a meshed access point, and use a power adapter or a
+  PoE injector without network.
+- **Firmware**: it reports version 99.99.99, so UniFi should offer no update. If it does, *Update* only makes UniFi content: nothing is
+  installed. Real updates, security fixes included, come only with a new image from here (see below).
+
+Does not work: DFS events, the debug terminal, WPA3 Enterprise.
+
+## The light
+
+As a UniFi access point, with orange for its white and green for its blue:
+
+| | |
+| --- | --- |
+| orange, flashing each half second | starting, or UniFi does not answer yet |
+| orange | ready to be adopted |
+| green | adopted and running |
+| green, off for a moment every 5 seconds | no cable and no mesh link |
+| green, flashing fast | *Locate* |
+| orange and green in turn | *Update* in UniFi |
+| off | turned off in UniFi |
+
+The first seconds after power on belong to TP-Link's boot program and can be green.
 
 ## Commands
 

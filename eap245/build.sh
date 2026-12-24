@@ -14,11 +14,12 @@ if [ ! -d "$BUILDER" ]; then
 	(cd "$W" && curl -fsS "$U/sha256sums" | grep " \*$N.tar.zst\$" | sha256sum -c && tar --zstd -xf "$N.tar.zst" && rm "$N.tar.zst")
 fi
 [ -d "$UOW" ] || git clone -q https://github.com/antoniocosta/unifi-openwrt "$UOW"
-git -C "$UOW" checkout -q $COMMIT
+# a copy with the changes for the EAP245 (WPA Enterprise, meshing in both directions, the two-colour light)
+SRC=$W/src; rm -rf "$SRC"; git clone -q "$UOW" "$SRC"; git -C "$SRC" checkout -q $COMMIT; git -C "$SRC" apply "$HERE/unifi-openwrt.patch"
 F=$W/files; rm -rf "$F"; mkdir -p "$F/usr/bin"
-cp -r "$UOW/packaging/files/." "$F/"; cp -r files/. "$F/"
-sed -i "s/option discovery '0'/option discovery '1'/; s/option enabled '0'/option enabled '1'/" "$F/etc/config/unifi-openwrt"
-(cd "$UOW" && GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags '-s -w' -o "$F/usr/bin/uow" ./cmd/uow)
+cp -r "$SRC/packaging/files/." "$F/"; cp -r files/. "$F/"
+sed -i "s/option discovery '0'/option discovery '1'/; s/option enabled '0'/option enabled '1'/; s/option mesh_uplink '0'/option mesh_uplink '1'/; s/option firmware_version ''/option firmware_version '99.99.99.99999'/" "$F/etc/config/unifi-openwrt"
+(cd "$SRC" && GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags '-s -w' -o "$F/usr/bin/uow" ./cmd/uow)
 chmod 755 "$F/etc/init.d/"* "$F/usr/bin/"*
 P="-wpad-basic-mbedtls wpad-mbedtls -ppp -ppp-mod-pppoe hostapd-utils kmod-nft-bridge kmod-veth usteer tc-tiny kmod-sched-core kmod-ifb lldpd ${EXTRA:-}"
 for p in ${PROFILES:-tplink_eap245-v3 tplink_eap245-v1}; do

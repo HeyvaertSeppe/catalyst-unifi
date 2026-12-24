@@ -1,0 +1,1083 @@
+diff --git a/cmd/uow/main.go b/cmd/uow/main.go
+index 48a25e6..d8be6de 100644
+--- a/cmd/uow/main.go
++++ b/cmd/uow/main.go
+@@ -74,6 +74,7 @@ func main() {
+ 	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
+ 	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
+ 	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
++	firmware := flag.String("firmware-version", "", "firmware version to report until the controller asks for an update (e.g. 99.99.99.99999, so that none is offered); empty = the model's")
+ 	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
+ 	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
+ 	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
+@@ -196,6 +197,9 @@ func main() {
+ 	if !found {
+ 		st = device.NewState(*informURL)
+ 		st.Version = profile.Version
++		if *firmware != "" {
++			st.Version = *firmware
++		}
+ 	}
+ 	for h, ip := range st.InformAddr {
+ 		inform.SetInformAddr(h, ip)
+@@ -977,6 +981,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+ 		return
+ 	}
+ 	switch a {
++	case "upgrade":
++		// the LED of a UniFi AP that updates; nothing is installed
++		ledBusy = time.Now().Add(20 * time.Second)
++		ledUpdate(ap, x)
+ 	case "scan", "spectrum-scan":
+ 		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
+ 		scans.start(ap, true, a == "spectrum-scan")
+@@ -1310,6 +1318,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+ 			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
+ 		}
+ 	}
++	if psk == "" {
++		psk = cfg["mesh.psk"]
++	}
++	// the downlink VAP: the UniFi wants other APs to mesh to this one
++	serve := false
++	for k, v := range cfg {
++		if n, ok := strings.CutSuffix(k, ".vwire"); ok && v == "enabled" && cfg[n+".usage"] == "downlink" && cfg[n+".status"] != "disabled" {
++			serve = true
++		}
++	}
+ 	radio := ""
+ 	if out, err := ap.Run("uci show wireless"); err == nil {
+ 		u := translate.ParseUCI(string(out))
+@@ -1324,7 +1342,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+ 	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
+ 	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
+ 	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
+-	if err := ap.SyncMesh(on, ssid, psk, radio, accept); err != nil {
++	if err := ap.SyncMesh(on, serve, ssid, psk, radio, accept); err != nil {
+ 		log.Printf("MESH FAILED: %v", err)
+ 		return
+ 	}
+@@ -1333,7 +1351,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+ 		if len(accept) > 0 {
+ 			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
+ 		}
+-		log.Printf("MESH: wireless uplink armed on %s, %s (joins only when no cable has link)", radio, parent)
++		log.Printf("MESH: wireless uplink armed on %s, %s (joins only when no cable has link); offered to other APs: %v", radio, parent, serve)
+ 	}
+ }
+ 
+@@ -1498,6 +1516,7 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+ var (
+ 	ledStarted bool              // the controller has answered once
+ 	ledShown   *openwrt.LEDState // what the LEDs show now
++	ledBusy    time.Time         // alternating until then (a firmware update, which is only acknowledged)
+ 	ledCfgPath string            // system_cfg.txt (ledbar.* colour/brightness)
+ )
+ 
+@@ -1505,6 +1524,16 @@ var (
+ // flashing for Locate (also with the LED off), dark when the LED is off,
+ // else blue or the controller's ledbar colour at its brightness.
+ func ledWanted(x *device.Session) openwrt.LEDState {
++	if time.Now().Before(ledBusy) {
++		s := openwrt.LEDBlue
++		s.Blink = openwrt.Alternate
++		return s
++	}
++	if x.S.Adopted && x.S.LED && !x.S.Locating && noUplink() {
++		s := openwrt.LEDBlue
++		s.Blink = openwrt.Blip
++		return s
++	}
+ 	switch {
+ 	case !ledStarted:
+ 		s := openwrt.LEDWhite
+@@ -1540,6 +1569,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+ 	return s
+ }
+ 
++// noUplink: the mesh watcher on this AP says there is neither a cable nor an
++// associated wireless uplink.
++func noUplink() bool {
++	b, err := os.ReadFile("/var/run/unifi-uplink")
++	return err == nil && strings.TrimSpace(string(b)) == "0"
++}
++
+ // ledIdle: -led-idle; ledRainbow: the running idle effect.
+ var (
+ 	ledIdle    string
+diff --git a/internal/device/session.go b/internal/device/session.go
+index 9917543..6b2be26 100644
+--- a/internal/device/session.go
++++ b/internal/device/session.go
+@@ -481,6 +481,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
+ 	}
+ 	x.Boot = now
+ 	o.Immediate = true
++	o.Actions = append(o.Actions, "upgrade")
+ }
+ 
+ func (x *Session) setdefault(o *Outcome) {
+diff --git a/internal/openwrt/collect.go b/internal/openwrt/collect.go
+index 98c1ee9..b0b0fce 100644
+--- a/internal/openwrt/collect.go
++++ b/internal/openwrt/collect.go
+@@ -637,6 +637,19 @@ func mergeVLANStations(radios []Radio, secs *secMap) []Radio {
+ 	}
+ 	merged := map[string]bool{}
+ 	for _, child := range radios {
++		// hostapd names the link to a mesh child <BSS>.sta<n>
++		if b, n, ok := strings.Cut(child.Iface, ".sta"); ok && byName[b] != nil && slices.Contains(vlans, child.Iface) {
++			if _, err := strconv.Atoi(n); err == nil {
++				p := byName[b]
++				for _, st := range child.Stations {
++					if !slices.ContainsFunc(p.Stations, func(o Station) bool { return o.MAC == st.MAC }) {
++						p.Stations = append(p.Stations, st)
++					}
++				}
++				merged[child.Iface] = true
++				continue
++			}
++		}
+ 		j := strings.LastIndex(child.Iface, "-v")
+ 		if j < 1 {
+ 			continue
+diff --git a/internal/openwrt/led.go b/internal/openwrt/led.go
+index a3be1d1..a570e21 100644
+--- a/internal/openwrt/led.go
++++ b/internal/openwrt/led.go
+@@ -21,6 +21,7 @@ const (
+ 	Flash     = "flash"     // ~1 Hz (starting)
+ 	FastFlash = "fastflash" // ~3 Hz (Locate)
+ 	Alternate = "alternate" // white <-> blue (busy)
++	Blip      = "blip"      // on, dark for a moment every 5 s (no uplink)
+ )
+ 
+ // LEDState is what the status LEDs should show.
+@@ -133,8 +134,38 @@ func channel(l LED, s LEDState, hasRGB, hasColor map[string]bool) (int, bool) {
+ 	return 255, false
+ }
+ 
++// standIns: an AP with only a green and an amber (or orange) status LED, like
++// TP-Link's EAPs, shows UniFi's white as amber and its blue as green.
++func standIns(leds []LED) ([]LED, bool) {
++	has := map[string]bool{}
++	for _, l := range leds {
++		has[l.Color] = true
++	}
++	if has["white"] || has["blue"] || has["red"] || !has["green"] || !(has["amber"] || has["orange"]) {
++		return leds, false
++	}
++	out := make([]LED, len(leds))
++	for i, l := range leds {
++		switch l.Color {
++		case "amber", "orange":
++			l.Color = "white"
++		case "green":
++			l.Color = "blue"
++		}
++		out[i] = l
++	}
++	return out, true
++}
++
+ // ledScript renders a state onto the given LEDs.
+ func ledScript(leds []LED, s LEDState) string {
++	leds, two := standIns(leds)
++	if two && s.Blink == Alternate {
++		return alternateScript(leds)
++	}
++	if two && !(s.R > 0 && s.G > 0 && s.B > 0) && s.B == 0 && s != LEDDark {
++		s.B = 255 // a colour of the UniFi's that these LEDs do not have: green
++	}
+ 	groups := map[string]map[string]bool{}
+ 	hasColor := map[string]bool{}
+ 	for _, l := range leds {
+@@ -160,6 +191,8 @@ func ledScript(leds []LED, s LEDState) string {
+ 			on, off = 500, 500
+ 		case s.Blink == FastFlash:
+ 			on, off = 150, 150
++		case s.Blink == Blip:
++			on, off = 4700, 300
+ 		case s.Blink == Alternate && whitePart:
+ 			// red+green blink over a steady blue: white <-> blue
+ 			if v == 0 {
+@@ -177,6 +210,26 @@ func ledScript(leds []LED, s LEDState) string {
+ 	return b.String()
+ }
+ 
++// alternateScript: two LEDs in turn. Both blink; the second starts half a
++// period later.
++func alternateScript(leds []LED) string {
++	var b strings.Builder
++	for _, l := range leds {
++		fmt.Fprintf(&b, "echo none > %[1]s/trigger; echo 0 > %[1]s/brightness\n", "/sys/class/leds/"+l.Name)
++	}
++	for _, c := range []string{"white", "blue"} {
++		for _, l := range leds {
++			if l.Color == c {
++				fmt.Fprintf(&b, "echo %[2]d > %[1]s/brightness; echo timer > %[1]s/trigger; echo 500 > %[1]s/delay_on; echo 500 > %[1]s/delay_off\n", "/sys/class/leds/"+l.Name, l.Max)
++			}
++		}
++		if c == "white" {
++			b.WriteString("sleep 0.5 2>/dev/null || ucode -e 'sleep(500)' 2>/dev/null || true\n")
++		}
++	}
++	return b.String()
++}
++
+ // LEDs lists the AP's status LEDs.
+ func (cl *Client) LEDs() ([]LED, error) {
+ 	out, err := cl.Run(`for l in /sys/class/leds/*; do [ -e "$l/brightness" ] && echo "${l##*/} $(cat $l/max_brightness 2>/dev/null)"; done`)
+diff --git a/internal/openwrt/led_test.go b/internal/openwrt/led_test.go
+index 0eb446d..d9f2daf 100644
+--- a/internal/openwrt/led_test.go
++++ b/internal/openwrt/led_test.go
+@@ -92,3 +92,45 @@ func TestRainbow(t *testing.T) {
+ 		t.Fatal("red")
+ 	}
+ }
++
++// TP-Link EAP245 v3: amber stands in for white, green for blue.
++func TestLEDGreenAmber(t *testing.T) {
++	leds := statusLEDs(parseLEDs("amber:status 255\ngreen:status 255\n"))
++	lit := func(sc, c string) string {
++		for _, l := range strings.Split(sc, "\n") {
++			if strings.Contains(l, c+":status") {
++				switch {
++				case strings.Contains(l, "timer"):
++					f := strings.Fields(l[strings.Index(l, "timer"):])
++					return f[4] + "/" + f[8]
++				case strings.Contains(l, "echo 255"):
++					return "on"
++				}
++			}
++		}
++		return "off"
++	}
++	with := func(s LEDState, b string) LEDState { s.Blink = b; return s }
++	for _, x := range []struct {
++		name         string
++		s            LEDState
++		amber, green string
++	}{
++		{"starting", with(LEDWhite, Flash), "500/500", "off"},
++		{"to be adopted", LEDWhite, "on", "off"},
++		{"adopted", LEDBlue, "off", "on"},
++		{"locate", with(LEDBlue, FastFlash), "off", "150/150"},
++		{"no uplink", with(LEDBlue, Blip), "off", "4700/300"},
++		{"off", LEDDark, "off", "off"},
++		{"another colour", LEDState{R: 255, Brightness: 255}, "off", "on"},
++	} {
++		sc := ledScript(leds, x.s)
++		if a, g := lit(sc, "amber"), lit(sc, "green"); a != x.amber || g != x.green {
++			t.Errorf("%s: amber %s green %s, want %s %s\n%s", x.name, a, g, x.amber, x.green, sc)
++		}
++	}
++	sc := ledScript(leds, with(LEDBlue, Alternate))
++	if a, w, g := strings.Index(sc, "timer > /sys/class/leds/amber"), strings.Index(sc, "sleep"), strings.Index(sc, "timer > /sys/class/leds/green"); a < 0 || w < a || g < w {
++		t.Errorf("alternate:\n%s", sc)
++	}
++}
+diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
+index 6d86732..78752e2 100644
+--- a/internal/openwrt/mesh.go
++++ b/internal/openwrt/mesh.go
+@@ -13,15 +13,39 @@ import (
+ // wired bridge port has link: 20 s without cable -> join; cable back -> the
+ // wireless uplink goes down within a second, then is removed. So the AP is
+ // never uplinked by cable and Wi-Fi at once (no loop).
++//
++// It also offers the mesh SSID to other APs (unifi_meshap), but only while this
++// AP itself has a cable or an associated wireless uplink. Two APs without a
++// cable would otherwise find each other and neither would look further.
+ const meshScript = `#!/bin/sh
+ C=/etc/unifi-openwrt/mesh.conf
+ STA=unifi_mesh
++AP=unifi_meshap
++# A device behind which a swconfig switch sits always has carrier: the link of
++# the sockets is what counts. 0 = a socket has link, 1 = none has, 2 = no such switch.
++socket() {
++	command -v swconfig >/dev/null 2>&1 || return 2
++	for sw in $(swconfig list 2>/dev/null | awk '/^Found: / {print $2}'); do
++		cpu=$(jsonfilter -i "$BOARD" -e "@.switch['$sw'].ports[@.device='${1%%.*}'].num" 2>/dev/null)
++		[ -n "$cpu" ] || continue
++		n=$(jsonfilter -i "$BOARD" -e "@.switch['$sw'].ports[@.role='lan'].num" -e "@.switch['$sw'].ports[@.role='wan'].num" 2>/dev/null)
++		[ -n "$n" ] || continue
++		for i in $n; do
++			case "$(swconfig dev "$sw" port "$i" get link 2>/dev/null)" in *link:up*) return 0 ;; esac
++		done
++		return 1
++	done
++	return 2
++}
++BOARD=/etc/board.json
+ wired() {
+ 	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
+ 		case "$p" in phy*|wlan*|mesh*) continue ;; esac
+ 		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
+ 		[ -e /sys/class/net/$p/phy80211 ] && continue
+-		[ "$(cat /sys/class/net/$p/carrier 2>/dev/null)" = 1 ] && return 0
++		[ "$(cat /sys/class/net/$p/carrier 2>/dev/null)" = 1 ] || continue
++		socket "$p"
++		[ $? = 1 ] || return 0
+ 	done
+ 	return 1
+ }
+@@ -37,6 +61,44 @@ drop() {
+ 	uci -q delete wireless.$STA; uci commit wireless; wifi reload
+ 	logger -t unifi-mesh "$1: wireless uplink removed"
+ }
++serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
++unserve() {
++	serving || return 0
++	for i in $(ubus call network.wireless status | jsonfilter -e "@.*.interfaces[@.section='$AP'].ifname"); do ip link set "$i" down; done
++	uci -q delete wireless.$AP; uci commit wireless; wifi reload
++	logger -t unifi-mesh "$1: no longer offered to other APs"
++}
++serve() {
++	uci -q delete wireless.$AP
++	uci batch <<UCI
++set wireless.$AP=wifi-iface
++set wireless.$AP.device='$MESH_RADIO'
++set wireless.$AP.mode='ap'
++set wireless.$AP.network='lan'
++set wireless.$AP.ssid='$MESH_SSID'
++set wireless.$AP.hidden='1'
++set wireless.$AP.encryption='psk2+ccmp'
++set wireless.$AP.key='$MESH_PSK'
++set wireless.$AP.wds='1'
++UCI
++	uci commit wireless; wifi reload
++	logger -t unifi-mesh "offering the mesh to other APs"
++}
++# the offer follows the uplink: on after 5 s with one, off after 3 s without
++offer() {
++	[ "$(cat /var/run/unifi-uplink 2>/dev/null)" = "$1" ] || echo "$1" > /var/run/unifi-uplink   # for the status LED
++	if [ "$MESH_SERVE" != 1 ]; then unserve "off in the UniFi"; return; fi
++	if [ "$1" = 1 ]; then
++		none=0 have=$((have + 1))
++		[ $have -ge 5 ] || return
++		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO" ] || serve
++	else
++		have=0 none=$((none + 1))
++		[ $none -ge 3 ] && unserve "no uplink"
++	fi
++}
++have=0
++none=0
+ join() {
+ 	uci batch <<UCI
+ set wireless.$STA=wifi-iface
+@@ -62,17 +124,24 @@ while :; do
+ 	if [ ! -s "$C" ]; then
+ 		lost=0 down=0 wait=60
+ 		meshing && drop "meshing off"
++		unserve "meshing off"
++		have=0 none=0
++		rm -f /var/run/unifi-uplink
+ 		sleep 5
+ 		continue
+ 	fi
+-	MESH_ACCEPT=
+-	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT (written by the daemon; re-read each loop)
++	MESH_ACCEPT= MESH_SERVE=
++	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
+ 	if wired; then
+ 		lost=0 down=0 wait=60
+ 		meshing && drop "wired uplink back"
++		offer 1
+ 	else
+ 		lost=$((lost + 1))
+ 		[ $lost -ge 20 ] && ! meshing && join
++		up=0
++		meshing && linked && up=1
++		offer $up
+ 		# The uplink is configured but does not associate. Seen on mwl8k after a
+ 		# boot with the uplink already in the config: the radio's first setup has
+ 		# the AP waiting for the uplink, the uplink's scans return nothing, and
+@@ -82,7 +151,7 @@ while :; do
+ 		# every 80 s for as long as it lasts. So each failed try doubles the
+ 		# wait, up to 10 minutes; an uplink that associates, a cable or
+ 		# meshing switched off start it at 60 s again.
+-		if meshing && ! linked; then
++		if meshing && [ $up = 0 ]; then
+ 			down=$((down + 1))
+ 			if [ $down -ge $wait ]; then
+ 				drop "not associated for $wait s"
+@@ -121,10 +190,11 @@ func MeshAccept(serials ...string) []string {
+ 
+ // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
+ // is a secret: it travels on stdin and is stored root-only. accept: the
+-// Mesh Parent BSSID masks (MeshAccept); empty = any parent.
+-func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []string) error {
++// Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
++// other APs mesh to this one.
++func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio string, accept []string) error {
+ 	if !enabled {
+-		_, err := cl.Run(`rm -f /etc/unifi-openwrt/mesh.conf; [ "$(uci -q get wireless.unifi_mesh)" = wifi-iface ] && { uci delete wireless.unifi_mesh; uci commit wireless; wifi reload; }; true`)
++		_, err := cl.Run(`rm -f /etc/unifi-openwrt/mesh.conf; n=0; for s in unifi_mesh unifi_meshap; do [ "$(uci -q get wireless.$s)" = wifi-iface ] && { uci delete wireless.$s; n=1; }; done; [ $n = 1 ] && { uci commit wireless; wifi reload; }; true`)
+ 		return err
+ 	}
+ 	for _, v := range []string{ssid, psk} {
+@@ -135,7 +205,7 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
+ 	if !sectionOK.MatchString(radio) {
+ 		return fmt.Errorf("bad radio %q", radio)
+ 	}
+-	conf := fmt.Sprintf("MESH_SSID='%s'\nMESH_PSK='%s'\nMESH_RADIO='%s'\nMESH_ACCEPT='%s'\n", ssid, psk, radio, strings.Join(accept, " "))
++	conf := fmt.Sprintf("MESH_SSID='%s'\nMESH_PSK='%s'\nMESH_RADIO='%s'\nMESH_ACCEPT='%s'\nMESH_SERVE=%d\n", ssid, psk, radio, strings.Join(accept, " "), map[bool]int{true: 1}[serve])
+ 	script := `set -e
+ mkdir -p /etc/unifi-openwrt
+ umask 077
+diff --git a/internal/openwrt/meshsim_test.go b/internal/openwrt/meshsim_test.go
+new file mode 100644
+index 0000000..675577f
+--- /dev/null
++++ b/internal/openwrt/meshsim_test.go
+@@ -0,0 +1,115 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++// The watcher, a second a turn, with a pretend OpenWrt: an EAP245 v3, whose
++// cable port always has carrier because a switch chip sits behind it.
++func TestMeshWatcher(t *testing.T) {
++	d := t.TempDir()
++	for _, p := range []string{"net/eth0", "net/phy1-ap0/phy80211", "bin"} {
++		if err := os.MkdirAll(filepath.Join(d, p), 0o755); err != nil {
++			t.Fatal(err)
++		}
++	}
++	put := func(f, s string) {
++		if err := os.WriteFile(filepath.Join(d, f), []byte(s), 0o755); err != nil {
++			t.Fatal(err)
++		}
++	}
++	put("net/eth0/carrier", "1\n")
++	put("conf", "MESH_SSID='vwire-1'\nMESH_PSK='example-psk'\nMESH_RADIO='radio0'\nMESH_ACCEPT=''\nMESH_SERVE=1\n")
++	put("prelude", `
++T=0
++cable=1 parent=1
++have_sta() { [ -e "$D/s_unifi_mesh" ]; }
++uci() {
++	[ "$1" = -q ] && shift
++	case "$1 $2" in
++	"get wireless.unifi_mesh"|"get wireless.unifi_meshap") [ -e "$D/s_${2#wireless.}" ] && echo wifi-iface ;;
++	"get wireless.unifi_meshap."*) sed -n "s/^set $2='\(.*\)'$/\1/p" "$D/s_unifi_meshap" 2>/dev/null ;;
++	"delete wireless."*) s=${2#wireless.}; [ -e "$D/s_$s" ] && { rm "$D/s_$s"; echo "$T -$s" >> "$D/log"; } ;;
++	batch*) cat > "$D/b"; s=$(sed -n 's/^set wireless\.\([a-z_]*\)=wifi-iface$/\1/p' "$D/b"); mv "$D/b" "$D/s_$s"; echo "$T +$s" >> "$D/log" ;;
++	esac
++}
++ubus() { echo "$*"; }
++jsonfilter() {
++	case "$*" in
++	*bridge-members*) echo eth0; echo phy1-ap0 ;;
++	*"device='eth0'"*) echo 0 ;;
++	*"role='lan'"*) echo 2; echo 5 ;;
++	*"section='unifi_mesh'"*) have_sta && echo phy1-sta0 ;;
++	*"section='unifi_meshap'"*) echo phy1-ap9 ;;
++	esac
++}
++swconfig() {
++	[ "$1" = list ] && { echo "Found: switch0 - mdio.0"; return; }
++	[ "$4" = 5 ] && [ $cable = 1 ] && { echo "port:5 link:up speed:1000baseT full-duplex"; return; }
++	echo "port:$4 link:down"
++}
++iw() { [ $parent = 1 ] && echo "Connected to 02:00:00:00:00:01" || echo "Not connected."; }
++ip() { :; }
++wifi() { :; }
++logger() { :; }
++sleep() {
++	T=$((T + $1))
++	case $T in 20) cable=0 ;; 90) parent=0 ;; 120) parent=1 ;; 180) cable=1 ;; 210) rm "$D/conf" ;; esac
++	echo "$T $(cat "$D/up" 2>/dev/null)" >> "$D/ups"
++	[ $T -lt 240 ] || exit 0
++}
++command() { case "$2" in swconfig) return 0 ;; esac; }
++`)
++	s := strings.NewReplacer("/etc/unifi-openwrt/mesh.conf", d+"/conf", "/sys/class/net", d+"/net", "/var/run/unifi-uplink", d+"/up").Replace(meshScript)
++	s = "D=" + d + "\n. $D/prelude\n" + strings.TrimPrefix(s, "#!/bin/sh\n")
++	put("run", s)
++	if out, err := exec.Command("sh", d+"/run").CombinedOutput(); err != nil || len(out) > 0 {
++		t.Fatalf("%v %s", err, out)
++	}
++	b, _ := os.ReadFile(d + "/log")
++	t.Logf("%s", b)
++	type step struct {
++		what     string
++		from, to int
++	}
++	i := 0
++	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
++	for _, w := range []step{
++		{"+unifi_meshap", 3, 6},     // a cable: offered
++		{"-unifi_meshap", 21, 24},   // cable out: not offered
++		{"+unifi_mesh", 38, 42},     // ... joins another AP
++		{"+unifi_meshap", 43, 49},   // ... and offers it on
++		{"-unifi_meshap", 91, 94},   // the other AP is gone
++		{"+unifi_meshap", 123, 128}, // and back
++		{"-unifi_mesh", 180, 181},   // cable back: at once off the air as a client
++		{"-unifi_meshap", 210, 216}, // meshing off in the UniFi
++	} {
++		if i >= len(lines) {
++			t.Fatalf("%s did not happen", w.what)
++		}
++		at, what, _ := strings.Cut(lines[i], " ")
++		n := 0
++		for _, c := range at {
++			n = n*10 + int(c-'0')
++		}
++		if what != w.what || n < w.from || n > w.to {
++			t.Errorf("step %d: %q, want %s between %d and %d", i, lines[i], w.what, w.from, w.to)
++		}
++		i++
++	}
++	if i != len(lines) {
++		t.Errorf("more happened: %q", lines[i:])
++	}
++	ups, _ := os.ReadFile(d + "/ups")
++	for _, l := range []string{"10 1\n", "30 0\n", "60 1\n", "100 0\n", "200 1\n"} {
++		if !strings.Contains("\n"+string(ups), "\n"+l) {
++			t.Errorf("uplink state: no %q", l)
++		}
++	}
++}
+diff --git a/internal/openwrt/unifi.go b/internal/openwrt/unifi.go
+index eb76fdd..e46eeaa 100644
+--- a/internal/openwrt/unifi.go
++++ b/internal/openwrt/unifi.go
+@@ -30,8 +30,10 @@ type RadioCaps struct {
+ // CfgInfo is what the controller's system_cfg says about VAPs: the WLAN id
+ // per SSID and the device name (athN) per SSID and radio.
+ type CfgInfo struct {
+-	IDs     map[string]string // ssid -> wlan id
+-	DevName map[string]string // ssid + "|" + radio name (wifiN) -> athN
++	IDs map[string]string // ssid -> wlan id
++	// MeshSSID: the site's hidden SSID for APs that mesh to this one.
++	MeshSSID string
++	DevName  map[string]string // ssid + "|" + radio name (wifiN) -> athN
+ 	// GuestVAP: devnames of guest VAPs (aaa.N.is_guest). Authorized: guest
+ 	// MACs the portal let in (filled by the daemon).
+ 	GuestVAP   map[string]bool
+@@ -297,7 +299,11 @@ func (s *Snapshot) Fields(prev *Snapshot, info CfgInfo, caps map[string]RadioCap
+ 				satReal, satAnom = satReal+sr.Real, satAnom|sr.Anomalies
+ 				stas = append(stas, row)
+ 			}
+-			radioSta += len(v.Stations)
++			// the SSID other APs mesh to: its stations are APs, not clients
++			mesh := info.MeshSSID != "" && v.SSID == info.MeshSSID
++			if !mesh {
++				radioSta += len(v.Stations)
++			}
+ 			// per-VAP Wi-Fi counters (the device panel's Tx Retry/Dropped):
+ 			// summed over the associated clients (iwinfo assoclist)
+ 			var retries, failed, txPk int64
+@@ -328,7 +334,15 @@ func (s *Snapshot) Fields(prev *Snapshot, info CfgInfo, caps map[string]RadioCap
+ 				// VAP = mean of its clients; radio and AP = mean over their clients
+ 				vap["satisfaction"], vap["satisfaction_real"] = satClamp(satReal/n), min(100, satReal/n)
+ 				vap["anomalies"] = satAnom
+-				radioSat, allSat = radioSat+satReal, allSat+satReal
++				if !mesh {
++					radioSat, allSat = radioSat+satReal, allSat+satReal
++				}
++			}
++			if mesh {
++				vap["usage"], vap["is_wds"] = "downlink", true
++				for _, st := range stas {
++					st["is_wds"] = true
++				}
+ 			}
+ 			if id, ok := info.IDs[v.SSID]; ok {
+ 				vap["id"] = id
+@@ -577,6 +591,7 @@ func InfoFromCfg(systemCfg string) CfgInfo {
+ 		}
+ 	}
+ 	cfg := translate.ParseCfg(systemCfg)
++	info.MeshSSID = cfg["mesh.essid"]
+ 	for _, d := range translate.GuestPolicy(cfg).Devnames {
+ 		info.GuestVAP[d] = true
+ 	}
+diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
+new file mode 100644
+index 0000000..3873765
+--- /dev/null
++++ b/internal/translate/enterprise.go
+@@ -0,0 +1,160 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package translate
++
++import (
++	"fmt"
++	"slices"
++	"strings"
++)
++
++// WPA-Enterprise (docs/internals.md). The controller sends, for a WLAN with a
++// RADIUS profile (seen with UniFi Network 10.6 for a UAP-AC-Pro):
++//
++//	aaa.N.wpa=2  aaa.N.wpa.key.1.mgmt=WPA-EAP
++//	aaa.N.radius.auth.M.ip / .port / .secret   (acct.M the same)
++//	aaa.N.interim_update.status / .interval
++//	aaa.N.dynamic_vlan=0|1|2                   (VLAN from RADIUS: off, optional, required)
++//
++// aaa.N.wpa.psk is there too, with a placeholder: never used.
++
++const encEnterprise = "wpa2+ccmp"
++
++type radiusServer struct{ ip, port, secret string }
++
++// eapOptions are the wifi-iface options planEnterprise owns. dynamic_vlan is
++// shared with private keys and handled apart.
++var eapOptions = []string{"auth_server", "auth_port", "auth_secret", "acct_server", "acct_port", "acct_secret", "acct_interval",
++	"vlan_tagged_interface", "vlan_bridge", "vlan_naming"}
++
++func radiusServers(cfg Cfg, a, kind string) []radiusServer {
++	var out []radiusServer
++	p := a + "radius." + kind
++	for _, i := range indices(cfg, p) {
++		s := radiusServer{cfg[p+"."+i+".ip"], cfg[p+"."+i+".port"], cfg[p+"."+i+".secret"]}
++		if s.port == "" {
++			s.port = map[string]string{"auth": "1812", "acct": "1813"}[kind]
++		}
++		if s.ip == "" || s.secret == "" || strings.ContainsAny(s.ip+s.port+s.secret, "\x00\r\n") {
++			continue
++		}
++		out = append(out, s)
++	}
++	return out
++}
++
++// planEnterprise sets (or, for another kind of WLAN, removes) the RADIUS
++// options of one wifi-iface. It returns lines for hostapd_bss_options: OpenWrt
++// has one port and one secret for all servers, so a server that differs from
++// the first is added as hostapd's own options. tagged is the device that
++// carries the VLANs.
++func planEnterprise(cfg Cfg, a, k, enc, tagged string, cur UCI, f Features, r *Result) []string {
++	if enc != encEnterprise {
++		if cur[k+"vlan_tagged_interface"] != "" && cur[k+"dynamic_vlan"] != "" {
++			r.Ops = append(r.Ops, Op{Del: true, Key: k + "dynamic_vlan", Old: cur[k+"dynamic_vlan"]})
++		}
++		for _, o := range eapOptions {
++			if old, has := cur[k+o]; has {
++				r.Ops = append(r.Ops, Op{Del: true, Key: k + o, Old: old, Secret: strings.HasSuffix(o, "secret")})
++			}
++		}
++		return nil
++	}
++	var raw []string
++	set := func(o, v string) {
++		if cur[k+o] != v {
++			r.Ops = append(r.Ops, Op{Key: k + o, Value: v, Old: cur[k+o], Secret: strings.HasSuffix(o, "secret")})
++		}
++	}
++	del := func(o string) {
++		if old, has := cur[k+o]; has {
++			r.Ops = append(r.Ops, Op{Del: true, Key: k + o, Old: old, Secret: strings.HasSuffix(o, "secret")})
++		}
++	}
++	for _, kind := range []string{"auth", "acct"} {
++		servers := radiusServers(cfg, a, kind)
++		if len(servers) == 0 {
++			del(kind + "_server")
++			del(kind + "_port")
++			del(kind + "_secret")
++			continue
++		}
++		var same []string
++		for _, s := range servers {
++			if s.port == servers[0].port && s.secret == servers[0].secret {
++				same = append(same, s.ip)
++				continue
++			}
++			if f.SplitBSSOptions && strings.ContainsAny(s.secret, " \t") {
++				r.Notes = append(r.Notes, fmt.Sprintf("RADIUS server %s left out: this OpenWrt version cannot take a second secret with a space", s.ip))
++				continue
++			}
++			raw = append(raw, kind+"_server_addr="+s.ip, kind+"_server_port="+s.port, kind+"_server_shared_secret="+s.secret)
++		}
++		if !listEq(cur[k+kind+"_server"], same) {
++			r.Ops = append(r.Ops, Op{Key: k + kind + "_server", List: same, Old: cur[k+kind+"_server"]})
++		}
++		set(kind+"_port", servers[0].port)
++		set(kind+"_secret", servers[0].secret)
++	}
++	if cfg[a+"interim_update.status"] == "enabled" && cfg[a+"interim_update.interval"] != "" {
++		set("acct_interval", cfg[a+"interim_update.interval"])
++	} else {
++		del("acct_interval")
++	}
++	// VLAN from RADIUS: hostapd makes br-uow<vid> over <tagged>.<vid> when the
++	// first client of a VLAN comes, the same names planVLAN gives a VLAN that
++	// a WLAN uses, so both can share one bridge.
++	if dv := cfg[a+"dynamic_vlan"]; slices.Contains([]string{"1", "2"}, dv) && tagged != "" {
++		set("dynamic_vlan", dv)
++		set("vlan_tagged_interface", tagged)
++		set("vlan_bridge", "br-uow")
++		set("vlan_naming", "1")
++	} else {
++		for _, o := range []string{"dynamic_vlan", "vlan_tagged_interface", "vlan_bridge", "vlan_naming"} {
++			del(o)
++		}
++		if dv == "2" {
++			r.Notes = append(r.Notes, "VLAN from RADIUS is required, but no port of br-lan is known: clients stay in the WLAN's own network")
++		}
++	}
++	// a password from before the WLAN became Enterprise
++	del("key")
++	return raw
++}
++
++// taggedDevice is the device whose <device>.<vid> carries a Wi-Fi VLAN. With
++// meshing on it is br-lan: that bridge does not look at VLAN tags, so it passes
++// tagged frames between the cable and the wireless links to other APs, and
++// br-lan.<vid> has the AP's own part. A VLAN device on the cable port would
++// take the frames before the bridge sees them, and other APs would get none.
++func taggedDevice(cfg Cfg, cur UCI, f Features) string {
++	br, port := "", f.UplinkPort
++	for k, v := range cur {
++		sec, ok := strings.CutSuffix(k, ".name")
++		if ok && v == "br-lan" && strings.HasPrefix(k, "network.") && cur[sec] == "device" {
++			br = sec
++		}
++	}
++	if port == "" && br != "" {
++		if p := strings.Fields(strings.ReplaceAll(cur[br+".ports"], "'", "")); len(p) > 0 {
++			port = p[0]
++		}
++	}
++	if br != "" && meshOn(cfg) && !filteredBridge(cur) {
++		return "br-lan"
++	}
++	return port
++}
++
++func meshOn(cfg Cfg) bool { return cfg["mesh.status"] == "enabled" }
++
++// filteredBridge: br-lan has bridge-vlan sections (of the user or ours).
++func filteredBridge(cur UCI) bool {
++	for k, v := range cur {
++		if v == "bridge-vlan" && cur[k+".device"] == "br-lan" {
++			return true
++		}
++	}
++	return false
++}
+diff --git a/internal/translate/enterprise_test.go b/internal/translate/enterprise_test.go
+new file mode 100644
+index 0000000..3f85b2d
+--- /dev/null
++++ b/internal/translate/enterprise_test.go
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package translate
++
++import (
++	"strings"
++	"testing"
++)
++
++// as UniFi Network 10.6 sends it for a UAP-AC-Pro
++const eapCfg = `radio.1.phyname=wifi0
++radio.1.ieee_mode=11nght20
++wireless.1.ssid=home
++wireless.1.parent=wifi0
++wireless.1.devname=wifi0ap0
++aaa.1.wpa=2
++aaa.1.wpa.key.1.mgmt=WPA-EAP
++aaa.1.wpa.psk=letmeinnow
++aaa.1.pmf.status=enabled
++aaa.1.pmf.mode=1
++aaa.1.radius.auth.1.ip=192.0.2.9
++aaa.1.radius.auth.1.port=1812
++aaa.1.radius.auth.1.secret=example-a
++aaa.1.radius.auth.2.ip=192.0.2.10
++aaa.1.radius.auth.2.port=1812
++aaa.1.radius.auth.2.secret=example-b
++aaa.1.radius.acct.1.ip=192.0.2.9
++aaa.1.radius.acct.1.port=1813
++aaa.1.radius.acct.1.secret=example-c
++aaa.1.interim_update.status=enabled
++aaa.1.interim_update.interval=600
++aaa.1.dynamic_vlan=1
++`
++
++// planned applies the plan to u until it is stable, which must be at once.
++func planned(t *testing.T, c Cfg, u UCI, f Features) {
++	t.Helper()
++	for round := 0; round < 2; round++ {
++		ops := Plan(c, u, f).Ops
++		if round == 1 && len(ops) > 0 {
++			t.Fatalf("not stable: %v", ops)
++		}
++		for _, o := range ops {
++			if strings.Contains(o.String(), "example-") {
++				t.Fatalf("a secret in the log: %s", o)
++			}
++			switch {
++			case o.Del:
++				delete(u, o.Key)
++				for k := range u {
++					if strings.HasPrefix(k, o.Key+".") {
++						delete(u, k)
++					}
++				}
++			case len(o.List) == 1:
++				u[o.Key] = o.List[0]
++			case o.List != nil:
++				u[o.Key] = strings.Join(quoteEach(o.List), " ")
++			default:
++				u[o.Key] = o.Value
++			}
++		}
++	}
++}
++
++func check(t *testing.T, u UCI, want map[string]string) {
++	t.Helper()
++	for k, v := range want {
++		if u[k] != v {
++			t.Errorf("%s = %q, want %q", k, u[k], v)
++		}
++	}
++}
++
++func TestEnterprise(t *testing.T) {
++	c, u := ParseCfg(eapCfg), ParseUCI(cur)
++	f := Features{UplinkPort: "eth0"}
++	planned(t, c, u, f)
++	check(t, u, map[string]string{
++		"wireless.ap0.encryption": "wpa2+ccmp", "wireless.ap0.ieee80211w": "1", "wireless.ap0.key": "",
++		"wireless.ap0.auth_server": "192.0.2.9", "wireless.ap0.auth_port": "1812", "wireless.ap0.auth_secret": "example-a",
++		"wireless.ap0.acct_server": "192.0.2.9", "wireless.ap0.acct_port": "1813", "wireless.ap0.acct_secret": "example-c",
++		"wireless.ap0.acct_interval": "600", "wireless.ap0.dynamic_vlan": "1", "wireless.ap0.vlan_tagged_interface": "eth0",
++		"wireless.ap0.vlan_bridge":         "br-uow",
++		"wireless.ap0.hostapd_bss_options": "'auth_server_addr=192.0.2.10' 'auth_server_port=1812' 'auth_server_shared_secret=example-b'",
++	})
++	// two servers with one secret are one list
++	c["aaa.1.radius.auth.2.secret"] = "example-a"
++	planned(t, c, u, f)
++	check(t, u, map[string]string{"wireless.ap0.auth_server": "'192.0.2.9' '192.0.2.10'", "wireless.ap0.hostapd_bss_options": ""})
++	// back to a password: nothing of RADIUS stays
++	c = ParseCfg(strings.Replace(eapCfg, "WPA-EAP", "WPA-PSK", 1))
++	planned(t, c, u, f)
++	check(t, u, map[string]string{"wireless.ap0.encryption": "psk2+ccmp", "wireless.ap0.hostapd_bss_options": "wpa_key_mgmt=WPA-PSK", "wireless.ap0.key": "letmeinnow"})
++	for _, o := range append(eapOptions, "dynamic_vlan") {
++		if v, has := u["wireless.ap0."+o]; has {
++			t.Errorf("%s=%s stays", o, v)
++		}
++	}
++}
++
++func TestEnterpriseWithoutServerStaysOff(t *testing.T) {
++	c, u := ParseCfg(eapCfg), ParseUCI(cur)
++	delete(c, "aaa.1.radius.auth.1.secret")
++	delete(c, "aaa.1.radius.auth.2.ip")
++	planned(t, c, u, Features{})
++	check(t, u, map[string]string{"wireless.ap0.disabled": "1"})
++}
++
++func TestEnterpriseFastRoaming(t *testing.T) {
++	c := ParseCfg(eapCfg)
++	c["aaa.1.ft.status"], c["aaa.1.iapp_key"] = "enabled", strings.Repeat("ab", 16)
++	u := ParseUCI(cur)
++	planned(t, c, u, Features{R: true})
++	if u["wireless.ap0.ieee80211r"] == "1" {
++		t.Error("OpenWrt cannot make a key: the network would not start")
++	}
++	planned(t, c, u, Features{R: true, FTRelay: true})
++	check(t, u, map[string]string{"wireless.ap0.ieee80211r": "1"})
++	if u["wireless.ap0.r0kh"] == "" {
++		t.Error("no key holder")
++	}
++}
++
++func TestVLANOverMesh(t *testing.T) {
++	c := ParseCfg(eapCfg + "bridge.2.devname=br0.20\nbridge.2.port.1.devname=wifi0ap0\nmesh.status=enabled\n")
++	base := cur + "network.dev=device\nnetwork.dev.name='br-lan'\nnetwork.dev.type='bridge'\nnetwork.dev.ports='eth0'\nwireless.unifi_meshap=wifi-iface\nwireless.unifi_meshap.mode='ap'\nwireless.unifi_meshap.device='radio0'\nwireless.unifi_meshap.ssid='vwire-1'\n"
++	u := ParseUCI(base)
++	planned(t, c, u, Features{})
++	check(t, u, map[string]string{"network.uowvlan20.ports": "br-lan.20", "wireless.ap0.network": "uow20", "wireless.ap0.vlan_tagged_interface": "br-lan",
++		"wireless.unifi_meshap.disabled": ""})
++	c["mesh.status"] = "disabled"
++	planned(t, c, u, Features{})
++	check(t, u, map[string]string{"network.uowvlan20.ports": "eth0.20", "wireless.ap0.vlan_tagged_interface": "eth0"})
++}
+diff --git a/internal/translate/translate.go b/internal/translate/translate.go
+index 023bfeb..0a139dd 100644
+--- a/internal/translate/translate.go
++++ b/internal/translate/translate.go
+@@ -170,6 +170,10 @@ type Features struct {
+ 	APVLAN map[string]bool
+ }
+ 
++// MeshAP is the wifi-iface other APs mesh to. The watcher on the AP
++// (openwrt/mesh.go) adds and removes it, not the plan.
++const MeshAP = "unifi_meshap"
++
+ // Plan computes the UCI changes that make the AP match system_cfg. Settings
+ // the AP cannot honour are clamped (left off) and noted.
+ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -275,7 +279,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 	for _, n := range indices(cfg, "wireless") {
+ 		w, a := "wireless."+n+".", "aaa."+n+"."
+ 		if cfg[w+"usage"] == "uplink" || cfg[w+"vwire"] == "enabled" || cfg[w+"vport"] == "enabled" {
+-			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s: mesh/uplink vap, not translated (serving mesh children is not supported; the wireless uplink is the mesh_uplink watcher)", n))
++			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s: mesh/uplink vap: the mesh watcher (mesh_uplink) makes it", n))
+ 			continue
+ 		}
+ 		if cfg[w+"element_adopt"] == "enabled" {
+@@ -380,6 +384,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 				r.Ops = append(r.Ops, Op{Del: true, Key: k + o, Old: old})
+ 			}
+ 		}
++		if enc == encEnterprise && want["ieee80211r"] == "1" && !(f.FTRelay && ftKey.MatchString(cfg[a+"iapp_key"])) {
++			// OpenWrt then derives the key from a password there is not, and
++			// the network does not start
++			r.Notes = append(r.Notes, fmt.Sprintf("%s: fast roaming left off: WPA Enterprise needs the key exchange with other APs for it", ifs))
++			want["ieee80211r"] = "0"
++		}
+ 		ftLists := planFT(cfg, a, ssid, ifs, want, cur, k, f, &r)
+ 		policy, macs := macACL(cfg, cfg[w+"devname"])
+ 		if policy != "disable" {
+@@ -432,11 +442,13 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 				bssOpts = []string{"wpa_key_mgmt=" + km}
+ 			}
+ 		}
++		radiusOpts := planEnterprise(cfg, a, k, enc, taggedDevice(cfg, cur, f), cur, f, &r)
++		bssOpts = append(bssOpts, radiusOpts...)
+ 		if !listEq(cur[k+"hostapd_bss_options"], bssOpts) {
+ 			if len(bssOpts) == 0 {
+-				r.Ops = append(r.Ops, Op{Del: true, Key: k + "hostapd_bss_options", Old: cur[k+"hostapd_bss_options"]})
++				r.Ops = append(r.Ops, Op{Del: true, Key: k + "hostapd_bss_options", Old: cur[k+"hostapd_bss_options"], Secret: strings.Contains(cur[k+"hostapd_bss_options"], "secret=")})
+ 			} else {
+-				r.Ops = append(r.Ops, Op{Key: k + "hostapd_bss_options", List: bssOpts, Old: cur[k+"hostapd_bss_options"]})
++				r.Ops = append(r.Ops, Op{Key: k + "hostapd_bss_options", List: bssOpts, Old: cur[k+"hostapd_bss_options"], Secret: len(radiusOpts) > 0 || strings.Contains(cur[k+"hostapd_bss_options"], "secret=")})
+ 			}
+ 		}
+ 		if hasTaggedKey(keys) {
+@@ -451,7 +463,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 			keepPrivate["wireless."+ifs] = true
+ 			r.Ops = append(r.Ops, diff(k, map[string]string{"dynamic_vlan": "1"}, cur, nil)...)
+ 			r.planPrivateKeys(cur, ifs, keys, keepPrivate)
+-		} else if psk := cfg[a+"wpa.psk"]; psk != "" && enc != "none" {
++		} else if psk := cfg[a+"wpa.psk"]; psk != "" && enc != "none" && enc != encEnterprise {
+ 			if cur[k+"key"] != psk {
+ 				r.Ops = append(r.Ops, Op{Key: k + "key", Value: psk, Old: cur[k+"key"], Secret: true})
+ 			}
+@@ -468,7 +480,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 			continue
+ 		}
+ 		s := strings.TrimPrefix(key, "wireless.")
+-		if cur[key+".mode"] != "ap" {
++		if cur[key+".mode"] != "ap" || s == MeshAP {
+ 			continue
+ 		}
+ 		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
+@@ -649,6 +661,12 @@ func encryption(cfg Cfg, a string) (string, string) {
+ 		}
+ 		return false
+ 	}
++	if has("WPA-EAP") || has("WPA-EAP-SHA256") {
++		if len(radiusServers(cfg, a, "auth")) == 0 {
++			return "", "WPA Enterprise without a RADIUS server"
++		}
++		return encEnterprise, ""
++	}
+ 	psk, sae := has("WPA-PSK") || has("WPA-PSK-SHA256"), has("SAE")
+ 	// UniFi lists only SAE for a WPA2/WPA3 network and marks the mix with
+ 	// wpa3.transition (seen live on Network 10.6).
+@@ -665,8 +683,8 @@ func encryption(cfg Cfg, a string) (string, string) {
+ 	case len(mgmt) == 0:
+ 		return "psk2+ccmp", "no key mgmt listed, assumed WPA2-PSK"
+ 	default:
+-		// WPA-Enterprise (WPA-EAP), OWE and anything else not built here.
+-		return "", fmt.Sprintf("key mgmt %v is not supported (only WPA2/WPA3 personal)", mgmt)
++		// WPA3-Enterprise 192-bit, OWE and anything else not built here.
++		return "", fmt.Sprintf("key mgmt %v is not supported", mgmt)
+ 	}
+ }
+ 
+diff --git a/internal/translate/translate_test.go b/internal/translate/translate_test.go
+index 0f9bef9..5047139 100644
+--- a/internal/translate/translate_test.go
++++ b/internal/translate/translate_test.go
+@@ -312,7 +312,11 @@ func TestUnsupportedSecurityStaysOff(t *testing.T) {
+ 		if !off || n != 1 {
+ 			t.Errorf("%s: existing interface not switched off exactly once (%d)", mgmt, n)
+ 		}
+-		if got := strings.Count(strings.Join(r.Notes, "\n"), "] is not supported"); got != 2 {
++		want := "] is not supported"
++		if mgmt == "WPA-EAP" { // built, but this one has no RADIUS server
++			want = "without a RADIUS server: left off"
++		}
++		if got := strings.Count(strings.Join(r.Notes, "\n"), want); got != 2 {
+ 			t.Errorf("%s: %d notes, want 2: %q", mgmt, got, r.Notes)
+ 		}
+ 	}
+diff --git a/internal/translate/vlan.go b/internal/translate/vlan.go
+index 793674f..899fec4 100644
+--- a/internal/translate/vlan.go
++++ b/internal/translate/vlan.go
+@@ -500,7 +500,9 @@ func planVLAN(cfg Cfg, cur UCI, f Features, r *Result) []Op {
+ 		// A bridge that is already on br-lan.<vid> stays there.
+ 		onBrLan := strings.Trim(cur["network.uowvlan"+id+".ports"], "'") == "br-lan."+id
+ 		onUserBridge := (hasOtherBV || hasOtherBrLan) && !userBV[id] && !want["network.uowbv"+id] && !onBrLan
+-		if keepBridgeVLAN && !onUserBridge {
++		if !keepBridgeVLAN && !hasOtherBV && brKey != "" && meshOn(cfg) && !hasUowBV {
++			parent = "br-lan." + id // reaches the APs behind a wireless link too (taggedDevice)
++		} else if keepBridgeVLAN && !onUserBridge {
+ 			if !hasOtherBV && !hasOtherBrLan && !want["network.uowbv"+id] {
+ 				r.Notes = append(r.Notes, fmt.Sprintf("vlan %s: bridge-vlan active but uplink port is not known: not set up", id))
+ 				continue
+diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt
+index 8108696..7490bd6 100644
+--- a/packaging/files/etc/config/unifi-openwrt
++++ b/packaging/files/etc/config/unifi-openwrt
+@@ -16,6 +16,9 @@ config unifi 'main'
+ 	# 1 = mesh: when no cable has link for 20 s, uplink over Wi-Fi to the site's mesh
+ 	# (UniFi meshing); the wireless uplink is dropped as soon as a cable has link
+ 	option mesh_uplink '0'
++	# firmware version to report ('' = the model's), and with 99.99.99.99999 no
++	# update is offered. An update is never installed, only acknowledged.
++	option firmware_version ''
+ 	# port of the adoption SSH responder (the controller adopts over SSH)
+ 	option ssh_port '2222'
+ 	# LED hardware bits to claim (2 = colour, 16384 = brightness); 0 = the model's (AC Pro: none)
+diff --git a/packaging/files/etc/init.d/unifi-openwrt b/packaging/files/etc/init.d/unifi-openwrt
+index a9484e1..93324f5 100755
+--- a/packaging/files/etc/init.d/unifi-openwrt
++++ b/packaging/files/etc/init.d/unifi-openwrt
+@@ -9,7 +9,7 @@ STATE=/etc/unifi-openwrt/state
+ 
+ start_service() {
+ 	config_load unifi-openwrt
+-	local inform_every hw_caps mesh_uplink enabled model inform_url hostname apply profile_caps locate_beep ssh_port console
++	local inform_every hw_caps mesh_uplink firmware_version enabled model inform_url hostname apply profile_caps locate_beep ssh_port console
+ 	config_get_bool enabled main enabled 0
+ 	[ "$enabled" = 1 ] || { echo "unifi-openwrt disabled (uci set unifi-openwrt.main.enabled=1)"; return 0; }
+ 	config_get model main model 'U7PG2'
+@@ -24,6 +24,7 @@ start_service() {
+ 	config_get hw_caps main hw_caps 0
+ 	config_get inform_every main inform_every 0
+ 	config_get led_idle main led_idle ''
++	config_get firmware_version main firmware_version ''
+ 	config_get uplink_port main uplink_port ''
+ 	local discovery discovery_from
+ 	config_get_bool discovery main discovery 0
+@@ -46,6 +47,7 @@ start_service() {
+ 	[ "$mesh_uplink" = 1 ] && procd_append_param command -mesh-uplink
+ 	[ "$hw_caps" != 0 ] && procd_append_param command -hw-caps "$hw_caps"
+ 	[ "$inform_every" != 0 ] && procd_append_param command -inform-every "${inform_every}s"
++	[ -n "$firmware_version" ] && procd_append_param command -firmware-version "$firmware_version"
+ 	[ -n "$led_idle" ] && procd_append_param command -led-idle "$led_idle"
+ 	[ -n "$console" ] && procd_append_param command -console "$console"
+ 	[ -n "$uplink_port" ] && procd_append_param command -uplink-port "$uplink_port"
