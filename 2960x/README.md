@@ -8,8 +8,8 @@ No extra computer, no change to IOS.
 > **Status.** A real UniFi Network 10.6 controller adopts it, and what was set there arrived: names, VLANs, PoE,
 > networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
 > configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
-> The switch in those tests was **simulated**, with the same old Tcl version that IOS has. Nobody has run this on a real
-> 2960-X yet. Try it at a moment when the network may be down for a while, with a console cable at hand.
+> The switch in those tests was **simulated**. On a real 2960X-48LPS-L the installer, the backup and the encryption have run (17 seconds
+> for the first report); the rest has not been confirmed on a real switch yet. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
 ## What you need
 

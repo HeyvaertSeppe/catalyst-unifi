@@ -1,7 +1,8 @@
 # On the switch, in enable mode:   tclsh usbflash0:install.tcl      (or flash:install.tcl)
 # Puts the agent on the flash, asks for the controller's address and makes IOS start it. Run it again to update.
 # IOS has Tcl 8.3.4: no eq, ne, dict or {*}.
-proc ask {q} { puts -nonewline $q; flush stdout; return [string trim [gets stdin]] }
+# on a real switch, flush fails once ios_config has been used ("bad file number"); so it may, and nothing is asked after that
+proc ask {q} { puts -nonewline $q; catch {flush stdout}; return [string trim [gets stdin]] }
 proc stop {why} { puts "\n!! $why"; error "installation stopped" }
 proc find {name} { foreach d {usbflash0: usbflash1: flash:} { if {[file exists $d$name]} { return $d$name } }; return "" }
 proc install {} {
@@ -68,9 +69,9 @@ proc install {} {
         "action 1.0 cli command \"enable\"" "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""
     ios_config "alias exec unifi tclsh flash:unifi2960x.tcl"
     if {[string first "event manager applet unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take the applet. Look at: show event manager version" }
-    if {[string match -nocase y* [ask "\nKeep this after a restart (write memory)? (y/n) "]]} { exec "write memory" }
     puts "\nDone. Within five minutes this switch appears in UniFi: press Adopt there."
     puts "Then let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
     puts "Until UniFi has exactly the same settings, nothing changes on the switch. To see how far it is: unifi plan"
+    puts "When all is well, keep it for after a restart: write memory"
 }
 if {[catch {install} problem]} { if {![string equal $problem "installation stopped"]} { puts "\n!! $problem" } }

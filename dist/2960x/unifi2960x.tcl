@@ -1696,7 +1696,7 @@ proc console {words} {
                 if {![llength $UPLINK]} { puts "First set the uplink: unifi uplink <port>"; return }
                 show_plan
                 puts "\nUplink: [join $UPLINK {, }]. UniFi's port settings are never put on it."
-                puts -nonewline "Let UniFi make these changes, now and from here on? (y/n) "; flush stdout
+                puts -nonewline "Let UniFi make these changes, now and from here on? (y/n) "; catch {flush stdout}
                 if {![string match -nocase y* [string trim [gets stdin]]]} { puts "Nothing changed."; return }
                 if {[catch {backup} b]} { puts "No backup ($b), so nothing was changed."; return }
                 puts "Backup of the present configuration: flash:$b"
@@ -1739,7 +1739,7 @@ if {![info exists NORUN]} {
     if {[string equal [lindex $words 0] run]} {
         if {[catch {run} e]} { log "stopped: $e" }
     } else {
-        if {![llength $words]} { usage; puts -nonewline "\nunifi "; flush stdout; set words [split [string trim [gets stdin]]] }
+        if {![llength $words]} { usage; puts -nonewline "\nunifi "; catch {flush stdout}; set words [split [string trim [gets stdin]]] }
         console $words
     }
 }
