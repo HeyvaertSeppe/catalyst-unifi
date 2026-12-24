@@ -29,6 +29,7 @@ class Fake2960(fakeios.FakeIos):
         self.controller, self.logged, self.cut = controller, [], None
         self.template, self.next, self.ahead, self.cleared, self.beacon, self.domain = "lanbase-default", None, "", [], None, ""
         self.arps, self.defgw, self.trunks = [], None, set()
+        self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
         self.linked = set(self.names[:3] + self.names[47:49])
         self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
                      ("0011.2233.4499", 1, "Gi1/0/48")]
@@ -119,6 +120,11 @@ class Fake2960(fakeios.FakeIos):
         if re.match(r"^hw-module beacon (on|off) switch 1$", cmd):
             self.beacon = cmd.split()[2]
             return ""
+        if cmd == "show ip route" and self.router:
+            return "Gateway of last resort is %s to network 0.0.0.0\n\nS*    0.0.0.0/0 [1/0] via %s\n" % (self.router, self.router)
+        if cmd.startswith("ping ") and cmd.split()[1] == self.router:
+            self.macs, self.asleep = self.macs + self.asleep, []
+            return "!!\nSuccess rate is 100 percent (2/2)\n"
         if cmd == "show sdm prefer":
             return ' The current template is "%s" template.\n The selected template optimizes the resources in\n%s' % (
                 self.template, ' On next reload, template will be "%s" template.\n' % self.next if self.next else "")

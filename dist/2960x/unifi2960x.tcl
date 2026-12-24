@@ -421,6 +421,11 @@ proc read_slow {} {
     set HW(hot) [regexp {Temperature State\s*:\s*RED} $t]
     set HW(fans) [regsub -all -nocase {FAN[^\n]* is OK} $t "" x]
 }
+proc port_of {mac} {
+    global MACS
+    foreach n [array names MACS] { foreach e $MACS($n) { if {[string equal [lindex $e 0] $mac]} { return $n } } }
+    return ""
+}
 proc find_uplink {} {
     global SET MACS SW UPLINK CH IPS
     set was $UPLINK
@@ -434,14 +439,16 @@ proc find_uplink {} {
         foreach l [split $arp "\n"] { if {[string equal [lindex [split [string trim $l]] 0] Internet]} {
             if {[regexp {^Internet\s+(\S+)\s+\S+\s+([0-9a-f.]+)\s} $l x a m]} { set seen($a) [mac $m]
                 if {[regexp {Vlan([0-9]+)\s*$} $l x v]} { set IPS([mac $m],$v) $a } } } }
-        if {[info exists seen($ip)]} { set hop $seen($ip); set SW(near) 1 } else {
-            set gw ""
-            if {![regexp {Gateway of last resort is ([0-9.]+)} [show? "show ip route"] x gw]} { regexp -line {^ip default-gateway (\S+)} [show? "show running-config | include default-gateway"] x gw }
-            if {[string equal $gw ""]} { regexp {([0-9]+\.[0-9.]+)} [show? "show ip default-gateway"] x gw }
-            set SW(gw) $gw
-            if {[info exists seen($gw)]} { set hop $seen($gw) }
+        if {[info exists seen($ip)]} { set hop $seen($ip); set SW(near) 1 }
+        set gw ""
+        if {![regexp {Gateway of last resort is ([0-9.]+)} [show? "show ip route"] x gw]} { regexp -line {^ip default-gateway (\S+)} [show? "show running-config | include default-gateway"] x gw }
+        if {[string equal $gw ""]} { regexp {([0-9]+\.[0-9.]+)} [show? "show ip default-gateway"] x gw }
+        set SW(gw) $gw
+        if {[info exists seen($gw)]} {
+            set hop $seen($gw)
+            if {[string equal $p ""] && [string equal [port_of $hop] ""]} { show? "ping $gw repeat 2 timeout 1"; read_macs }
         }
-        if {[string equal $p ""]} { foreach n [array names MACS] { foreach e $MACS($n) { if {[string equal [lindex $e 0] $hop]} { set p $n } } } }
+        if {[string equal $p ""]} { set p [port_of $hop] }
     }
     if {[string match Po* $p]} {
         set g [string range $p 2 end]

@@ -483,6 +483,20 @@ class Agent2960(unittest.TestCase):
         self.assertEqual((self.f.beacon, self.f.cleared), ("on", ["Gi1/0/4", ""]))
         self.assertTrue(self.c.seen[-1]["locating"])
 
+    def test_the_uplink_is_where_the_router_is(self):
+        # the controller (0a0b.0c0d.0e0f) hangs on port 6 and the router on port 48, and that one is not in the MAC table yet
+        self.f.router = "192.168.2.1"
+        self.f.arps = [("192.168.2.1", "0011.2233.4488", 2)]
+        self.f.macs = [("0a0b.0c0d.0e0f", 10, "Gi1/0/6")]
+        self.f.asleep = [("0011.2233.4488", 2, "Gi1/0/48")]
+        self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
+        # silent router: rather no uplink than the wrong one
+        self.f.macs = self.f.macs[:1]
+        self.assertRegex(self.run_agent(words=("status",)), r"uplink +NOT FOUND")
+        # unless it was chosen
+        self.run_agent(words=("uplink", "Gi1/0/48"))
+        self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
+
     def test_no_uplink_no_changes(self):
         self.f.macs = []
         self.config()
