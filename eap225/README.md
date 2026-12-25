@@ -39,9 +39,14 @@ access point [dead](https://forum.openwrt.org/t/eap225-v3-no-dhcp-after-openwrt-
 3. **Install**: on the web page, *System, Firmware Update*, choose the file for your version. Wait five minutes. Do not cut the power.
 4. **Connect it to UniFi**: the light is steady orange now. Find its address (it is called `EAP225`), then
 
+       ssh-keygen -R <address>     # on your computer: forget the key of TP-Link's firmware
        ssh root@<address>
        passwd                      # it has no password yet: set one now
        unifi 10.1.2.219            # the address of your UniFi controller
+
+   Does `ssh` say *REMOTE HOST IDENTIFICATION HAS CHANGED*? That is normal after installing: the new software makes its own key, and your computer
+   still knows the old one for this address. The first line above solves it; then answer `yes`. The same after `sysupgrade -n`, and each time
+   you start the rescue mode (`ssh-keygen -R 192.168.1.1`). If you did none of these, find out first what has that address.
 
    Does `ssh root@<address>` say *Their offer: ssh-rsa,ssh-dss* here? Then TP-Link's firmware is still on it (go back to step 2), or it is the
    address of another device. The new image does not need the option.

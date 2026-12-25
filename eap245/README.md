@@ -39,9 +39,14 @@ You need a computer on the same network, and the EAP245 on its power supply or P
    Does it say *bad file*? Restart it and repeat step 2, then try at once; keep the short file name.
 4. **Connect it to UniFi**: find its address (it is called `EAP245`, and normally keeps the address it had), then
 
+       ssh-keygen -R <address>     # on your computer: forget the key of TP-Link's firmware
        ssh root@<address>
        passwd                      # it has no password yet: set one now
        unifi 10.1.2.219            # the address of your UniFi controller
+
+   Does `ssh` say *REMOTE HOST IDENTIFICATION HAS CHANGED*? That is normal after installing: the new software makes its own key, and your computer
+   still knows the old one for this address. The first line above solves it; then answer `yes`. The same after `sysupgrade -n`, and each time
+   you start the rescue mode (`ssh-keygen -R 192.168.1.1`). If you did none of these, find out first what has that address.
 
    Does `ssh root@<address>` say *Their offer: ssh-rsa,ssh-dss* here? Then TP-Link's firmware is still on it (go back to step 2), or it is the
    address of another device. The new image does not need the option.
@@ -110,6 +115,7 @@ OpenWrt's rescue mode works also when the settings are wrong. A computer with ad
 as soon as the light flashes orange, press the button briefly, several times, until it flashes very fast (not earlier: with the button held at power on,
 TP-Link's recovery starts instead). Then, with the `-update.bin` for your version:
 
+    ssh-keygen -R 192.168.1.1
     scp -O eap245v3-update.bin root@192.168.1.1:/tmp/
     ssh root@192.168.1.1
     sysupgrade -n /tmp/eap245v3-update.bin
