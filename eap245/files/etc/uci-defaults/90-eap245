@@ -1,8 +1,10 @@
 #!/bin/sh
 # First start: this is an access point, not a router. Address by DHCP on the cable, no DHCP server of its own, and every VLAN of the
-# cable reaches the Wi-Fi.
+# cable reaches the Wi-Fi. After an update that kept the settings only the services below have to be set again.
 . /lib/functions.sh
 
+DONE=/etc/unifi-openwrt/settings		# kept at an update, like the settings themselves
+if [ ! -e $DONE ]; then
 port=eth0
 vlans() { uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p'; }
 # EAP245 v3 has a switch chip between its two sockets (2 and 5) and the processor (0). Without VLAN tables it passes tags as they
@@ -40,8 +42,18 @@ case "$(cat /tmp/sysinfo/board_name)" in
 tplink,eap225*) n=EAP225; uci set unifi-openwrt.main.model=U7LR; uci commit unifi-openwrt ;;
 esac
 uci set system.@system[0].hostname=$n; uci commit system
+mkdir -p /etc/unifi-openwrt; touch $DONE
+fi
+
+# UniFi's own DHCP option, see udhcpc.user.d/unifi. (One option with spaces: a uci list does not reach the DHCP client.)
+o=$(uci -q get network.lan.reqopts)
+case " $o " in *" 43 "*) ;; *) uci -q delete network.lan.reqopts; uci set network.lan.reqopts="${o:+$o }43"; uci commit network ;; esac
+# Older builds had an address there that nobody chose.
+[ "$(uci -q get unifi-openwrt.main.inform_url)" = http://192.168.1.1:8080/inform ] && ! grep -q '"adopted": *true' /etc/unifi-openwrt/state/state.json 2>/dev/null &&
+	uci set unifi-openwrt.main.inform_url=auto && uci commit unifi-openwrt
 for s in dnsmasq odhcpd firewall usteer; do [ -x /etc/init.d/$s ] && /etc/init.d/$s disable; done
 /etc/init.d/eap245 enable
 /etc/init.d/eap245-address enable
+/etc/init.d/eap245-web enable
 /etc/init.d/unifi-openwrt enable
 exit 0

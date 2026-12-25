@@ -210,7 +210,7 @@ proc snappy {marked} {
     if {![string equal $lit ""]} { append out [snap_literal $lit] }
     return $out
 }
-set VERSION 2.2
+set VERSION 2.3
 set FIRMWARE 99.99.99.99999
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -267,7 +267,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 fw "" nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 fw "" ctl "" ctlurl "" found "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -519,6 +519,143 @@ proc find_uplink {} {
         foreach g [array names CH] { if {[lsearch -glob $CH($g) "$p *"] >= 0} { set UPLINK {}; foreach m $CH($g) { lappend UPLINK [lindex $m 0] }; lappend UPLINK Po$g } }
     }
     if {![llength $UPLINK]} { set UPLINK $was }
+}
+proc auto? {} { global SET; return [string equal $SET(inform) ""] }
+proc who {ip {wait 0}} {
+    global MUTE
+    if {[catch {socket $ip 8080} s]} { return "" }
+    set got ""
+    set bad [catch {
+        fconfigure $s -translation binary -buffering full
+        puts -nonewline $s "GET /status HTTP/1.0\r\nHost: $ip:8080\r\nConnection: close\r\n\r\n"
+        flush $s
+        if {!$wait} { fconfigure $s -blocking 0 }
+        for {set i 0} {$i < 30 && ![eof $s] && [string length $got] < 4096} {incr i} {
+            append got [read $s 4096]
+            if {[regexp {\}[ \r\n]*$} $got]} break
+            if {!$wait && ![eof $s]} { after 100 }
+        }
+    }]
+    catch {close $s}
+    if {[string equal $got ""] && !$wait && ($bad || $i == 30)} { lappend MUTE $ip }
+    if {![regexp {"rc"[ ]*:[ ]*"ok"} $got]} { return "" }
+    if {[regexp {"uuid"[ ]*:[ ]*"([0-9a-fA-F-]+)"} $got x id]} { return $id }
+    return [expr {[string first "\"server_version\"" $got] >= 0 ? "?" : ""}]
+}
+proc networks {} {
+    set out {}; set up 0
+    foreach l [split [show? "show ip interface | include line protocol|Internet address"] "\n"] {
+        if {[regexp {line protocol is (\S+)} $l x w]} { set up [string match up* $w]
+        } elseif {$up && [regexp {Internet address is ([0-9]+\.[0-9.]+)/([0-9]+)} $l x ip bits] && ![string match 127.* $ip]} { lappend out [list $ip $bits] }
+    }
+    return $out
+}
+proc knock {nets turn end} {
+    foreach n $nets {
+        foreach {ip bits} $n break
+        if {$bits > 30 || $bits < 1} continue
+        foreach {a b c d} [split $ip .] break
+        if {$bits < 16} { set bits 16 }
+        if {$bits >= 24} {
+            set size [expr {1 << (32 - $bits)}]; set first [expr {$d & ~($size - 1)}]; set last [expr {$first + $size - 1}]; set near $c; set far {}
+        } else {
+            set size [expr {1 << (24 - $bits)}]; set low [expr {$c & ~($size - 1)}]; set first 0; set last 255; set near $c; set far {}
+            for {set i 1} {$i < $size} {incr i} { foreach x [list [expr {$c - $i}] [expr {$c + $i}]] { if {$x >= $low && $x < $low + $size} { lappend far $x } } }
+            if {[llength $far] > 3} { set i [expr {$turn * 3 % [llength $far]}]; set far [lrange [concat $far $far] $i [expr {$i + 2}]] }
+        }
+        foreach c2 [concat $near $far] {
+            for {set i $first} {$i <= $last} {incr i} {
+                if {$bits >= 24 && ($i == $first || $i == $last)} continue
+                if {[string equal $a.$b.$c2.$i $ip]} continue
+                if {[clock seconds] >= $end} return
+                show? "ping $a.$b.$c2.$i repeat 1 timeout 0"
+            }
+        }
+    }
+}
+proc neighbours {nets} {
+    set l {}
+    foreach line [split [show? "show ip arp"] "\n"] {
+        if {![regexp {^Internet\s+([0-9.]+)\s+([0-9]+)\s+[0-9a-f]+\.[0-9a-f.]+\s} $line x ip]} continue
+        set d 4294967296.0
+        foreach n $nets { set e [expr {abs([ip_num $ip] - [ip_num [lindex $n 0]])}]; if {$e < $d} { set d $e } }
+        lappend l [list $d $ip]
+    }
+    set out {}
+    foreach e [lsort -real -index 0 $l] { lappend out [lindex $e 1] }
+    return $out
+}
+proc seek {{want ""} {secs 200}} {
+    set mine [expr {![regexp {synwait-time} [show? "show running-config | include synwait-time"]]}]
+    if {$mine} { type [list "ip tcp synwait-time 5"] }
+    set bad [catch {look $want [expr {[clock seconds] + $secs}] [expr {[clock seconds] / 300}]} out]
+    if {$mine} { type [list "no ip tcp synwait-time"] }
+    if {$bad} { log "looking for the controller: $out"; return {} }
+    return $out
+}
+proc look {want end turn} {
+    global SW MUTE NORUN
+    set MUTE {}; set out {}; set nets [networks]
+    if {[regexp {Echos to ([0-9]+\.[0-9.]+)[, ]} [show? "ping unifi repeat 1 timeout 1"] x ip]} {
+        set id [who $ip]; set seen($ip) 1
+        if {![string equal $id ""] && ([string equal $want ""] || [string equal $id $want])} { return [list $ip] }
+    }
+    foreach pass {known all} {
+        if {[string equal $pass all]} { set now [clock seconds]; knock $nets $turn [expr {$now + ($end - $now) * 2 / 3}]; after 2000 }
+        set todo [neighbours $nets]
+        if {[info exists SW(gw)] && ![string equal $SW(gw) ""]} { set todo [concat [list $SW(gw)] $todo] }
+        if {[llength $todo] > 60} { set i [expr {20 + $turn * 30 % ([llength $todo] - 20)}]; set todo [concat [lrange $todo 0 19] [lrange $todo $i end] [lrange $todo 20 [expr {$i - 1}]]] }
+        foreach ip $todo {
+            if {[info exists seen($ip)]} continue
+            if {[clock seconds] >= $end} break
+            set seen($ip) 1; set id [who $ip]
+            if {[string equal $id ""] || (![string equal $want ""] && ![string equal $id $want])} continue
+            if {![string equal $id "?"]} { if {[info exists had($id)]} continue; set had($id) 1 }
+            lappend out $ip
+        }
+        if {[llength $out]} { return $out }
+    }
+    if {[llength $MUTE] && ![info exists NORUN]} {
+        set ip [lindex $MUTE [expr {$turn % [llength $MUTE]}]]; set id [who $ip 1]
+        if {![string equal $id ""] && ([string equal $want ""] || [string equal $id $want])} { return [list $ip] }
+    }
+    return {}
+}
+proc take_found {ips} {
+    global ST
+    set ST(found) {}
+    foreach ip $ips { lappend ST(found) http://$ip:8080/inform }
+    set ST(url) [lindex $ST(found) 0]; save_state
+}
+proc settle {} {
+    global ST START ROUND
+    if {![auto?] || $ST(adopted)} { return 1 }
+    foreach u $ST(found) { if {[regexp {//([0-9.]+):} $u x ip] && ![string equal [who $ip] ""]} { return 1 } }
+    while 1 {
+        set left [expr {$START + $ROUND - [clock seconds]}]
+        if {$left * 20 < $ROUND} { return 0 }
+        set ips [seek "" $left]
+        if {[llength $ips]} { take_found $ips; log "found the UniFi controller on [join $ips {, }]: press Adopt there"; find_uplink; return 1 }
+        set ST(url) ""; set ST(found) ""; save_state
+        contact "no UniFi controller found yet, it goes on looking. Or type: unifi controller <its IP address>"
+        after 30000
+        load_set; if {![auto?]} { return 1 }
+    }
+}
+proc remember {} {
+    global ST ASKED
+    if {![auto?] || !$ST(adopted) || $ASKED || [string equal $ST(ctlurl) $ST(url)] || ![regexp {//([0-9.]+):8080/} $ST(url) x ip]} return
+    set ASKED 1; set id [who $ip]
+    if {[string length $id] > 1} { set ST(ctl) $id; set ST(ctlurl) $ST(url); save_state }
+}
+proc moved {} {
+    global ST START ROUND HEARD ASKED
+    if {![auto?] || !$ST(adopted) || [string equal $ST(ctl) ""] || [clock seconds] - $HEARD < $ROUND / 2} return
+    set HEARD [clock seconds]
+    if {[regexp {//([0-9.]+):8080/} $ST(url) x ip] && [string equal [who $ip] $ST(ctl)]} return
+    set ip [lindex [seek $ST(ctl) [expr {$START + $ROUND - $HEARD}]] 0]
+    if {[string equal $ip ""] || [string equal http://$ip:8080/inform $ST(url)]} return
+    set ST(url) http://$ip:8080/inform; set ST(ctlurl) $ST(url); save_state; log "the UniFi controller has moved to $ip"; find_uplink
 }
 proc ranges {ids} {
     set out {}; set a ""
@@ -1590,14 +1727,15 @@ proc post {url data} {
 }
 proc contact {text} { global CONTACT; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text } }
 proc inform {{full 1}} {
-    global ST SW DEFKEY BAD
+    global ST SW DEFKEY BAD HEARD
+    if {!$ST(adopted) && [llength $ST(found)] > 1} { set ST(found) [concat [lrange $ST(found) 1 end] [lrange $ST(found) 0 0]]; set ST(url) [lindex $ST(found) 0] }
     gcm_key $ST(key)
     set text [snappy [payload $full]]; set iv [nonce]
     regsub -all : $SW(mac) "" m
     set head "TNBU[binary format IH12S 0 $m 13]$iv[binary format II 1 [expr {[string length $text] + 16}]]"
     if {[catch {post [inform_url] "$head[gcm_seal $ST(key) $iv $head $text]"} r]} { contact "no answer from [inform_url]: $r"; return 15 }
     foreach {status raw} $r break
-    if {$status == 404 && !$ST(adopted)} { contact "waiting: press Adopt in UniFi"; return 10 }
+    if {$status == 404 && !$ST(adopted)} { contact "waiting: press Adopt in UniFi"; return [expr {[llength $ST(found)] > 1 ? 5 : 10}] }
     if {$status != 200 || [string length $raw] < 57} {
         if {$status == 400 && $ST(adopted)} { incr BAD }
         contact [expr {$BAD >= 5 ? "the controller does not know this switch any more; if you removed it in UniFi, type: unifi forget" : "the controller answered HTTP $status"}]
@@ -1611,7 +1749,7 @@ proc inform {{full 1}} {
         json_read [read_answer [gcm_check $ST(key) $riv [string range $raw 0 39] [string range $raw 40 [expr {39 + $size}]]]] R
         if {![info exists R(_type)]} { error "answer without a type" }
     } e]} { contact "answer not readable: $e"; return 10 }
-    contact [expr {$ST(adopted) ? "connected" : "being adopted"}]
+    contact [expr {$ST(adopted) ? "connected" : "being adopted"}]; set HEARD [clock seconds]
     if {[string equal $R(_type) noop]} { return 4 }
     if {$ST(adopted) && [info exists R(server_time_in_utc)] && [regexp {^[0-9]+$} $R(server_time_in_utc)]} {
         if {double("$R(server_time_in_utc).0") <= double("$ST(last).0")} { log "an old answer was ignored"; return 10 }
@@ -1622,10 +1760,7 @@ proc inform {{full 1}} {
         setdefault { log "UniFi removed this switch; its settings stay as they are"; forget; return 5 }
         cmd { command R; return 1 }
         reboot { global SET
-            if {[string equal $SET(restart) on]} { log "restart, asked by UniFi"
-                type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
-                show? "event manager run unifi-reload"
-            } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
+            if {[string equal $SET(restart) on]} { reload "UniFi" } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
         upgrade {
             set v ""
             if {[info exists R(version)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?} $R(version) v }
@@ -1638,7 +1773,12 @@ proc inform {{full 1}} {
     }
     return 10
 }
-proc forget {} { global ST; foreach {k v} [list vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc reload {who} {
+    log "restart, asked by $who"
+    type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
+    show? "event manager run unifi-reload"
+}
+proc forget {} { global ST; foreach {k v} [list url [expr {[auto?] ? $ST(url) : ""}] found $ST(found) vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 proc flip {idx key value} {
     global SW POE UPLINK OLD FLIPPED
     set p [lindex $SW(ports) [expr {$idx - 1}]]
@@ -1748,9 +1888,9 @@ proc locate {on} {
     log "locate: this IOS has no command for the light"
 }
 proc start {} {
-    global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START
+    global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START HEARD ASKED
     if {![info exists START]} { set START [clock seconds] }
-    set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""
+    set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set HEARD [clock seconds]; set ASKED 0
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
     read_version; read_template; read_poe; read_macs; read_slow; find_uplink
@@ -1769,16 +1909,16 @@ proc run {} {
     set START [clock seconds]
     crypto_init
     start
-    if {[string equal [inform_url] ""]} { log "no controller set: type unifi"; return }
     set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
-        if {[catch {
+        set how [catch {
             load_set
             if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
-            if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget }
+            if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget; set ST(url) ""; set ST(found) ""; save_state }
+            if {$first == 1 || [string equal [inform_url] ""]} { if {![settle]} { return }; set began [clock seconds] }
             set PORTS [show? "show interfaces status"]
             read_ports
             if {$first != 1} { read_poe [expr {$began - $macs >= 20}] }
@@ -1789,9 +1929,12 @@ proc run {} {
             set now {}; foreach p [lsort [array names MACS]] { lappend now $p $MACS($p) }
             set full [expr {![string equal $now $clients] || $began - $told >= 45}]
             set wait [inform $full]
+            remember; moved
             if {$full} { set clients $now; set told $began }
             set first [expr {$first == 1 && [applying] ? 2 : 0}]
-        } e]} { contact "problem: $e"; set wait 15 }
+        } e]
+        if {$how == 2} return
+        if {$how} { contact "problem: $e"; set wait 15 }
         set busy [expr {[clock seconds] - $began}]
         if {$first == 2} { set wait 0
         } elseif {$wait <= 3 && $quick < 6} { incr quick; set hot [expr {$began + 300}]      ;# UniFi has just sent something: report what came of it at once, but not without end
@@ -1805,96 +1948,137 @@ proc run {} {
         if {[pause $wait] && $hot < $began + 60} { set hot [expr {$began + 60}] }
     }
 }
+proc say {text} { global OUT; if {[info exists OUT]} { append OUT "$text\n" } else { puts $text } }
 proc usage {} {
-    puts "unifi status         what the agent is doing"
-    puts "unifi plan           what UniFi would change on this switch"
-    puts "unifi apply on|off   let UniFi configure this switch"
-    puts "unifi apply auto     the same, as soon as UniFi has taken over the settings of this switch"
-    puts "unifi backup         copy the configuration to the flash"
-    puts "unifi uplink <port>  the port towards your network, like Gi1/0/48, or auto"
-    puts "unifi controller <address>"
-    puts "unifi routing on     make the switch ready to be the router of networks (needs a restart)"
-    puts "unifi forget         be adopted again (after removing the switch in UniFi)"
-    puts "unifi restart on|off let UniFi restart the switch"
-    puts "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
-    puts "unifi test           how fast this switch does the encryption"
+    say "unifi status         what the agent is doing"
+    say "unifi plan           what UniFi would change on this switch"
+    say "unifi apply on|off   let UniFi configure this switch"
+    say "unifi apply auto     the same, as soon as UniFi has taken over the settings of this switch"
+    say "unifi backup         copy the configuration to the flash"
+    say "unifi uplink <port>  the port towards your network, like Gi1/0/48, or auto"
+    say "unifi controller auto       find the UniFi controller by itself (how it starts), or give its address"
+    say "unifi routing on     make the switch ready to be the router of networks (needs a restart)"
+    say "unifi forget         be adopted again (after removing the switch in UniFi)"
+    say "unifi restart on|off let UniFi restart the switch"
+    say "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
+    say "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
     global NOTES HOLD
-    if {[catch {want; have; set steps [plan]} e]} { puts "No plan: $e"; return }
-    if {![llength $steps]} { puts "The switch already has all of UniFi's settings." }
-    foreach s $steps { puts "\n[lindex $s 0]: [lindex $s 1]"; foreach l [lindex $s 2] { puts "    $l" } }
-    foreach n $HOLD { puts "waiting: $n" }
-    foreach n $NOTES { puts "note: $n" }
+    if {[catch {want; have; set steps [plan]} e]} { say "No plan: $e"; return }
+    if {![llength $steps]} { say "The switch already has all of UniFi's settings." }
+    foreach s $steps { say "\n[lindex $s 0]: [lindex $s 1]"; foreach l [lindex $s 2] { say "    $l" } }
+    foreach n $HOLD { say "waiting: $n" }
+    foreach n $NOTES { say "note: $n" }
     if {![applying]} {
         set d [differ]
-        if {![llength $d]} { puts "\nNo port will work differently." } else { puts "\nWhat will work differently:"; foreach x $d { puts "    [lindex $x 0]: [join [lindex $x 1] {, }]" } }
+        if {![llength $d]} { say "\nNo port will work differently." } else { say "\nWhat will work differently:"; foreach x $d { say "    [lindex $x 0]: [join [lindex $x 1] {, }]" } }
     }
 }
 proc console {words} {
-    global SET ST SW UPLINK VERSION
+    global SET ST SW UPLINK VERSION OUT
     set a [lindex $words 1]
-    if {[catch {start} e]} { puts "Problem: $e"; return }
+    if {[catch {start} e]} { say "Problem: $e"; return }
     switch -exact -- [lindex $words 0] {
         status {
-            puts "$SW(model), IOS $SW(ios), agent $VERSION"
-            puts "controller  [inform_url]"
-            puts "adopted     [expr {$ST(adopted) ? "yes" : "no: press Adopt in UniFi"}]"
-            puts "uplink      [expr {[llength $UPLINK] ? [join $UPLINK {, }] : "NOT FOUND: set it with unifi uplink <port>"}]"
-            puts "routing     [expr {$SW(l3) ? "ready" : [string match *routing* $SW(next)] ? "ready after a restart of the switch" : "not ready, see: unifi routing on"}]"
-            puts "UniFi configures this switch: [expr {[applying] ? "yes" : [string equal $SET(apply) auto] ? "as soon as it has taken over the settings" : "no"}]"
-            puts [show? "show logging | include UNIFI:"]
+            say "$SW(model), IOS $SW(ios), agent $VERSION"
+            say "controller  [expr {[string equal [inform_url] ""] ? "not found yet, it goes on looking. Or give its address: unifi controller <address>" : [auto?] ? "[inform_url] (found by itself)" : [inform_url]}]"
+            say "adopted     [expr {$ST(adopted) ? "yes" : "no: press Adopt in UniFi"}]"
+            say "uplink      [expr {[llength $UPLINK] ? [join $UPLINK {, }] : "NOT FOUND: set it with unifi uplink <port>"}]"
+            say "routing     [expr {$SW(l3) ? "ready" : [string match *routing* $SW(next)] ? "ready after a restart of the switch" : "not ready, see: unifi routing on"}]"
+            say "UniFi configures this switch: [expr {[applying] ? "yes" : [string equal $SET(apply) auto] ? "as soon as it has taken over the settings" : "no"}]"
+            say [show? "show logging | include UNIFI:"]
         }
         plan { show_plan }
-        backup { if {[catch {backup} b]} { puts "No backup: $b" } else { puts "Copied to flash:$b" } }
+        backup { if {[catch {backup} b]} { say "No backup: $b" } else { say "Copied to flash:$b" } }
         apply {
             if {[string equal $a on]} {
-                if {![llength $UPLINK]} { puts "First set the uplink: unifi uplink <port>"; return }
-                show_plan
-                puts "\nUplink: [join $UPLINK {, }]. UniFi's port settings are never put on it."
-                puts -nonewline "Let UniFi make these changes, now and from here on? (y/n) "; catch {flush stdout}
-                if {![string match -nocase y* [string trim [gets stdin]]]} { puts "Nothing changed."; return }
-                if {[catch {backup} b]} { puts "No backup ($b), so nothing was changed."; return }
-                puts "Backup of the present configuration: flash:$b"
+                if {![llength $UPLINK]} { say "First set the uplink: unifi uplink <port>"; return }
+                if {![info exists OUT]} { show_plan }
+                say "\nUplink: [join $UPLINK {, }]. UniFi's port settings are never put on it."
+                if {![info exists OUT]} {
+                    puts -nonewline "Let UniFi make these changes, now and from here on? (y/n) "; catch {flush stdout}
+                    if {![string match -nocase y* [string trim [gets stdin]]]} { say "Nothing changed."; return }
+                }
+                if {[catch {backup} b]} { say "No backup ($b), so nothing was changed."; return }
+                say "Backup of the present configuration: flash:$b"
             } elseif {[string equal $a auto]} { set SET(auto) [expr {$SET(auto) + 1}]
             } elseif {![string equal $a off]} { usage; return }
-            set SET(apply) $a; save_set; puts "Done. It takes up to five minutes to begin. Then check with: unifi status"
+            set SET(apply) $a; save_set; say "Done. It takes up to five minutes to begin. Then check with: unifi status"
         }
         uplink {
             if {[string equal $a auto]} { set a "" } else {
-                set a [short $a]; if {![info exists SW(idx,$a)] && ![regexp {^Po[0-9]+$} $a]} { puts "No such port: $a"; return } }
-            set SET(uplink) $a; save_set; puts "Done."
+                set a [short $a]; if {![info exists SW(idx,$a)] && ![regexp {^Po[0-9]+$} $a]} { say "No such port: $a"; return } }
+            set SET(uplink) $a; save_set; say "Done."
         }
         controller {
-            if {![regexp {^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$} $a]} { puts "Give the controller's IP address, like 192.168.1.10"; return }
-            set SET(inform) http://$a:8080/inform; set SET(reset) [expr {$SET(reset) + 1}]; save_set; puts "Done. The switch now has to be adopted (again)."
+            if {[string equal $a auto]} { set SET(inform) "" } elseif {[regexp {^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$} $a]} { set SET(inform) http://$a:8080/inform
+            } else { say "Give the controller's IP address, like 192.168.1.10, or auto"; return }
+            set SET(reset) [expr {$SET(reset) + 1}]; save_set; say "Done. The switch now has to be adopted (again)."
         }
         routing {
             if {![string equal $a on]} { usage; return }
-            if {$SW(lite)} { puts "$SW(model) has the LAN Lite licence, and that cannot route."; return }
+            if {$SW(lite)} { say "$SW(model) has the LAN Lite licence, and that cannot route."; return }
             if {[string length $ST(noroute)]} { set SET(retry) [clock seconds]; save_set }
-            if {$SW(l3)} { puts "Ready. UniFi now offers this switch as the router of a new network."; return }
+            if {$SW(l3)} { say "Ready. UniFi now offers this switch as the router of a new network."; return }
             type {{sdm prefer lanbase-routing}}
             read_template
-            puts "Set for the next start: [expr {[string equal $SW(next) ""] ? "(IOS does not say; look at: show sdm prefer)" : $SW(next)}]"
-            puts "Now restart the switch when that suits you:   write memory   and then   reload"
-            puts "After that, UniFi offers it as the router of a new network."
+            say "Set for the next start: [expr {[string equal $SW(next) ""] ? "(IOS does not say; look at: show sdm prefer)" : $SW(next)}]"
+            say "Now restart the switch when that suits you:   write memory   and then   reload"
+            say "After that, UniFi offers it as the router of a new network."
         }
-        forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; puts "Done. Within five minutes the switch asks to be adopted again." }
-        pace { if {[lsearch {fast calm} $a] < 0} { usage; return }; set SET(pace) $a; save_set; puts "Done." }
-        restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; puts "Done." }
+        forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; say "Done. Within five minutes the switch asks to be adopted again." }
+        pace { if {[lsearch {fast calm} $a] < 0} { usage; return }; set SET(pace) $a; save_set; say "Done." }
+        restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; say "Done." }
         test { crypto_init; set t [clock seconds]; gcm_key 00112233445566778899aabbccddeeff
             set k [clock seconds]; read_ports; set r [clock seconds]
             set text [payload]; set small [snappy $text]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $small
-            puts "key [expr {$k - $t}] s, reading the ports [expr {$r - $k}] s, one report of [string length $text] bytes, [string length $small] when compressed, [expr {[clock seconds] - $r}] s" }
+            say "key [expr {$k - $t}] s, reading the ports [expr {$r - $k}] s, one report of [string length $text] bytes, [string length $small] when compressed, [expr {[clock seconds] - $r}] s" }
         default { usage }
     }
+}
+proc web {id what a b} {
+    global OUT SET SW UPLINK FLASH POE
+    if {![regexp {^[0-9]+$} $id]} return
+    set OUT ""
+    if {[catch {
+        if {[string equal $what port]} {
+            regsub -all -- - $a / a
+            load_set; load_state; read_version; set p [short $a]
+            if {![port? $p] || ![info exists SW(idx,$p)]} { error "no such port" }
+            read_poe; read_macs; set UPLINK {}; find_uplink
+            set poe [info exists POE($p)]
+            set up [expr {[lsearch -exact $UPLINK $p] >= 0}]
+            if {[lsearch {off cycle poeoff} $b] >= 0 && $up} { error "$p is the way to your network, so it stays on" }
+            if {[lsearch {cycle poeon poeoff} $b] >= 0 && !$poe} { error "$p has no PoE" }
+            if {[applying] && ![string equal $b cycle]} { error "UniFi manages the ports now: change it there" }
+            log "$p: $b, from the page of the switch"
+            switch -exact -- $b {
+                on { type [list "interface $p" "no shutdown"] }
+                off { type [list "interface $p" shutdown] }
+                poeon { type [list "interface $p" "power inline auto"] }
+                poeoff { type [list "interface $p" "power inline never"] }
+                cycle { type [list "interface $p" "power inline never"]; after 5000; type [list "interface $p" "power inline auto"] }
+                default { error "unknown request" }
+            }
+            say "Done."
+        } elseif {[string equal $what reload]} { reload "the page of the switch"
+        } elseif {[string equal $what test]} { say "Done."
+        } elseif {[lsearch {plan backup apply uplink controller forget pace restart} $what] >= 0} {
+            regsub -all -- - $a / a
+            console [list $what $a]
+        } else { error "unknown request" }
+    } e]} { say "Not done: $e" }
+    write_file ${FLASH}unifi2960x.out "id=$id\n$OUT\nend\n"
+    unset OUT
 }
 if {![info exists NORUN]} {
     set words {}
     if {[info exists argv]} { set words $argv }
     if {[string equal [lindex $words 0] run]} {
         if {[catch {run} e]} { log "stopped: $e" }
+    } elseif {[string equal [lindex $words 0] web]} {
+        if {[llength $words] == 5} { web [lindex $words 1] [lindex $words 2] [lindex $words 3] [lindex $words 4] }
     } else {
         if {![llength $words]} { usage; puts -nonewline "\nunifi "; catch {flush stdout}; set words [split [string trim [gets stdin]]] }
         console $words

@@ -1,0 +1,4 @@
+# The router can name the UniFi controller in DHCP option 43 (hex). The agent reads it from here.
+case "$1" in
+bound|renew) [ "$interface" = br-lan ] && { [ -n "$opt43" ] && echo "$opt43" > /tmp/unifi-option43 || rm -f /tmp/unifi-option43; } ;;
+esac

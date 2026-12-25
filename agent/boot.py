@@ -15,6 +15,18 @@ STATE = os.path.join(os.path.dirname(HERE), "state")
 LOCK, LOG = "/tmp/unifi3650.lock", "/tmp/unifi3650.log"
 
 
+def https():
+    """The page on port 443. Without it there is still the plain one, so this never keeps the agent from starting."""
+    try:
+        import agent
+        import front
+        problem = not os.path.exists(front.OFF) and front.start(agent.Store(STATE).load("config.json", agent.DEFAULTS)["web_port"])
+    except Exception as exc:
+        problem = str(exc)
+    if problem:
+        print("page on port 443: %s" % problem)
+
+
 def main():
     sys.path.insert(0, HERE)
     os.umask(0o077)
@@ -23,7 +35,9 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except (IOError, OSError):
         print("already running")
+        https()
         return
+    https()
     if "-f" not in sys.argv:
         if os.path.exists(LOG) and os.path.getsize(LOG) > 500000:
             os.rename(LOG, LOG + ".1")

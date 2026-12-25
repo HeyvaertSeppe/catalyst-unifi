@@ -1,10 +1,15 @@
 #!/bin/sh
 A=192.168.1.20/24
 n=0
+# In a network 192.168.1.x the router's address comes second, after this one. Without this, taking the first away takes both.
+echo 1 > /proc/sys/net/ipv4/conf/all/promote_secondaries
 while :; do
 	if ip -4 -o addr show dev br-lan 2>/dev/null | grep -vF " $A " | grep -q " inet "; then
 		n=0
-		ip -4 addr del $A dev br-lan 2>/dev/null
+		if ip -4 addr del $A dev br-lan 2>/dev/null; then
+			sleep 1
+			ip -4 route show default | grep -q . && ip -4 -o addr show dev br-lan | grep -q " inet " || ifup lan
+		fi
 	else
 		n=$((n + 1))
 		[ $n -lt 9 ] || ip -4 addr add $A dev br-lan 2>/dev/null

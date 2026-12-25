@@ -1,0 +1,133 @@
+"use strict";
+// Catalyst 2960-X: IOS's own web server hands out this page and runs commands (/level/15/exec/-/...). Reading is done with
+// show commands. What changes something goes to the agent, through the applet unifi-web, and its answer comes back in a file.
+const backend = (() => {
+  let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve();
+  const forms = [w => "/level/15/exec/-/" + w + "/CR", w => "/level/15/exec/-/" + w, w => "/exec/" + w + "/CR"];
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // one at a time: the web server of a switch takes only a few connections
+  function run(words) { const p = queue.then(() => ask(words)); queue = p.catch(() => {}); return p; }
+  async function ask(words) {
+    const path = words.split(" ").map(w => encodeURIComponent(w).replace(/%3A/g, ":")).join("/");
+    for (let n = 0; ; n++) {
+      let r;
+      try { r = await fetch(forms[form](path), { cache: "no-store", credentials: "same-origin" }); } catch (e) { throw Error("The switch does not answer. Trying again."); }
+      if (r.status === 401 || r.status === 403) throw Error("The switch does not let this user in. Sign in with a user that has privilege 15.");
+      const text = r.ok ? new DOMParser().parseFromString(await r.text(), "text/html").body.textContent.replace(/\r/g, "") : "";
+      if (r.ok && !/%\s?(Invalid input|Incomplete command|Unrecognized)/.test(text)) return text;
+      if (words !== "show version" || n === forms.length - 1) { if (r.ok) return ""; throw Error("The switch did not take: " + words); }
+      form = (form + 1) % forms.length;
+    }
+  }
+  const mac = m => m.replace(/[^0-9a-f]/gi, "").toLowerCase().replace(/(..)(?=.)/g, "$1:");
+  const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
+  const host = u => (/^http:\/\/([^:/]+)/.exec(u || "") || [])[1] || "";
+
+  function version(t) {
+    const get = r => (r.exec(t) || [])[1] || "";
+    let up = 0; const line = get(/uptime is ([^\n]+)/);
+    for (const [u, s] of [["year", 31536000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) { const m = new RegExp("(\\d+) " + u).exec(line); if (m) up += m[1] * s; }
+    return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960-X", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
+  }
+  function portList(t) {
+    const out = [];
+    for (const l of t.split("\n")) {
+      const m = /^\s*((?:Gi|Te)(\d+)\/0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l);
+      if (!m) continue;
+      const v = /(\d+)(G?)/.exec(m[8]);
+      out.push({ member: +m[2], te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up: m[5] === "connected" || m[5] === "monitoring",
+        vlan: m[6] === "trunk" ? "Trunk" : m[6], duplex: !/half/.test(m[7]), speed: v ? v[1] * (v[2] ? 1000 : 1) : 0, macs: [], clients: 0, poe: null });
+    }
+    const first = Math.min(...out.map(p => p.member)), list = out.filter(p => p.member === first).sort((a, b) => a.te - b.te || a.no - b.no).slice(0, 52);
+    const copper = list.some(p => !p.te && p.no === 40) ? 48 : 24;
+    list.forEach((p, i) => { p.idx = i + 1; p.cage = p.te || p.no > copper; });
+    return list;
+  }
+  function power(t, ports) {
+    const poe = { budget: 0, used: 0 }, by = Object.fromEntries(ports.map(p => [p.name, p]));
+    for (const l of t.split("\n")) {
+      let m = /^\s*(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*$/.exec(l);
+      if (m) { poe.budget += +m[2]; poe.used += +m[3]; continue; }
+      m = /^\s*(\S+)\s+(auto|static|off|never)\s+(\S+)\s+([\d.]+)\s+(.*\S)\s+(\S+)\s+[\d.]+\s*$/.exec(l);
+      if (m && by[m[1]]) by[m[1]].poe = { admin: m[2], on: m[3] === "on", watts: +m[4], device: m[5], class: m[6] };
+    }
+    return poe;
+  }
+  function clients(t, ports) {
+    const by = Object.fromEntries(ports.map(p => [p.name, p]));
+    for (const m of t.matchAll(/^\s*\d+\s+([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\s+DYNAMIC\s+(\S+)/gim)) { const p = by[m[2]]; if (p) { p.macs.push(mac(m[1])); p.clients++; } }
+  }
+  const files = t => { const s = pairs(t); return /^\s*end\s*$/m.test(t) && s.nr ? s : null; };
+
+  function make() {
+    const v = slow.version || {}, set = slow.set || {}, st = slow.state || {}, ports = slow.ports || [], log = slow.log || [], said = [...log].reverse();
+    // what the agent said last about its controller; it says so only when it changes
+    const talk = said.find(l => /: (connected|being adopted|waiting: press|no answer from|no UniFi controller|the controller |found the UniFi|answer not readable|problem: )/.test(l)) || "", contact = talk.replace(/^.*?UNIFI: /, "").trim();
+    const adopted = st.adopted === "1", url = st.url || set.inform, applying = set.apply === "on" || (set.apply === "auto" && st.same === "1"), up = set.uplink || (slow.uplink || "");
+    ports.forEach(p => p.uplink = p.name === up);
+    return {
+      name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
+      controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
+      problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
+      poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
+      cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
+    };
+  }
+  async function request(what, a, b) {
+    const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
+    await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
+    for (let i = 0; i < 60; i++) {
+      await wait(i < 10 ? 1500 : 3000);
+      const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
+      if (at >= 0) { const m = /id=\d+[^\n]*\n([\s\S]*?)\n\s*end\s*(\n|$)/.exec(t.slice(at)); if (m) { const said = m[1].trim(); slowAt = 0; if (/^(Not done|No such|No backup|First set|Give the)/.test(said)) throw Error(said.replace(/^Not done: /, "")); return said; } }
+    }
+    throw Error("The agent did not answer. See the page Log.");
+  }
+  return {
+    every: 9000, more: false, finds: "Found automatically",
+    async status(part) {
+      if (!slow.version) { slow.version = version(await run("show version")); }
+      const ports = portList(await run("show interfaces status"));
+      if (!ports.length) throw Error("The switch does not show its ports to this page.");
+      const poe = power(await run("show power inline"), ports);
+      if (slow.macs) clients(slow.macs, ports);
+      slow.ports = ports; slow.poe = poe;
+      if (Date.now() - slowAt > 45000) {
+        if (!slow.set) part(make());
+        slow.set = pairs(await run("more flash:unifi2960x.set"));
+        const a = files(await run("more flash:unifi2960x.a")), b = files(await run("more flash:unifi2960x.b"));
+        slow.state = a && b ? (+a.nr > +b.nr ? a : b) : a || b || {}; slow.none = !a && !b;
+        slow.log = (await run("show logging")).split("\n").filter(l => /UNIFI: /.test(l)).map(l => l.replace(/%SYS-\d-USERLOG_\w+: Message from tty\d+\(user id:[^)]*\): /, "").trim());
+        if (!slow.macs) part(make());
+        slow.macs = await run("show mac address-table dynamic"); ports.forEach(p => { p.macs = []; p.clients = 0; }); clients(slow.macs, ports);
+        // the way to the network: the port behind which the default gateway is
+        const route = await run("show ip route"), gw = (/Gateway of last resort is ([\d.]+)/.exec(route) || /Default gateway is ([\d.]+)/i.exec(route) || [])[1], arp = await run("show ip arp"), hop = [gw, host(slow.state.url || slow.set.inform)].map(ip => ip && new RegExp("Internet\\s+" + ip.replace(/\./g, "\\.") + "\\s+\\S+\\s+([0-9a-f.]+)").exec(arp)).find(Boolean);
+        slow.uplink = hop ? (ports.find(p => p.macs.includes(mac(hop[1]))) || {}).name : slow.uplink;
+        const env = await run("show env all"); slow.temp = +(/System Temperature Value:\s*(\d+)/i.exec(env) || [])[1] || 0; slow.hot = /Temperature State:\s*RED/i.test(env); slow.fan = /FAN[^\n]*(FAULTY|NOT OK|FAILED)/i.test(env);
+        slowAt = Date.now();
+      }
+      return make();
+    },
+    async plan() {
+      const t = await request("plan"), plan = []; let at = null; const notes = [], text = [];
+      for (const l of t.split("\n")) {
+        const m = /^(\S[^:]*): (.*)$/.exec(l);
+        if (/^ {4}\S/.test(l) && at) at.lines.push(l.trim());
+        else if (/^(note|waiting): /.test(l)) { notes.push(l); at = null; }
+        else if (m && !/^No plan/.test(l)) plan.push(at = { where: m[1] === "switch" ? "Whole switch" : m[1] === "uplink" ? "Uplink" : m[1], what: m[2], lines: [] });
+        else if (l.trim()) { at = null; text.push(l.trim()); }
+      }
+      return { plan: plan.filter(p => p.lines.length), notes, plan_text: text[0] };
+    },
+    async act(what, d) {
+      if (what === "save") { await run("write memory"); return "Saved"; }
+      if (what === "port") return request("port", d.name, d.do);
+      if (what === "controller") return request("controller", d.address || "auto");
+      if (what === "uplink") return request("uplink", d.port || "auto");
+      if (what === "option") return d.name === "calm" ? request("pace", d.on ? "calm" : "fast") : request("restart", d.on ? "on" : "off");
+      if (what === "apply") return request("apply", d.on ? "on" : "off");
+      if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
+      return request(what);
+    }
+  };
+})();

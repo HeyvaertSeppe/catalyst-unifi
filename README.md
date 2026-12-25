@@ -5,8 +5,9 @@
 **You have a TP-Link EAP245 or EAP225? See [`eap245/`](eap245/README.md) and [`eap225/`](eap225/README.md)** (experimental).
 
 An agent that runs **on the switch itself**, in IOS-XE's Guest Shell. It makes a Catalyst 3650 appear in UniFi Network as
-a PoE switch, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. A
-dashboard on the switch (port 8880) handles adoption and shows what UniFi would change before anything is changed.
+a PoE switch, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. It finds your UniFi
+controller by itself. In the place of Cisco's web page, on `https://<switch>`, comes a page in the style of UniFi, which also shows what UniFi would
+change before anything is changed.
 
 > **Status.** Tested with a real UniFi Network 10.6.111 controller: it adopts the agent, and 15 different port settings made
 > in UniFi arrived. The switch in those tests was a **simulated** 3650: nobody has run this on the real hardware yet. Use a
@@ -22,15 +23,23 @@ You need a Catalyst 3650 with IOS-XE 16.x, a USB stick, and a UniFi controller.
 
        tclsh usbflash0:install.tcl
 
-   It makes a backup, turns on Guest Shell, installs and checks the agent, and starts it. This takes about ten minutes. It
-   ends with the address and password of the dashboard. If the check fails, it stops there and starts nothing.
+   It makes a backup, turns on Guest Shell, installs and checks the agent, starts it, and puts its page on port 443 instead of Cisco's. This takes
+   about ten minutes. **Write down the password** that it shows on the way; it ends with the address of the page. If the check fails, it stops
+   there and starts nothing.
 4. In UniFi, open *UniFi Devices* and press **Adopt**.
-5. Open the dashboard, read *What UniFi would change*, and turn on **Let UniFi configure this switch**. Anything set on the
+5. Open `https://<that address>`, go to *UniFi*, press *Show what UniFi would change*, and then **Let UniFi Configure It**. Anything set on the
    switch but not in UniFi goes back to UniFi's default, so make those settings in UniFi first.
 6. When all is well, type `write memory` on the switch.
 
-It finds these by itself, and the dashboard lets you change them: the address of the management port (DHCP, if it has none),
+It finds these by itself, and its page lets you change them: the address of the management port (DHCP, if it has none),
 the UniFi controller, the uplink port, and the port with the management cable (which it protects from changes).
+
+**The controller** may have any address in the network of the management port: with the switch on 192.168.1.2 it finds one on 192.168.1.200. If the
+controller moves, the agent finds it again. Is it in another network, then give its address on the page under *UniFi*, or let the DNS name `unifi` point to it.
+
+**The page** is on the address of Gi0/0. The installer turns Cisco's page off (`no ip http server`, `no ip http secure-server`), also when it was not on.
+Can the new page not use port 443 on your release, then Cisco's settings are put back, and the new page is on `http://<address>:8880`. Cisco's page back later:
+`guestshell run python /flash/unifi3650/agent/ctl.py unweb`, and `ip http secure-server` in configuration mode. IOS-XE itself is not changed.
 
 **Update:** put the new files on the stick and run the same command. **Remove:** see the end of `ios-setup.txt`, which also has
 every step for doing it by hand.
@@ -62,10 +71,10 @@ watts. Reported for the switch: PoE budget and use, temperature, CPU, memory, up
 Notes:
 
 - **PoE watts** are what the port measures when IOS shows that, otherwise the power IOS has set aside for the device.
-  The dashboard says which. Voltage and current are not reported. Modes other than on and off do not exist on a Catalyst.
+  The page says which. Voltage and current are not reported. Modes other than on and off do not exist on a Catalyst.
 - **802.1X** needs `aaa new-model`. The agent never types that itself, because it changes how you sign in to the switch. Until you
   do, it reports the settings as *not applied*, and the ports stay open.
-- **MAC filter and 802.1X** are not put on the uplink, a mirror port or a member of an aggregation; the dashboard says so.
+- **MAC filter and 802.1X** are not put on the uplink, a mirror port or a member of an aggregation; the page says so.
 - **Voice VLAN** is announced to phones only on a port whose one tagged VLAN is the voice VLAN (an IOS rule).
 - Spanning tree is never turned off for the whole switch, and MST is left as it is.
 
@@ -84,7 +93,9 @@ UniFi draws a 48-port 3650 as a USW-Pro-48-PoE and a 24-port one as a USW-Pro-HD
 
 ## Security
 
-- The dashboard is plain HTTP. Keep Gi0/0 on a management network; do not expose port 8880.
+- The page is on HTTPS with a certificate that the switch makes itself, so the browser warns once. The same page on port 8880 is plain HTTP. Keep Gi0/0
+  on a management network.
+- On port 443 a small program starts with root rights inside Guest Shell, takes the port, and gives those rights up at once.
 - The agent runs IOS commands with full rights. No switch login is stored.
 - `state/` on the flash holds the adoption key and, with 802.1X, the RADIUS secret. Treat it like the running configuration.
 
@@ -94,11 +105,11 @@ Cisco does not document all of these. The installer's check covers some of them:
 
 - how `install.tcl` runs on your release (it was tested against a pretend IOS);
 - what Guest Shell's `cli` module returns on your release;
-- whether the dashboard can be reached from outside Guest Shell;
+- whether the page can be reached from outside Guest Shell, on port 443 and on 8880;
 - UniFi Network 11 (only 10.6.111 was tried), and the 24-port model in a real controller;
 - how long reading the configuration takes on the 3650's processor.
 
-If the dashboard cannot be reached, the agent still works: `ctl.py` can set the address, uplink and protected ports, show the
+If the page cannot be reached, the agent still works: `ctl.py` can set the address, uplink and protected ports, show the
 plan and turn applying on.
 
 ## Development
@@ -106,6 +117,6 @@ plan and turn applying on.
     tests/run.sh python2.7 python3      # Guest Shell has Python 2.7
     tclsh tests/install_test.tcl         # IOS has Tcl 8.3.4: run it with that version too
     ./build.sh                          # makes dist/ again
-    python3 tests/demo.py               # dashboard on http://127.0.0.1:8880, password demo-demo, no hardware needed
+    python3 tests/demo.py               # its page on http://127.0.0.1:8880, password demo-demo, no hardware needed
 
 GPL-3.0, see `LICENSE` and `NOTICE`.

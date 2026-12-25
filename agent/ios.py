@@ -132,7 +132,7 @@ def parse_interfaces(text):
             "up": up, "enable": m.group(2) != "administratively down", "state": m.group(4) or m.group(3),
             "speed": speed if up else 0, "full_duplex": bool(sp) and sp.group(1).lower() == "full",
             "mtu": _n(r"MTU (\d+)", block, 1500), "media": media.group(1).strip() if media else "",
-            "mac": mac(hw.group(1)) if hw else None, "ip": ip.group(1) if ip else None,
+            "mac": mac(hw.group(1)) if hw else None, "ip": ip.group(1) if ip else None, "bits": int(ip.group(2)) if ip else None,
             "flow_in": "input flow-control is on" in block, "flow_out": "output flow-control is on" in block,
             "rx_packets": _n(r"(\d+) packets input", block), "rx_bytes": _n(r"packets input, (\d+) bytes", block),
             "tx_packets": _n(r"(\d+) packets output", block), "tx_bytes": _n(r"packets output, (\d+) bytes", block),

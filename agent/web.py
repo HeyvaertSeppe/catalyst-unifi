@@ -20,7 +20,8 @@ except ImportError:
     from socketserver import ThreadingMixIn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = {"/": ("ui.html", "text/html"), "/ui.css": ("ui.css", "text/css"), "/ui.js": ("ui.js", "application/javascript")}
+FILES = {"/": ("ui.html", "text/html"), "/ui.css": ("ui.css", "text/css"), "/ui.js": ("ui.js", "application/javascript"),
+         "/backend.js": ("backend.js", "application/javascript")}
 SESSION, MAX_BODY = 12 * 3600, 16384
 
 
@@ -161,9 +162,11 @@ def handler(a):
                 a.save()
                 with lock:
                     sessions.clear()
-            elif self.path == "/api/power-cycle":
-                a.queue("power_cycle", int(data.get("port", 0)))
-            elif self.path in ("/api/sync", "/api/reset", "/api/save"):
+            elif self.path == "/api/port":
+                if data.get("do") not in ("on", "off", "poeon", "poeoff", "cycle"):
+                    raise ValueError("Unknown request")
+                a.queue("port", int(data.get("port", 0)), data["do"])
+            elif self.path in ("/api/sync", "/api/reset", "/api/save", "/api/backup", "/api/reload"):
                 a.queue(self.path[5:])
             else:
                 raise ValueError("Unknown request")
@@ -176,11 +179,11 @@ def start(a, host="0.0.0.0"):
     try:
         server = Server((host, a.cfg["web_port"]), handler(a))
     except (IOError, OSError) as exc:
-        a.log("dashboard not started on port %s: %s", a.cfg["web_port"], exc)
+        a.log("page not started on port %s: %s", a.cfg["web_port"], exc)
         return None
     t = threading.Thread(target=server.serve_forever, args=(0.1,))
     t.daemon = True
     t.start()
-    a.log("dashboard on port %d%s", server.server_address[1],
+    a.log("page on port %d%s", server.server_address[1],
           "" if a.cfg["web_password"] else "; set its password first (ctl.py password)")
     return server

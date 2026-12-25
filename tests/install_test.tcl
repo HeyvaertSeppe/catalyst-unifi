@@ -13,6 +13,8 @@ proc exec {cmd} {
         "guestshell enable" { set ::state(gs) 1; return "Guestshell enabled successfully" }
         "show running-config int*" { return "interface GigabitEthernet0/0\n vrf forwarding Mgmt-vrf\n no ip address" }
         "*ctl.py check" { return $::check }
+        "*ctl.py web" { return $::web }
+        "show running-config | include ^ip http" { return "ip http server\nip http authentication local\nip http secure-server\n" }
         "*ctl.py password" { return "Dashboard password: x" }
         "show ip interface brief" { return "GigabitEthernet0/0     192.168.1.9     YES DHCP   up   up" }
     }
@@ -21,17 +23,23 @@ proc exec {cmd} {
 proc expect {what ok} { if {!$ok} { real_puts "FAIL $what\n$::shown\n[join $::log \n]"; exit 1 } }
 set dir [real_file dirname [real_file dirname [info script]]]
 
-set check "IOS access: ok, WS-C3650"; set shown ""
+set check "IOS access: ok, WS-C3650"; set shown ""; set web "Page on port 443: ok"
 source $dir/install.tcl
 expect "dhcp" [expr {[lsearch -glob $log "conf: interface GigabitEthernet0/0 / ip address dhcp*"] >= 0}]
 expect "applet" [expr {[lsearch -glob $log "conf: event manager applet unifi-agent*boot.py\""] >= 0}]
 expect "order" [expr {[lsearch -glob $log "*archive tar*"] < [lsearch -glob $log "*ctl.py check"]}]
-expect "address" [string match "*http://192.168.1.9:8880*" $shown]
+expect "address" [string match "*The new one:  https://192.168.1.9\n*" $shown]
+expect "Cisco's page goes first" [expr {[lsearch -exact $log "conf: no ip http secure-server / no ip http server"] >= 0 && [lsearch -exact $log "conf: no ip http secure-server / no ip http server"] < [lsearch -glob $log "*ctl.py web"]}]
+expect "and stays away" [expr {[lsearch -exact $log "conf: ip http secure-server"] < 0}]
 
 set log {}; set shown ""; set state(cfg) 1        ;# an update: password kept, old agent out first
 source $dir/install.tcl
 expect "no new password" [expr {[lsearch -glob $log "*ctl.py password"] < 0}]
 expect "old agent removed first" [expr {[lsearch -glob $log "delete*agent"] < [lsearch -glob $log "archive*"] && [lsearch -glob $log "delete*agent"] > 0}]
+
+set log {}; set shown ""; set web "Page on port 443: sudo: a password is required"
+source $dir/install.tcl
+expect "Cisco's page is put back when the new one cannot run there" [expr {[lsearch -exact $log "conf: ip http secure-server"] >= 0 && [lsearch -exact $log "conf: ip http server"] >= 0 && [string match "*http://192.168.1.9:8880\n*" $shown] && [string match "*a password is required*" $shown]}]
 
 set log {}; set shown ""; set check "IOS access FAILED: x"
 source $dir/install.tcl

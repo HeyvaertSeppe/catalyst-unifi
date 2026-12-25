@@ -53,10 +53,27 @@ index 0000000..8269387
 +	}
 +}
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..d88e2ec 100644
+index 48a25e6..62e75bf 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
-@@ -74,6 +74,7 @@ func main() {
+@@ -52,6 +52,7 @@ import (
+ 	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/translate"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/unifiapi"
++	"github.com/antoniocosta/unifi-openwrt/internal/webui"
+ )
+ 
+ func main() {
+@@ -61,7 +62,7 @@ func main() {
+ 	if os.Getenv("GOGC") == "" {
+ 		debug.SetGCPercent(25)
+ 	}
+-	informURL := flag.String("url", "http://192.168.1.1:8080/inform", "controller inform URL (IP literal host)")
++	informURL := flag.String("url", "http://192.168.1.1:8080/inform", "controller inform URL (IP literal host), or \"auto\": the daemon on the AP looks for the controller")
+ 	console := flag.String("console", "192.168.1.1", "console host for read-only health checks")
+ 	macStr := flag.String("mac", "02:6f:77:72:74:01", "device MAC: made-up (02:...) without -ap; with -ap it must equal the AP's br-lan MAC")
+ 	apAddr := flag.String("ap", "", "real OpenWrt AP to report (ssh host:port); empty = made-up device")
+@@ -74,6 +75,7 @@ func main() {
  	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
  	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
  	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
@@ -64,9 +81,31 @@ index 48a25e6..d88e2ec 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -196,6 +197,14 @@ func main() {
+@@ -92,6 +94,7 @@ func main() {
+ 	dump := flag.String("dump", "", "write what the daemon reads from the AP to this file, with MAC and IP addresses, SSIDs and names replaced, and exit (to attach to a bug report; \"-\" = standard output)")
+ 	ftOn := flag.Bool("ft-relay", true, "relay 802.11r key exchange and roam announcements between this AP and UniFi APs (daemon on the AP, kernel veth driver)")
+ 	ftVerbose := flag.Bool("ft-verbose", false, "log every relayed 802.11r frame and roam announcement")
++	web := flag.String("web", "", "serve the AP's own page on this address (e.g. :80) and do nothing else; runs next to the daemon, on the AP")
+ 	maxErrors := flag.Int("max-errors", 0, "stop after this many bad answers in a row (0 = never: keep trying, up to a minute apart)")
+ 	flag.Parse()
+ 	if h, _, err := net.SplitHostPort(*apAddr); err == nil {
+@@ -99,6 +102,10 @@ func main() {
+ 	}
+ 	uplinkPort = *uplinkName
+ 	log.SetFlags(log.Ldate | log.Ltime)
++	if *web != "" {
++		srv := &http.Server{Addr: *web, Handler: webui.New(*stateDir).Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
++		log.Fatal(srv.ListenAndServe())
++	}
+ 	if *listModels {
+ 		for _, m := range models.All() {
+ 			fmt.Println(m)
+@@ -194,18 +201,32 @@ func main() {
+ 		log.Fatal(err)
+ 	}
  	if !found {
- 		st = device.NewState(*informURL)
+-		st = device.NewState(*informURL)
++		st = device.NewState(strings.TrimPrefix(*informURL, device.Auto))
  		st.Version = profile.Version
 +		if *firmware != "" {
 +			st.Version = *firmware
@@ -79,7 +118,74 @@ index 48a25e6..d88e2ec 100644
  	}
  	for h, ip := range st.InformAddr {
  		inform.SetInformAddr(h, ip)
-@@ -610,6 +619,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
+ 	}
+-	myIP, err := localIPToward(st.InformURL)
+-	if err != nil {
+-		log.Fatal(err)
++	var seek *seeker
++	if *informURL == device.Auto {
++		if *apAddr != "local" {
++			log.Fatal("-url auto needs the daemon on the AP (-ap local)")
++		}
++		seek = newSeeker(lanAddr("br-lan", snap.IP, snap.Netmask))
+ 	}
++	myIP := ""
+ 	if snap != nil {
+ 		myIP = snap.IP
++	} else if myIP, err = localIPToward(st.InformURL); err != nil {
++		log.Fatal(err)
+ 	}
+ 	x := &device.Session{
+ 		S: st, Boot: time.Now(), StateDir: *stateDir,
+@@ -408,9 +429,11 @@ func main() {
+ 	lastFT := time.Now()
+ 	for {
+ 		cfgBefore := x.S.CfgVersion
++		seek.before(x)
+ 		liveInformURL.Store(x.S.InformURL)
+ 		disc.observe(x.S.Adopted)
+ 		next, ok := informOnce(x, client, statePath)
++		seek.after(x, ok)
+ 		if ap != nil && time.Since(lastFT) >= 15*time.Second {
+ 			lastFT = time.Now()
+ 			if updateFTPeers(scans.siblingFT()) {
+@@ -458,10 +481,11 @@ func main() {
+ 			return
+ 		}
+ 		switch {
+-		case ok:
++		case ok, x.S.InformURL == "": // no controller found yet: nothing went wrong
+ 			errs = 0
+ 		default:
+ 			errs++
++			seek.failing(x, errs)
+ 			if *maxErrors > 0 && errs >= *maxErrors {
+ 				log.Printf("STOP: %d bad answers in a row", errs)
+ 				return
+@@ -547,6 +571,12 @@ func main() {
+ 				log.Printf("saving state: %v", err)
+ 			}
+ 			time.Sleep(time.Second) // let the console finish its SSH job first
++		case r := <-seek.done():
++			if seek.take(x, r) {
++				if err := x.S.Save(statePath); err != nil {
++					log.Printf("saving state: %v", err)
++				}
++			}
+ 		case <-time.After(wait):
+ 		}
+ 	}
+@@ -580,6 +610,9 @@ func checkClock(ap *openwrt.Client, g *openwrt.ClockGuard, server time.Time) {
+ // informOnce sends one inform and handles the answer. ok=false counts
+ // toward the error limit.
+ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Outcome, bool) {
++	if x.S.InformURL == "" {
++		return device.Outcome{}, false // still looking for the controller (seeker)
++	}
+ 	js, err := x.Payload(time.Now())
+ 	if err != nil {
+ 		log.Printf("payload: %v", err)
+@@ -610,6 +643,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
  		return device.Outcome{}, false
  	default:
  		log.Printf("HTTP %d (%d bytes)", resp.StatusCode, len(body))
@@ -91,7 +197,7 @@ index 48a25e6..d88e2ec 100644
  		return device.Outcome{}, false
  	}
  
-@@ -977,6 +991,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+@@ -977,6 +1015,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
  		return
  	}
  	switch a {
@@ -102,7 +208,7 @@ index 48a25e6..d88e2ec 100644
  	case "scan", "spectrum-scan":
  		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
  		scans.start(ap, true, a == "spectrum-scan")
-@@ -1310,6 +1328,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1310,6 +1352,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
  		}
  	}
@@ -119,7 +225,7 @@ index 48a25e6..d88e2ec 100644
  	radio := ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
  		u := translate.ParseUCI(string(out))
-@@ -1324,7 +1352,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1324,7 +1376,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
  	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
  	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
@@ -128,7 +234,7 @@ index 48a25e6..d88e2ec 100644
  		log.Printf("MESH FAILED: %v", err)
  		return
  	}
-@@ -1333,7 +1361,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1333,7 +1385,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
  		}
@@ -137,7 +243,7 @@ index 48a25e6..d88e2ec 100644
  	}
  }
  
-@@ -1498,15 +1526,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1498,15 +1550,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  var (
  	ledStarted bool              // the controller has answered once
  	ledShown   *openwrt.LEDState // what the LEDs show now
@@ -167,7 +273,7 @@ index 48a25e6..d88e2ec 100644
  		s := openwrt.LEDWhite
  		s.Blink = openwrt.Flash
  		return s
-@@ -1540,6 +1580,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1540,6 +1604,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  
@@ -181,12 +287,421 @@ index 48a25e6..d88e2ec 100644
  // ledIdle: -led-idle; ledRainbow: the running idle effect.
  var (
  	ledIdle    string
+diff --git a/cmd/uow/seek.go b/cmd/uow/seek.go
+new file mode 100644
+index 0000000..f0d7074
+--- /dev/null
++++ b/cmd/uow/seek.go
+@@ -0,0 +1,210 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"context"
++	"log"
++	"net"
++	"net/url"
++	"os"
++	"strings"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/device"
++	"github.com/antoniocosta/unifi-openwrt/internal/find"
++	"github.com/antoniocosta/unifi-openwrt/internal/inform"
++)
++
++// Seeking (-url auto): nobody gives the AP the controller's address. Until it
++// is adopted it informs to every controller it finds, in turn, so that each
++// lists it as pending. Once adopted it stays with that controller, and looks
++// for it, and no other, when it has been silent for a while: it may have got
++// another address.
++const (
++	option43File = "/tmp/unifi-option43" // written by the DHCP client's hook
++	seekSoon     = 10 * time.Second      // nothing found: again after this, then twice as long, ...
++	seekSlow     = 5 * time.Minute       // ... up to this
++	seekFound    = 10 * time.Minute      // something found, but nobody adopts
++	seekRare     = time.Hour
++	seekSilent   = 3 * time.Minute // no answer from the controller that adopted the AP
++)
++
++type turn struct {
++	url string
++	gcm bool // the cipher this one accepts
++}
++
++type seekResult struct {
++	own   string // the address it was searched from
++	found []find.Controller
++	id    string // the present controller's, when that was asked
++	asked string
++}
++
++type seeker struct {
++	lan    func() (net.IP, *net.IPNet)
++	search func(ctx context.Context, own *net.IPNet, hints []string, id string) []find.Controller
++	probe  func(ctx context.Context, ip string, timeout time.Duration) (find.Controller, bool)
++	now    func() time.Time
++
++	results chan seekResult
++	busy    bool
++	due     time.Time // the next search
++	pause   time.Duration
++	from    string // the address of the last search
++	turns   []turn
++	at      int
++	answer  time.Time // the last good one
++	known   string    // the URL whose controller's id was asked
++	said    string
++}
++
++func newSeeker(lan func() (net.IP, *net.IPNet)) *seeker {
++	return &seeker{lan: lan, search: find.Search, probe: find.Probe, now: time.Now, results: make(chan seekResult, 1), answer: time.Now()}
++}
++
++// before each inform: whose turn it is, and whether to search.
++func (k *seeker) before(x *device.Session) {
++	if k == nil {
++		return
++	}
++	if !x.S.Adopted && len(k.turns) > 1 {
++		k.at = (k.at + 1) % len(k.turns)
++		x.S.InformURL, x.S.GCM = k.turns[k.at].url, k.turns[k.at].gcm
++	}
++	if k.busy {
++		return
++	}
++	ip, n := k.lan()
++	if ip == nil || n == nil {
++		return // no address yet
++	}
++	own := &net.IPNet{IP: ip, Mask: n.Mask}
++	if own.String() != k.from { // a new address: maybe another network
++		k.due, k.pause = time.Time{}, 0
++	}
++	id := ""
++	switch {
++	case k.now().Before(k.due):
++		return
++	case x.S.Adopted && (x.S.ControllerID == "" || k.now().Sub(k.answer) < seekSilent):
++		return
++	case x.S.Adopted:
++		id = x.S.ControllerID
++	}
++	if own.String() != k.from {
++		log.Printf("SEARCH: looking for the UniFi controller in %s", &net.IPNet{IP: ip.Mask(n.Mask), Mask: n.Mask})
++	}
++	k.busy, k.from = true, own.String()
++	hints := []string(nil)
++	if b, err := os.ReadFile(option43File); err == nil {
++		hints = find.Option43(string(b))
++	}
++	go func() {
++		k.results <- seekResult{own: own.String(), found: k.search(context.Background(), own, hints, id)}
++	}()
++}
++
++// after each inform: remember a good answer, and who gave it.
++func (k *seeker) after(x *device.Session, ok bool) {
++	if k == nil {
++		return
++	}
++	if !x.S.Adopted && len(k.turns) > 0 && k.turns[k.at].url == x.S.InformURL {
++		k.turns[k.at].gcm = x.S.GCM
++	}
++	if !ok {
++		return
++	}
++	k.answer = k.now()
++	if x.S.Adopted {
++		k.due, k.pause = time.Time{}, 0 // the next silence starts from the beginning
++	}
++	if !x.S.Adopted || k.busy || k.known == x.S.InformURL {
++		return
++	}
++	k.known = x.S.InformURL
++	u, err := url.Parse(x.S.InformURL)
++	if err != nil || u.Port() != find.Port {
++		return
++	}
++	ip, err := inform.InformIP(x.S.InformURL)
++	if err != nil {
++		return
++	}
++	k.busy = true
++	asked := x.S.InformURL
++	go func() {
++		c, _ := k.probe(context.Background(), ip, 5*time.Second)
++		k.results <- seekResult{id: c.ID, asked: asked}
++	}()
++}
++
++// take handles a result; changed says that the state is to be saved.
++func (k *seeker) take(x *device.Session, r seekResult) (changed bool) {
++	k.busy = false
++	if r.asked != "" {
++		if !x.S.Adopted || r.id == "" || r.asked != x.S.InformURL || r.id == x.S.ControllerID {
++			return false
++		}
++		x.S.ControllerID = r.id
++		return true
++	}
++	if x.S.Adopted { // adopted meanwhile, or looking for the one that did
++		k.pause = min(max(2*k.pause, seekSoon), seekSlow)
++		k.due = k.now().Add(k.pause)
++		for _, c := range r.found {
++			if c.ID != "" && c.ID == x.S.ControllerID && c.URL() != x.S.InformURL {
++				k.say("SEARCH: the controller moved from " + x.S.InformURL + " to " + c.URL())
++				x.S.InformURL, k.known = c.URL(), c.URL()
++				return true
++			}
++		}
++		return false
++	}
++	if len(r.found) == 0 {
++		k.pause = min(max(2*k.pause, seekSoon), seekSlow)
++		k.due = k.now().Add(k.pause)
++		k.say("SEARCH: no UniFi controller found from " + r.own + "; it goes on. Or type: unifi <address>")
++		return false
++	}
++	k.pause = min(max(2*k.pause, seekFound), seekRare)
++	k.due = k.now().Add(k.pause)
++	old := map[string]bool{}
++	for _, t := range k.turns {
++		old[t.url] = t.gcm
++	}
++	k.turns, k.at = nil, 0
++	var names []string
++	for _, c := range r.found {
++		k.turns, names = append(k.turns, turn{url: c.URL(), gcm: old[c.URL()]}), append(names, c.IP)
++	}
++	k.say("SEARCH: found " + strings.Join(names, ", ") + ": press Adopt in UniFi")
++	if x.S.InformURL == k.turns[0].url {
++		return false
++	}
++	x.S.InformURL, x.S.GCM = k.turns[0].url, k.turns[0].gcm
++	return true
++}
++
++// failing: the controller it informed to does not answer: search again soon.
++func (k *seeker) failing(x *device.Session, errs int) {
++	if k != nil && !x.S.Adopted && errs == 3 && k.now().Add(seekSoon).Before(k.due) {
++		k.due, k.pause = time.Time{}, 0
++	}
++}
++
++func (k *seeker) done() <-chan seekResult {
++	if k == nil {
++		return nil
++	}
++	return k.results
++}
++
++func (k *seeker) say(s string) {
++	if s != k.said {
++		log.Print(s)
++		k.said = s
++	}
++}
+diff --git a/cmd/uow/seek_test.go b/cmd/uow/seek_test.go
+new file mode 100644
+index 0000000..32572b1
+--- /dev/null
++++ b/cmd/uow/seek_test.go
+@@ -0,0 +1,187 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"context"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/device"
++	"github.com/antoniocosta/unifi-openwrt/internal/find"
++)
++
++type seekWorld struct {
++	t     *testing.T
++	k     *seeker
++	x     *device.Session
++	clock time.Time
++	ip    string
++	net   map[string][]find.Controller // by the address the AP searches from
++	asked int
++}
++
++func newSeekWorld(t *testing.T, ip string) *seekWorld {
++	w := &seekWorld{t: t, clock: time.Unix(1e9, 0), ip: ip, net: map[string][]find.Controller{}, x: &device.Session{S: device.NewState("")}}
++	w.k = newSeeker(func() (net.IP, *net.IPNet) {
++		if w.ip == "" {
++			return nil, nil
++		}
++		ip, n, err := net.ParseCIDR(w.ip)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return ip, n
++	})
++	w.k.now = func() time.Time { return w.clock }
++	w.k.answer = w.clock
++	w.k.search = func(_ context.Context, own *net.IPNet, _ []string, id string) (out []find.Controller) {
++		w.asked++
++		for _, c := range w.net[own.String()] {
++			if id == "" || c.ID == id {
++				out = append(out, c)
++			}
++		}
++		return
++	}
++	w.k.probe = func(_ context.Context, ip string, _ time.Duration) (find.Controller, bool) {
++		for _, cs := range w.net {
++			for _, c := range cs {
++				if c.IP == ip {
++					return c, true
++				}
++			}
++		}
++		return find.Controller{}, false
++	}
++	return w
++}
++
++// round is one turn of the main loop: where it informs to (or ""), with the answer ok.
++func (w *seekWorld) round(ok bool) string {
++	w.k.before(w.x)
++	u := w.x.S.InformURL
++	w.k.after(w.x, ok && u != "")
++	if w.k.busy {
++		w.k.take(w.x, <-w.k.done())
++	}
++	w.clock = w.clock.Add(10 * time.Second)
++	return u
++}
++
++func (w *seekWorld) want(got, want string) {
++	w.t.Helper()
++	if got != want {
++		w.t.Fatalf("informs to %q, want %q", got, want)
++	}
++}
++
++func inf(ip string) string { return find.Controller{IP: ip}.URL() }
++
++func TestSeekFindsAndAdopts(t *testing.T) {
++	w := newSeekWorld(t, "")
++	w.want(w.round(true), "")
++	if w.asked != 0 {
++		t.Fatal("searched without an address")
++	}
++	// the example of a home network: AP .2, controller .200, which starts later
++	w.ip = "192.168.1.2/24"
++	w.want(w.round(true), "")
++	w.net["192.168.1.2/24"] = []find.Controller{{IP: "192.168.1.200", ID: "a"}}
++	for i := 0; w.x.S.InformURL == "" && i < 5; i++ {
++		w.round(true)
++	}
++	w.want(w.round(true), inf("192.168.1.200"))
++	n := w.asked
++	for range 20 {
++		w.want(w.round(true), inf("192.168.1.200"))
++	}
++	if w.asked != n {
++		t.Fatalf("searched %d times more while a controller answers", w.asked-n)
++	}
++	// adopted: learns who it is, and stays, also when another one appears
++	w.x.S.Adopted, w.x.S.GCM = true, true
++	w.round(true)
++	if w.x.S.ControllerID != "a" {
++		t.Fatalf("controller id %q", w.x.S.ControllerID)
++	}
++	w.net["192.168.1.2/24"] = []find.Controller{{IP: "192.168.1.9", ID: "b"}}
++	for range 60 { // ten minutes of silence
++		w.want(w.round(false), inf("192.168.1.200"))
++	}
++	if n := w.asked - n; n < 2 || n > 12 {
++		t.Fatalf("searched %d times in ten minutes of silence", n)
++	}
++	// it comes back at another address
++	w.net["192.168.1.2/24"] = append(w.net["192.168.1.2/24"], find.Controller{IP: "192.168.1.77", ID: "a"})
++	for range 35 {
++		w.round(w.x.S.InformURL == inf("192.168.1.77"))
++	}
++	w.want(w.round(true), inf("192.168.1.77"))
++	if !w.x.S.GCM || !w.x.S.Adopted {
++		t.Fatal("the adoption was lost")
++	}
++}
++
++func TestSeekTurns(t *testing.T) {
++	w := newSeekWorld(t, "10.1.1.51/22")
++	w.net["10.1.1.51/22"] = []find.Controller{{IP: "10.1.1.9", ID: "old"}, {IP: "10.1.2.219", ID: "new"}}
++	w.round(true)
++	got := map[string]int{}
++	for range 10 {
++		w.k.before(w.x)
++		u := w.x.S.InformURL
++		got[u]++
++		// each keeps the cipher that it accepts
++		if want := u == inf("10.1.2.219"); got[u] > 1 && w.x.S.GCM != want {
++			t.Fatalf("%s: GCM %v", u, w.x.S.GCM)
++		}
++		w.x.S.GCM = u == inf("10.1.2.219")
++		w.k.after(w.x, true)
++	}
++	if got[inf("10.1.1.9")] != 5 || got[inf("10.1.2.219")] != 5 {
++		t.Fatalf("turns: %v", got)
++	}
++	// adopted by one of them: no more turns
++	w.round(true)
++	at := w.x.S.InformURL
++	w.x.S.Adopted = true
++	for range 5 {
++		w.want(w.round(true), at)
++	}
++}
++
++// Moved to another network before it was adopted: search there at once.
++func TestSeekNewNetwork(t *testing.T) {
++	w := newSeekWorld(t, "192.168.1.20/24")
++	w.net["10.0.0.5/24"] = []find.Controller{{IP: "10.0.0.2", ID: "a"}}
++	for range 100 {
++		w.round(false)
++	}
++	if w.asked > 12 {
++		t.Fatalf("searched %d times in 1000 s", w.asked)
++	}
++	w.ip = "10.0.0.5/24"
++	w.round(true)
++	w.want(w.round(true), inf("10.0.0.2"))
++	// removed in UniFi: pending there again, and free for another
++	w.x.S.Adopted = true
++	w.round(true)
++	w.x.S.Adopted, w.x.S.ControllerID = false, ""
++	w.want(w.round(true), inf("10.0.0.2"))
++	// it does not answer: search without waiting for the next time
++	w.net["10.0.0.5/24"] = []find.Controller{{IP: "10.0.0.3", ID: "b"}}
++	for errs := 1; errs <= 4; errs++ {
++		w.round(false)
++		w.k.failing(w.x, errs)
++	}
++	w.want(w.round(true), inf("10.0.0.3"))
++	var none *seeker // -url with an address
++	none.before(w.x)
++	none.after(w.x, true)
++	none.failing(w.x, 3)
++	if none.done() != nil {
++		t.Fatal("a seeker that is off")
++	}
++}
 diff --git a/internal/device/configured_test.go b/internal/device/configured_test.go
 new file mode 100644
-index 0000000..43bf058
+index 0000000..ef187ca
 --- /dev/null
 +++ b/internal/device/configured_test.go
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,33 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package device
@@ -207,6 +722,11 @@ index 0000000..43bf058
 +		{"state of an earlier version, not adopted", State{InformURL: old}, set, set, true},
 +		{"state of an earlier version, adopted", State{InformURL: given, Adopted: true}, old, given, true},
 +		{"the controller moved it, settings as before", State{InformURL: given, ConfigURL: old, Adopted: true}, old, given, false},
++		{"to be found, first start", State{}, Auto, "", true},
++		{"found", State{InformURL: set, ConfigURL: Auto}, Auto, set, false},
++		{"from an address to searching", State{InformURL: old, ConfigURL: old}, Auto, "", true},
++		{"the same when adopted", State{InformURL: given, ConfigURL: old, Adopted: true, Key: "k"}, Auto, given, true},
++		{"from searching to an address", State{InformURL: given, ConfigURL: Auto, Adopted: true, Key: "k"}, set, set, true},
 +		{"adopted, then changed in the settings", State{InformURL: given, ConfigURL: old, Adopted: true, Key: "k"}, set, set, true},
 +	} {
 +		key := c.s.Key
@@ -216,16 +736,22 @@ index 0000000..43bf058
 +	}
 +}
 diff --git a/internal/device/session.go b/internal/device/session.go
-index 9917543..c570931 100644
+index 9917543..0844440 100644
 --- a/internal/device/session.go
 +++ b/internal/device/session.go
-@@ -46,6 +46,22 @@ type State struct {
+@@ -46,6 +46,32 @@ type State struct {
  	// InformAddr: the controller's IPv4 per inform host name, learned when
  	// the inform URL moved to that name; used while the AP cannot resolve it.
  	InformAddr map[string]string `json:"inform_addr,omitempty"`
 +	// ConfigURL: the inform URL of the settings (-url) when it was last taken over.
 +	ConfigURL string `json:"config_url,omitempty"`
++	// ControllerID: the uuid of the controller that adopted the AP, to know it
++	// again at another address (Auto).
++	ControllerID string `json:"controller_id,omitempty"`
 +}
++
++// Auto as the inform URL of the settings: the AP looks for the controller.
++const Auto = "auto"
 +
 +// Configured takes over the inform URL of the settings when it was changed
 +// there since the last start; otherwise the one the controller gave stays. The
@@ -234,7 +760,11 @@ index 9917543..c570931 100644
 +	if s.ConfigURL == url {
 +		return false
 +	}
-+	if s.ConfigURL != "" || !s.Adopted {
++	switch {
++	case url == Auto && !s.Adopted:
++		s.InformURL = ""
++	case url == Auto: // stays with the controller that adopted it
++	case s.ConfigURL != "" || !s.Adopted:
 +		s.InformURL = url
 +	}
 +	s.ConfigURL = url
@@ -242,7 +772,7 @@ index 9917543..c570931 100644
  }
  
  func NewState(informURL string) State {
-@@ -481,6 +497,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
+@@ -481,6 +507,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
  	}
  	x.Boot = now
  	o.Immediate = true
@@ -250,6 +780,381 @@ index 9917543..c570931 100644
  }
  
  func (x *Session) setdefault(o *Outcome) {
+@@ -489,6 +516,7 @@ func (x *Session) setdefault(o *Outcome) {
+ 	x.S.Adopted = false
+ 	x.S.CfgVersion = "0"
+ 	x.S.MgmtCfg = ""
++	x.S.ControllerID = ""
+ 	o.Changed = true
+ 	o.Immediate = true
+ 	o.Reset = true
+diff --git a/internal/find/find.go b/internal/find/find.go
+new file mode 100644
+index 0000000..9cbebf0
+--- /dev/null
++++ b/internal/find/find.go
+@@ -0,0 +1,201 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package find looks for UniFi controllers, so that nobody has to tell the
++// AP an address. First the places where a network names its controller, as a
++// UniFi device does: DHCP option 43 and the DNS name "unifi". Then every
++// address of the AP's own network, which follows from the address and the
++// mask it has at that moment, the nearest first.
++package find
++
++import (
++	"context"
++	"encoding/binary"
++	"encoding/hex"
++	"encoding/json"
++	"io"
++	"net"
++	"net/http"
++	"slices"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++)
++
++const (
++	workers = 96              // connections at a time; an address without a host costs a second
++	ring    = 1024            // addresses per step; a step with a controller in it is the last
++	quick   = time.Second     // for an address that may not exist
++	patient = 3 * time.Second // for one that was named
++)
++
++// Port is where a controller takes informs and says what it is.
++var Port = "8080"
++
++// Controller is a UniFi controller that answered.
++type Controller struct {
++	IP string
++	ID string // its uuid: tells whether it is the same one at another address
++}
++
++func (c Controller) URL() string { return "http://" + net.JoinHostPort(c.IP, Port) + "/inform" }
++
++var client = &http.Client{
++	Transport:     &http.Transport{DisableKeepAlives: true},
++	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
++}
++
++// Probe asks ip whether it is a controller (its /status page). Whatever else
++// listens there is not one.
++func Probe(ctx context.Context, ip string, timeout time.Duration) (Controller, bool) {
++	ctx, cancel := context.WithTimeout(ctx, timeout)
++	defer cancel()
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(ip, Port)+"/status", nil)
++	if err != nil {
++		return Controller{}, false
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return Controller{}, false
++	}
++	defer resp.Body.Close()
++	var s struct {
++		Meta struct {
++			RC      string `json:"rc"`
++			UUID    string `json:"uuid"`
++			Version string `json:"server_version"`
++		} `json:"meta"`
++	}
++	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&s) != nil || s.Meta.RC != "ok" || s.Meta.UUID+s.Meta.Version == "" {
++		return Controller{}, false
++	}
++	return Controller{IP: ip, ID: s.Meta.UUID}, true
++}
++
++// Option43 reads the controllers' addresses from UniFi's DHCP option 43
++// (hex, as udhcpc gives it): 01, the length, 4 bytes per address.
++func Option43(s string) []string {
++	b, err := hex.DecodeString(strings.TrimSpace(s))
++	if err != nil {
++		return nil
++	}
++	for len(b) >= 2 && len(b) >= 2+int(b[1]) {
++		v := b[2 : 2+int(b[1])]
++		if b[0] == 1 && len(v) >= 4 && len(v)%4 == 0 {
++			var out []string
++			for ; len(v) > 0; v = v[4:] {
++				out = append(out, net.IP(v[:4]).String())
++			}
++			return out
++		}
++		b = b[2+len(v):]
++	}
++	return nil
++}
++
++// Hosts gives the addresses of own's network without own itself, the nearest
++// first: at most the /16 around it.
++func Hosts(own *net.IPNet) []string {
++	if own == nil {
++		return nil
++	}
++	ip4 := own.IP.To4()
++	ones, bits := own.Mask.Size()
++	if ip4 == nil || bits != 32 || ones > 30 || ones == 0 {
++		return nil // no network, or one of two addresses at most
++	}
++	ones = max(ones, 16)
++	me := binary.BigEndian.Uint32(ip4)
++	size := uint32(1) << (32 - ones)
++	first := me &^ (size - 1)
++	list := make([]uint32, 0, size)
++	for n := uint32(1); n < size-1; n++ {
++		if first+n != me {
++			list = append(list, first+n)
++		}
++	}
++	// by block of 256, then in the block: people put things next to each other
++	far := func(a uint32) uint32 {
++		x, y := a>>8, me>>8
++		if x > y {
++			return x - y
++		}
++		return y - x
++	}
++	sort.SliceStable(list, func(i, j int) bool { return far(list[i]) < far(list[j]) })
++	out := make([]string, len(list))
++	for i, a := range list {
++		out[i] = net.IP(binary.BigEndian.AppendUint32(nil, a)).String()
++	}
++	return out
++}
++
++// Search gives the controllers it finds, or with an id only that one. A
++// controller that the network names (hints, then the DNS name "unifi") is the
++// one that is meant: then the network is not searched.
++func Search(ctx context.Context, own *net.IPNet, hints []string, id string) []Controller {
++	for _, h := range append(hints, lookup(ctx)...) {
++		if c, ok := Probe(ctx, h, patient); ok && (id == "" || c.ID == id) {
++			return []Controller{c}
++		}
++	}
++	for hosts := Hosts(own); len(hosts) > 0 && ctx.Err() == nil; {
++		n := min(ring, len(hosts))
++		found := sweep(ctx, hosts[:n])
++		if id != "" {
++			found = slices.DeleteFunc(found, func(c Controller) bool { return c.ID != id })
++		}
++		if len(found) > 0 {
++			return found
++		}
++		hosts = hosts[n:]
++	}
++	return nil
++}
++
++var lookup = func(ctx context.Context) []string {
++	ctx, cancel := context.WithTimeout(ctx, patient)
++	defer cancel()
++	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", "unifi")
++	if err != nil {
++		return nil
++	}
++	var out []string
++	for _, ip := range ips {
++		out = append(out, ip.String())
++	}
++	return out
++}
++
++// sweep asks all hosts, and gives those that are controllers in hosts' order.
++func sweep(ctx context.Context, hosts []string) []Controller {
++	got := make([]Controller, len(hosts))
++	next := make(chan int)
++	var wg sync.WaitGroup
++	for range min(workers, len(hosts)) {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := range next {
++				if c, ok := Probe(ctx, hosts[i], quick); ok {
++					got[i] = c
++				}
++			}
++		}()
++	}
++	for i := range hosts {
++		next <- i
++	}
++	close(next)
++	wg.Wait()
++	var out []Controller
++	seen := map[string]bool{}
++	for _, c := range got {
++		if c.IP == "" || c.ID != "" && seen[c.ID] { // one controller with two addresses
++			continue
++		}
++		seen[c.ID] = true
++		out = append(out, c)
++	}
++	return out
++}
+diff --git a/internal/find/find_test.go b/internal/find/find_test.go
+new file mode 100644
+index 0000000..8a67a91
+--- /dev/null
++++ b/internal/find/find_test.go
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package find
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/http"
++	"reflect"
++	"testing"
++	"time"
++)
++
++func cidr(s string) *net.IPNet {
++	ip, n, err := net.ParseCIDR(s)
++	if err != nil {
++		panic(err)
++	}
++	n.IP = ip
++	return n
++}
++
++// The network to search follows from the address and the mask alone.
++func TestHosts(t *testing.T) {
++	for _, c := range []struct {
++		own           string
++		n             int
++		first, within string
++		outside       string
++	}{
++		{"192.168.1.2/24", 253, "192.168.1.1", "192.168.1.200", "192.168.2.1"},
++		{"10.1.1.51/22", 1021, "10.1.1.0", "10.1.2.219", "10.1.4.1"},
++		{"172.16.5.9/28", 13, "172.16.5.1", "172.16.5.14", "172.16.5.15"},
++		{"10.200.3.4/8", 65533, "10.200.3.0", "10.200.255.254", "10.201.0.1"},
++		{"192.168.1.5/31", 0, "", "", "192.168.1.4"},
++		{"192.168.1.5/32", 0, "", "", "192.168.1.5"},
++	} {
++		got := Hosts(cidr(c.own))
++		if len(got) != c.n || c.n > 0 && got[0] != c.first {
++			t.Errorf("%s: %d addresses from %v", c.own, len(got), got[:min(1, len(got))])
++		}
++		has := map[string]bool{}
++		for _, h := range got {
++			has[h] = true
++		}
++		own, _, _ := net.ParseCIDR(c.own)
++		if c.n > 0 && !has[c.within] || has[c.outside] || has[own.String()] {
++			t.Errorf("%s: %s %v, %s %v, itself %v", c.own, c.within, has[c.within], c.outside, has[c.outside], has[own.String()])
++		}
++	}
++	if Hosts(nil) != nil {
++		t.Error("addresses without a network")
++	}
++}
++
++func TestOption43(t *testing.T) {
++	for in, want := range map[string][]string{
++		"0104c0a801c8":             {"192.168.1.200"},
++		"0104C0A801C8\n":           {"192.168.1.200"},
++		"0108c0a801c80a0102db":     {"192.168.1.200", "10.1.2.219"},
++		"0201aa0104c0a801c8":       {"192.168.1.200"},
++		"f104c0a801c8":             nil, // another maker's
++		"0104c0a801":               nil,
++		"0103c0a801":               nil,
++		"687474703a2f2f312e322e33": nil,
++		"":                         nil,
++		"zz":                       nil,
++	} {
++		if got := Option43(in); !reflect.DeepEqual(got, want) {
++			t.Errorf("%q: %v, want %v", in, got, want)
++		}
++	}
++}
++
++// serve puts a page on /status of each address, all on one port.
++func serve(t *testing.T, pages map[string]string) {
++	port := "0"
++	for ip, page := range pages {
++		l, err := net.Listen("tcp", net.JoinHostPort(ip, port))
++		if err != nil {
++			t.Fatal(err)
++		}
++		_, port, _ = net.SplitHostPort(l.Addr().String())
++		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if r.URL.Path == "/status" {
++				fmt.Fprint(w, page)
++			}
++		})}
++		go srv.Serve(l)
++		t.Cleanup(func() { srv.Close() })
++	}
++	old := Port
++	Port = port
++	t.Cleanup(func() { Port = old })
++}
++
++const (
++	yes   = `{"meta":{"rc":"ok","up":true,"server_version":"10.6.111","uuid":"aaaa"}}`
++	other = `{"meta":{"rc":"ok","up":true,"server_version":"9.0.1","uuid":"bbbb"}}`
++)
++
++func TestSearch(t *testing.T) {
++	ctx := context.Background()
++	named := []string(nil)
++	oldLookup := lookup
++	lookup = func(context.Context) []string { return named }
++	defer func() { lookup = oldLookup }()
++	serve(t, map[string]string{
++		"127.0.1.1":   "<html>a printer</html>",
++		"127.0.1.7":   `{"meta":{"rc":"error"}}`,
++		"127.0.1.200": yes,
++		"127.0.1.201": yes, // the same controller's second address
++		"127.0.2.219": other,
++	})
++	ips := func(cs []Controller) (out []string) {
++		for _, c := range cs {
++			out = append(out, c.IP+" "+c.ID)
++		}
++		return
++	}
++	for _, c := range []struct {
++		name  string
++		own   string
++		hints []string
++		dns   []string
++		id    string
++		want  []string
++	}{
++		{"own /24", "127.0.1.2/24", nil, nil, "", []string{"127.0.1.200 aaaa"}},
++		{"another part of a /22", "127.0.3.51/22", nil, nil, "", []string{"127.0.2.219 bbbb", "127.0.1.200 aaaa"}},
++		{"not in this network", "127.0.9.2/24", nil, nil, "", nil},
++		{"option 43, in another network", "127.0.9.2/24", []string{"127.0.1.200"}, nil, "", []string{"127.0.1.200 aaaa"}},
++		{"DNS goes before searching", "127.0.1.2/24", nil, []string{"127.0.2.219"}, "", []string{"127.0.2.219 bbbb"}},
++		{"an old name leads nowhere", "127.0.1.2/24", []string{"127.0.1.1"}, []string{"127.0.1.9"}, "", []string{"127.0.1.200 aaaa"}},
++		{"only this one", "127.0.3.51/22", nil, []string{"127.0.2.219"}, "aaaa", []string{"127.0.1.200 aaaa"}},
++		{"only one that is gone", "127.0.1.2/24", nil, nil, "cccc", nil},
++	} {
++		named = c.dns
++		if got := ips(Search(ctx, cidr(c.own), c.hints, c.id)); !reflect.DeepEqual(got, c.want) {
++			t.Errorf("%s: %v, want %v", c.name, got, c.want)
++		}
++	}
++	named = nil
++	stop, cancel := context.WithCancel(ctx)
++	cancel()
++	began := time.Now()
++	if got := Search(stop, cidr("10.0.0.1/16"), nil, ""); got != nil || time.Since(began) > 5*time.Second {
++		t.Errorf("stopped: %v after %s", got, time.Since(began))
++	}
++	if u := (Controller{IP: "192.168.1.200"}).URL(); u != "http://192.168.1.200:"+Port+"/inform" {
++		t.Error(u)
++	}
++}
 diff --git a/internal/openwrt/collect.go b/internal/openwrt/collect.go
 index 98c1ee9..b0b0fce 100644
 --- a/internal/openwrt/collect.go
@@ -737,6 +1642,452 @@ index eb76fdd..e46eeaa 100644
  	for _, d := range translate.GuestPolicy(cfg).Devnames {
  		info.GuestVAP[d] = true
  	}
+diff --git a/internal/openwrt/users.go b/internal/openwrt/users.go
+index 0123f3e..3ba457b 100644
+--- a/internal/openwrt/users.go
++++ b/internal/openwrt/users.go
+@@ -13,12 +13,16 @@ import (
+ // device logins. stdin: one "name:hash" per line. It only touches the users
+ // it added itself (listed in /etc/unifi-openwrt/users); an existing account
+ // it does not manage is never changed. Logins are uid 0 (UniFi's device
+-// login is an admin login), shell /bin/ash.
++// login is an admin login), shell /bin/ash. An AP that finds its controller by
++// itself is adopted without anybody signing in to it, so without anybody
++// setting a password: as long as root has none, it gets that of the first
++// login.
+ const usersScript = `set -e
+ M=/etc/unifi-openwrt/users; mkdir -p /etc/unifi-openwrt; touch $M; chmod 600 $M
+-want=" "
++want=" "; first=
+ while IFS=: read -r n h; do
+   [ -n "$n" ] || continue
++  first=${first:-$h}
+   want="$want$n "
+   if grep -q "^$n:" /etc/passwd && ! grep -qx "$n" $M; then echo "skip $n: existing account"; continue; fi
+   grep -q "^$n:" /etc/passwd || echo "$n:x:0:0:UniFi device admin:/root:/bin/ash" >> /etc/passwd
+@@ -38,6 +42,11 @@ for n in $(cat $M); do
+   grep -vx "$n" $M > $M.uow || true; mv $M.uow $M
+   echo "removed $n"
+ done
++if [ -n "$first" ] && grep -q "^root::" /etc/shadow; then
++  { echo "root:$first:$(grep "^root::" /etc/shadow | head -n 1 | cut -d: -f3-)"; grep -v "^root:" /etc/shadow; } > /etc/shadow.uow
++  chmod 600 /etc/shadow.uow; mv /etc/shadow.uow /etc/shadow
++  echo "set the password of root, which had none"
++fi
+ echo done`
+ 
+ // SyncUsers makes the AP's extra admin logins match users. It returns what
+diff --git a/internal/openwrt/users_test.go b/internal/openwrt/users_test.go
+new file mode 100644
+index 0000000..2be1579
+--- /dev/null
++++ b/internal/openwrt/users_test.go
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++// The script on a pretend /etc.
++func TestUsersScript(t *testing.T) {
++	d := t.TempDir()
++	shadow := filepath.Join(d, "etc/shadow")
++	put := func(name, text string) {
++		os.MkdirAll(filepath.Dir(filepath.Join(d, name)), 0o755)
++		if err := os.WriteFile(filepath.Join(d, name), []byte(text), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	run := func(in string) string {
++		c := exec.Command("sh", "-c", strings.ReplaceAll(usersScript, "/etc/", d+"/etc/"))
++		c.Stdin = strings.NewReader(in)
++		out, err := c.CombinedOutput()
++		if err != nil {
++			t.Fatalf("%v: %s", err, out)
++		}
++		return string(out)
++	}
++	line := func(name string) string {
++		b, _ := os.ReadFile(shadow)
++		for _, l := range strings.Split(string(b), "\n") {
++			if strings.HasPrefix(l, name+":") {
++				return l
++			}
++		}
++		return ""
++	}
++	const h = "$6$abc/.$x/y&z.1"
++	put("etc/passwd", "root:x:0:0:root:/root:/bin/ash\ndaemon:*:1:1:daemon:/var:/bin/false\n")
++	put("etc/shadow", "root:::0:99999:7:::\ndaemon:*:0:0:99999:7:::\n")
++	if run(""); line("root") != "root:::0:99999:7:::" {
++		t.Fatalf("without a login from UniFi: %s", line("root"))
++	}
++	if out := run("admin:" + h + "\n"); !strings.Contains(out, "set admin") || !strings.Contains(out, "root") || strings.Contains(out, h) {
++		t.Fatal(out)
++	}
++	if line("root") != "root:"+h+"::0:99999:7:::" || !strings.HasPrefix(line("admin"), "admin:"+h+":") || line("daemon") != "daemon:*:0:0:99999:7:::" {
++		t.Fatalf("%s | %s | %s", line("root"), line("admin"), line("daemon"))
++	}
++	// its owner's password stays, whatever UniFi says later
++	put("etc/shadow", strings.Replace("root:$1$own$pw:1:0:99999:7:::\nadmin:"+h+":1:0:99999:7:::\n", "\r", "", 1))
++	if run("admin:$6$new\n"); line("root") != "root:$1$own$pw:1:0:99999:7:::" || !strings.HasPrefix(line("admin"), "admin:$6$new:") {
++		t.Fatalf("%s | %s", line("root"), line("admin"))
++	}
++}
+diff --git a/internal/tplink/tplink.go b/internal/tplink/tplink.go
+new file mode 100644
+index 0000000..d978bfe
+--- /dev/null
++++ b/internal/tplink/tplink.go
+@@ -0,0 +1,201 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package tplink reads TP-Link's own firmware files for the EAP series (the
++// "safeloader" format) and makes of them what OpenWrt's sysupgrade can write,
++// so that an access point can go back to TP-Link's firmware.
++//
++// A file: its length (4 bytes, without the signature at the end), an MD5 sum
++// over a salt and all that follows, 4 KB of header, and the payload, which
++// begins with a list "fwup-ptn <name> base 0x<n> size 0x<n>". One of its parts
++// is the partition table as it goes to the flash. TP-Link's bootloader starts
++// the part os-image from a fixed address, and its kernel has a fixed layout of
++// its own, so that it does not matter whose partition table is in the flash.
++//
++// Newer files are encrypted as a whole. Only TP-Link's firmware can read them.
++package tplink
++
++import (
++	"bytes"
++	"crypto/md5"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"io"
++	"regexp"
++	"strconv"
++	"strings"
++)
++
++const (
++	preamble = 0x14
++	payload  = preamble + 0x1000
++	table    = 0x800
++)
++
++var salt = []byte{0x7a, 0x2b, 0x15, 0xed, 0x9b, 0x98, 0x59, 0x6d, 0xe5, 0x04, 0xab, 0x44, 0xac, 0x2a, 0x9f, 0x4e}
++
++var (
++	// ErrOther: not a firmware file of TP-Link.
++	ErrOther = errors.New("not a TP-Link firmware file")
++	// ErrEncrypted: a newer one, which only TP-Link's firmware can read.
++	ErrEncrypted = errors.New("this TP-Link file is encrypted")
++	// ErrDamaged: cut off or changed.
++	ErrDamaged = errors.New("this TP-Link file is damaged: download it again")
++)
++
++type part struct{ base, size int }
++
++// Image is a TP-Link firmware file that can be read.
++type Image struct {
++	Version  string   // e.g. "5.3.2 Build 20250627"; "" for one that is not TP-Link's (OpenWrt's installer)
++	Products []string // the support list, e.g. "EAP245(TP-Link|UN|AC1750-D):3.0"
++	data     []byte
++	parts    map[string]part // in data
++	flash    map[string]part // in the flash
++}
++
++var (
++	fileEntry  = regexp.MustCompile(`fwup-ptn (\S+) base 0x([0-9a-fA-F]+) size 0x([0-9a-fA-F]+)`)
++	flashEntry = regexp.MustCompile(`partition (\S+) base 0x([0-9a-fA-F]+) size 0x([0-9a-fA-F]+)`)
++)
++
++func entries(re *regexp.Regexp, b []byte, offset int) map[string]part {
++	if i := bytes.IndexByte(b, 0); i >= 0 {
++		b = b[:i]
++	}
++	out := map[string]part{}
++	for _, m := range re.FindAllSubmatch(b, 64) {
++		base, err1 := strconv.ParseUint(string(m[2]), 16, 31)
++		size, err2 := strconv.ParseUint(string(m[3]), 16, 31)
++		if err1 == nil && err2 == nil {
++			out[string(m[1])] = part{int(base) + offset, int(size)}
++		}
++	}
++	return out
++}
++
++func (m *Image) part(name string) []byte {
++	p, ok := m.parts[name]
++	if !ok || p.base < 0 || p.size < 0 || p.base+p.size > len(m.data) {
++		return nil
++	}
++	return m.data[p.base : p.base+p.size]
++}
++
++// Parse reads a file.
++func Parse(b []byte) (*Image, error) {
++	if len(b) < payload+table {
++		return nil, ErrOther
++	}
++	n := int(binary.BigEndian.Uint32(b))
++	if n < payload+table || n > 64<<20 {
++		return nil, ErrOther
++	}
++	if !bytes.HasPrefix(b[payload:], []byte("fwup-ptn ")) {
++		// the length is right, give or take a signature, and the rest is noise
++		if d := len(b) - n; d >= 0 && d <= 1024 && noise(b[4:]) {
++			return nil, ErrEncrypted
++		}
++		return nil, ErrOther
++	}
++	if len(b) < n {
++		return nil, ErrDamaged
++	}
++	h := md5.New()
++	h.Write(salt)
++	h.Write(b[preamble:n])
++	if !bytes.Equal(h.Sum(nil), b[4:preamble]) {
++		return nil, ErrDamaged
++	}
++	m := &Image{data: b[:n], parts: entries(fileEntry, b[payload:payload+table], payload)}
++	if t := m.part("partition-table"); len(t) > 4 {
++		m.flash = entries(flashEntry, t[4:], 0)
++	}
++	if v := m.part("soft-version"); len(v) >= 16 && (v[9]|v[10]|v[11]) != 0 {
++		m.Version = fmt.Sprintf("%d.%d.%d Build %02x%02x%02x%02x", v[9], v[10], v[11], v[12], v[13], v[14], v[15])
++	}
++	if s := m.part("support-list"); len(s) > 8 {
++		name := ""
++		for _, l := range strings.Split(strings.Trim(string(s[8:]), "\x00"), "\n") {
++			l = strings.TrimSpace(l)
++			if v, ok := strings.CutPrefix(l, "*"); ok && name != "" { // a further version of the same
++				m.Products = append(m.Products, name+":"+v)
++			} else if i := strings.LastIndex(l, "):"); i > 0 {
++				name = l[:i+1]
++				m.Products = append(m.Products, l)
++			}
++		}
++	}
++	return m, nil
++}
++
++// noise: encrypted or compressed data has every value about as often.
++func noise(b []byte) bool {
++	b = b[:min(len(b), 1<<16)]
++	var n [256]int
++	for _, c := range b {
++		n[c]++
++	}
++	want := len(b) / 256
++	for _, c := range n {
++		if c < want/2 || c > want*2 {
++			return false
++		}
++	}
++	return true
++}
++
++// For tells whether the file is for this product (e.g. "EAP245") and hardware
++// version (e.g. "3").
++func (m *Image) For(product, version string) bool {
++	for _, p := range m.Products {
++		i := strings.LastIndex(p, "):")
++		if i < 0 || !strings.HasPrefix(p, product+"(") {
++			continue
++		}
++		v, _, _ := strings.Cut(p[i+2:], " ") // regions follow
++		if v == version || strings.HasPrefix(v, version+".") {
++			return true
++		}
++	}
++	return false
++}
++
++// Convert writes the content of OpenWrt's partition "firmware", which is at
++// offset in the flash and size long: TP-Link's kernel and file system where
++// its bootloader and kernel expect them, and the rest empty. In that rest are
++// TP-Link's settings on some models, which begin with their defaults then
++// instead of with what OpenWrt has left there.
++func (m *Image) Convert(w io.Writer, offset, size int) error {
++	kernel, root := m.part("os-image"), m.part("file-system")
++	fk, ok1 := m.flash["os-image"]
++	fr, ok2 := m.flash["file-system"]
++	switch {
++	case !ok1 || !ok2 || len(kernel) < 1<<16 || len(root) < 1<<16:
++		return errors.New("this TP-Link file has no complete system in it")
++	case !bytes.HasPrefix(kernel, []byte("\x7fELF")):
++		return errors.New("the kernel in this TP-Link file has another form than this access point starts")
++	case !bytes.HasPrefix(root, []byte("hsqs")) && !bytes.HasPrefix(root, []byte("sqsh")):
++		return errors.New("the file system in this TP-Link file has another form than expected")
++	case fk.base != offset || fr.base < fk.base+len(kernel) || len(kernel) > fk.size || len(root) > fr.size || fr.base-offset+len(root) > size:
++		return errors.New("this TP-Link file is laid out for another access point")
++	}
++	empty := bytes.Repeat([]byte{0xff}, 1<<16)
++	at := 0
++	for _, x := range []struct {
++		data []byte
++		end  int
++	}{{kernel, fr.base - offset}, {root, size}} {
++		if _, err := w.Write(x.data); err != nil {
++			return err
++		}
++		for at += len(x.data); at < x.end; {
++			n, err := w.Write(empty[:min(len(empty), x.end-at)])
++			if err != nil {
++				return err
++			}
++			at += n
++		}
++	}
++	return nil
++}
+diff --git a/internal/tplink/tplink_test.go b/internal/tplink/tplink_test.go
+new file mode 100644
+index 0000000..b2a7a79
+--- /dev/null
++++ b/internal/tplink/tplink_test.go
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package tplink
++
++import (
++	"bytes"
++	"crypto/md5"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"io"
++	"math/rand"
++	"strings"
++	"testing"
++)
++
++const at, size = 0xc0000, 0xe40000
++
++type opts struct {
++	kernel, root string
++	support      string
++	osBase       int
++	version      [3]byte
++}
++
++func file(o opts) []byte {
++	pad := func(s string) string { return s + strings.Repeat("\x01", 1<<17) }
++	flash := fmt.Sprintf("\x00\x00\x00\x04partition fs-uboot base 0x40000 size 0x40000\npartition os-image base 0x%05x size 0x180000\n"+
++		"partition file-system base 0x240000 size 0xc00000\npartition user-config base 0xe40000 size 0x30000\n\x00", o.osBase)
++	soft := string(append([]byte{0, 0, 0, 16, 0, 0, 0, 0, 0xff}, o.version[0], o.version[1], o.version[2], 0x20, 0x25, 0x06, 0x27, 0, 0, 0, 1, 0, 0, 0, 1))
++	body, list := "", ""
++	for _, p := range [][2]string{{"partition-table", flash}, {"support-list", "\x00\x00\x00\x10\x00\x00\x00\x00" + o.support}, {"soft-version", soft},
++		{"os-image", pad(o.kernel)}, {"file-system", pad(o.root)}} {
++		list += fmt.Sprintf("fwup-ptn %s base 0x%05x size 0x%05x\t\r\n", p[0], table+len(body), len(p[1]))
++		body += p[1]
++	}
++	rest := append(make([]byte, 0x1000), list+strings.Repeat("\x00", table-len(list))+body...)
++	b := binary.BigEndian.AppendUint32(nil, uint32(preamble+len(rest)))
++	sum := md5.Sum(append(append([]byte{}, salt...), rest...))
++	return append(append(b, sum[:]...), rest...)
++}
++
++func good() opts {
++	return opts{"\x7fELFkernel", "hsqsroot", "SupportList:\r\nEAP245(TP-Link|UN|AC1750-D):3.0 EG,RU\r\nEAP265 HD(TP-Link|UN|AC1750-D):1.0\r\nEAP225(TP-Link|UN|AC1350-D):3.20\n*4.0 CA,EG\n", at, [3]byte{5, 3, 2}}
++}
++
++func TestConvert(t *testing.T) {
++	m, err := Parse(append(file(good()), make([]byte, 264)...)) // with a signature
++	if err != nil {
++		t.Fatal(err)
++	}
++	if m.Version != "5.3.2 Build 20250627" {
++		t.Error(m.Version)
++	}
++	for _, c := range []struct {
++		p, v string
++		want bool
++	}{{"EAP245", "3", true}, {"EAP245", "1", false}, {"EAP265", "1", false}, {"EAP225", "3", true}, {"EAP225", "4", true}, {"EAP225", "2", false}, {"EAP22", "3", false}} {
++		if m.For(c.p, c.v) != c.want {
++			t.Errorf("for %s v%s: %v", c.p, c.v, !c.want)
++		}
++	}
++	var buf bytes.Buffer
++	if err := m.Convert(&buf, at, size); err != nil {
++		t.Fatal(err)
++	}
++	out := buf.Bytes()
++	root := 0x240000 - at
++	if len(out) != size || !bytes.HasPrefix(out, []byte("\x7fELFkernel")) || !bytes.HasPrefix(out[root:], []byte("hsqsroot")) {
++		t.Fatal("wrong places")
++	}
++	if len(bytes.Trim(out[root+8+(1<<17):], "\xff")) != 0 || out[root-1] != 0xff {
++		t.Fatal("the rest is not empty")
++	}
++}
++
++func TestRefused(t *testing.T) {
++	random := make([]byte, 200000)
++	rand.New(rand.NewSource(1)).Read(random)
++	encrypted := append(binary.BigEndian.AppendUint32(nil, uint32(len(random)+4-264)), random...)
++	wrong := file(good())
++	wrong[len(wrong)-5] ^= 1
++	whole := file(good())
++	for name, c := range map[string]struct {
++		b    []byte
++		want error
++	}{
++		"encrypted": {encrypted, ErrEncrypted}, "random": {random, ErrOther}, "empty": {nil, ErrOther}, "text": {bytes.Repeat([]byte("hello "), 5000), ErrOther},
++		"zeros": {make([]byte, 100000), ErrOther}, "one bit": {wrong, ErrDamaged}, "cut off": {whole[:len(whole)-100], ErrDamaged},
++	} {
++		if _, err := Parse(c.b); !errors.Is(err, c.want) {
++			t.Errorf("%s: %v, want %v", name, err, c.want)
++		}
++	}
++	for name, change := range map[string]func(*opts){
++		"another kernel":  func(o *opts) { o.kernel = "\x27\x05\x19\x56" },
++		"another root":    func(o *opts) { o.root = "UBI#" },
++		"another address": func(o *opts) { o.osBase = 0x40000 },
++	} {
++		o := good()
++		change(&o)
++		m, err := Parse(file(o))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err := m.Convert(io.Discard, at, size); err == nil {
++			t.Errorf("%s: accepted", name)
++		}
++	}
++	m, _ := Parse(file(good()))
++	if err := m.Convert(io.Discard, at, 0x190000); err == nil {
++		t.Error("does not fit, and was accepted")
++	}
++	o := good()
++	o.version = [3]byte{}
++	if m, err := Parse(file(o)); err != nil || m.Version != "" {
++		t.Errorf("OpenWrt's installer: %v %v", m, err)
++	}
++	// nothing that someone uploads makes it stop
++	r := rand.New(rand.NewSource(2))
++	for range 3000 {
++		b := append([]byte{}, whole[:payload+table+600]...)
++		for range 1 + r.Intn(6) {
++			b[payload+r.Intn(len(b)-payload)] = byte(r.Intn(256))
++		}
++		binary.BigEndian.PutUint32(b, uint32(len(b)))
++		sum := md5.Sum(append(append([]byte{}, salt...), b[preamble:]...))
++		copy(b[4:], sum[:])
++		if m, err := Parse(b); err == nil {
++			m.For("EAP245", "3")
++			m.Convert(io.Discard, at, size)
++		}
++	}
++}
 diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
 new file mode 100644
 index 0000000..3873765
@@ -1171,6 +2522,1757 @@ index 793674f..899fec4 100644
  			if !hasOtherBV && !hasOtherBrLan && !want["network.uowbv"+id] {
  				r.Notes = append(r.Notes, fmt.Sprintf("vlan %s: bridge-vlan active but uplink port is not known: not set up", id))
  				continue
+diff --git a/internal/webui/crypt.go b/internal/webui/crypt.go
+new file mode 100644
+index 0000000..3238715
+--- /dev/null
++++ b/internal/webui/crypt.go
+@@ -0,0 +1,196 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"crypto/md5"
++	"crypto/rand"
++	"crypto/sha256"
++	"crypto/sha512"
++	"crypto/subtle"
++	"hash"
++	"strconv"
++	"strings"
++)
++
++// The password hashes of /etc/shadow: $1$ (MD5), $5$ (SHA-256) and $6$
++// (SHA-512), https://www.akkadia.org/drepper/SHA-crypt.txt.
++
++const itoa64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
++
++// matches tells whether pw belongs to the hash; never for an empty or a
++// locked one.
++func matches(pw, stored string) bool {
++	h := crypt(pw, stored)
++	return h != "" && subtle.ConstantTimeCompare([]byte(h), []byte(stored)) == 1
++}
++
++func newHash(pw string) string {
++	b := make([]byte, 16)
++	rand.Read(b)
++	for i := range b {
++		b[i] = itoa64[b[i]&63]
++	}
++	return crypt(pw, "$6$"+string(b)+"$")
++}
++
++func crypt(pw, setting string) string {
++	f := strings.Split(setting, "$")
++	if len(f) < 3 || f[0] != "" || len(pw) > 256 {
++		return ""
++	}
++	switch f[1] {
++	case "1":
++		return md5crypt(pw, f[2][:min(len(f[2]), 8)])
++	case "5", "6":
++		rounds, given := 5000, ""
++		if r, ok := strings.CutPrefix(f[2], "rounds="); ok {
++			n, err := strconv.Atoi(r)
++			if err != nil || n < 1000 || n > 200000 || len(f) < 4 { // more would keep the access point busy
++				return ""
++			}
++			rounds, given = n, f[2]+"$"
++			f = f[1:]
++			f[1] = setting[1:2]
++		}
++		salt := f[2][:min(len(f[2]), 16)]
++		return "$" + setting[1:2] + "$" + given + salt + "$" + shacrypt(pw, salt, setting[1:2] == "6", rounds)
++	}
++	return ""
++}
++
++func shacrypt(pw, salt string, long bool, rounds int) string {
++	mk, size := sha256.New, 32
++	if long {
++		mk, size = sha512.New, 64
++	}
++	sum := func(parts ...[]byte) []byte {
++		h := mk()
++		for _, p := range parts {
++			h.Write(p)
++		}
++		return h.Sum(nil)
++	}
++	fill := func(d []byte, n int) (out []byte) {
++		for ; n > size; n -= size {
++			out = append(out, d...)
++		}
++		return append(out, d[:n]...)
++	}
++	p, s := []byte(pw), []byte(salt)
++	b := sum(p, s, p)
++	a := mk()
++	a.Write(p)
++	a.Write(s)
++	a.Write(fill(b, len(p)))
++	for n := len(p); n > 0; n >>= 1 {
++		if n&1 != 0 {
++			a.Write(b)
++		} else {
++			a.Write(p)
++		}
++	}
++	d := a.Sum(nil)
++	repeat := func(x []byte, n int) []byte {
++		h := mk()
++		for range n {
++			h.Write(x)
++		}
++		return h.Sum(nil)
++	}
++	pp := fill(repeat(p, len(p)), len(p))
++	ss := fill(repeat(s, 16+int(d[0])), len(s))
++	h := mk()
++	for i := range rounds {
++		h.Reset()
++		if i&1 != 0 {
++			h.Write(pp)
++		} else {
++			h.Write(d)
++		}
++		if i%3 != 0 {
++			h.Write(ss)
++		}
++		if i%7 != 0 {
++			h.Write(pp)
++		}
++		if i&1 != 0 {
++			h.Write(d)
++		} else {
++			h.Write(pp)
++		}
++		d = h.Sum(d[:0])
++	}
++	var out strings.Builder
++	if long {
++		for i, x, y, z := 0, 0, 21, 42; i < 21; i++ {
++			b64(&out, d[x], d[y], d[z], 4)
++			x, y, z = y+1, z+1, x+1
++		}
++		b64(&out, 0, 0, d[63], 2)
++	} else {
++		for i, x, y, z := 0, 0, 10, 20; i < 10; i++ {
++			b64(&out, d[x], d[y], d[z], 4)
++			x, y, z = z+1, x+1, y+1
++		}
++		b64(&out, 0, d[31], d[30], 3)
++	}
++	return out.String()
++}
++
++func b64(out *strings.Builder, a, b, c byte, n int) {
++	v := uint(a)<<16 | uint(b)<<8 | uint(c)
++	for ; n > 0; n-- {
++		out.WriteByte(itoa64[v&63])
++		v >>= 6
++	}
++}
++
++func md5crypt(pw, salt string) string {
++	sum := func(parts ...string) string {
++		var h hash.Hash = md5.New()
++		for _, p := range parts {
++			h.Write([]byte(p))
++		}
++		return string(h.Sum(nil))
++	}
++	b := sum(pw, salt, pw)
++	in := pw + "$1$" + salt
++	for n := len(pw); n > 0; n -= 16 {
++		in += b[:min(n, 16)]
++	}
++	for n := len(pw); n > 0; n >>= 1 {
++		if n&1 != 0 {
++			in += "\x00"
++		} else {
++			in += pw[:1]
++		}
++	}
++	d := sum(in)
++	for i := range 1000 {
++		x := ""
++		if i&1 != 0 {
++			x = pw
++		} else {
++			x = d
++		}
++		if i%3 != 0 {
++			x += salt
++		}
++		if i%7 != 0 {
++			x += pw
++		}
++		if i&1 != 0 {
++			x += d
++		} else {
++			x += pw
++		}
++		d = sum(x)
++	}
++	var out strings.Builder
++	for _, t := range [][3]int{{0, 6, 12}, {1, 7, 13}, {2, 8, 14}, {3, 9, 15}, {4, 10, 5}} {
++		b64(&out, d[t[0]], d[t[1]], d[t[2]], 4)
++	}
++	b64(&out, 0, 0, d[11], 2)
++	return "$1$" + salt + "$" + out.String()
++}
+diff --git a/internal/webui/crypt_test.go b/internal/webui/crypt_test.go
+new file mode 100644
+index 0000000..3cdcae3
+--- /dev/null
++++ b/internal/webui/crypt_test.go
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"os/exec"
++	"strings"
++	"testing"
++)
++
++func TestCrypt(t *testing.T) {
++	// made with openssl passwd
++	for _, c := range [][2]string{
++		{"Hello world!", "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"},
++		{"Hello world!", "$5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5"},
++		{"Hello world!", "$5$rounds=10000$saltstringsaltst$3xv.VbSHBb41AL9AvLeujZkZRBAwqFMz2.opqey6IcA"},
++		{"Hello world!", "$1$Ab./12xy$gXp7O0DdRu4Am9TuBfy5k/"},
++	} {
++		if got := crypt(c[0], c[1]); got != c[1] {
++			t.Errorf("%s\n%s", got, c[1])
++		}
++	}
++	for _, h := range []string{"", "*", "!", "x", "$6$", "$7$a$b", "$6$rounds=99999999$a$b"} {
++		if matches("", h) || matches("admin", h) {
++			t.Errorf("%q lets in", h)
++		}
++	}
++	h := newHash("Secret 1é")
++	if !matches("Secret 1é", h) || matches("Secret 1e", h) || !strings.HasPrefix(h, "$6$") || h == newHash("Secret 1é") {
++		t.Error(h)
++	}
++	// against openssl, with passwords of every length that matters
++	if _, err := exec.LookPath("openssl"); err != nil {
++		t.Skip("no openssl")
++	}
++	for _, kind := range []string{"-1", "-5", "-6"} {
++		for n := 1; n < 70; n += 6 {
++			pw := strings.Repeat("aB3$ é", 12)[:n]
++			out, err := exec.Command("openssl", "passwd", kind, "-salt", "Ab./12xy", pw).Output()
++			if err != nil {
++				t.Fatal(err)
++			}
++			if want := strings.TrimSpace(string(out)); !matches(pw, want) || matches(pw+"x", want) {
++				t.Errorf("%s with %d bytes: %s, want %s", kind, n, crypt(pw, want), want)
++			}
++		}
++	}
++}
+diff --git a/internal/webui/index.html b/internal/webui/index.html
+new file mode 100644
+index 0000000..a18d0e8
+--- /dev/null
++++ b/internal/webui/index.html
+@@ -0,0 +1,393 @@
++<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width,initial-scale=1">
++<meta name="color-scheme" content="light dark">
++<title>Access point</title>
++<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23e9ebee'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23006fff' stroke-width='2.5'/%3E%3C/svg%3E">
++<style>
++:root{--bg:#f4f5f6;--card:#fff;--line:#e4e6e9;--text:#212327;--soft:#6a717a;--blue:#006fff;--blue2:#005ed9;--tint:#e8f1ff;--field:#f1f2f4;--ok:#2f9e5a;--warn:#c47a00;--bad:#d9363e;--badtint:#fdecec;--disc1:#fff;--disc2:#dfe3e8;--shadow:0 1px 2px rgba(20,25,35,.05)}
++@media (prefers-color-scheme:dark){:root{--bg:#131416;--card:#1c1e21;--line:#2c2f34;--text:#e8eaed;--soft:#9aa1ab;--blue:#4797ff;--blue2:#6aabff;--tint:#172a45;--field:#26292e;--ok:#4cc27c;--warn:#e5a33a;--bad:#f0686e;--badtint:#3a1f22;--disc1:#3a3e45;--disc2:#24272c;--shadow:none}}
++*{box-sizing:border-box}
++html,body{margin:0;height:100%}
++body{background:var(--bg);color:var(--text);font:14px/1.5 "UI Sans","Lato",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
++[hidden]{display:none!important}
++h1,h2,p{margin:0}
++h1{font-size:20px;font-weight:700;letter-spacing:-.01em}
++h2{font-size:15px;font-weight:700}
++.soft{color:var(--soft)}
++a{color:var(--blue)}
++button{font:inherit;font-weight:600;border:0;border-radius:6px;padding:8px 16px;min-height:36px;background:var(--blue);color:#fff;cursor:pointer}
++@media (prefers-color-scheme:dark){button{color:#08131f}}
++button:hover{background:var(--blue2)}
++button:disabled{opacity:.45;cursor:default}
++button.quiet{background:none;color:var(--blue);border:1px solid var(--line)}
++button.quiet:hover{background:var(--tint)}
++button.danger{background:none;color:var(--bad);border:1px solid var(--line)}
++button.danger:hover{background:var(--badtint)}
++:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
++label.f{display:block;font-weight:600;font-size:13px;margin-top:14px}
++input[type=text],input[type=password]{display:block;width:100%;margin-top:5px;font:inherit;font-size:15px;font-weight:400;color:var(--text);background:var(--field);border:1px solid transparent;border-radius:6px;padding:9px 11px}
++input[type=text]:focus,input[type=password]:focus{outline:0;border-color:var(--blue);background:var(--card)}
++.err{color:var(--bad);min-height:21px;margin-top:10px}
++.err:empty{min-height:0;margin-top:0}
++
++.disc{aspect-ratio:1;height:auto}
++
++/* before signing in */
++.gate{min-height:100%;display:grid;place-items:center;padding:24px 16px}
++.gate form{width:100%;max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:32px 28px 26px;box-shadow:var(--shadow)}
++.gate .disc{width:92px;margin:0 auto 16px;display:block}
++.gate h1,.gate .sub{text-align:center}
++.gate .sub{margin-top:4px}
++.gate button{width:100%;margin-top:18px}
++
++/* the app */
++header{height:52px;display:flex;align-items:center;gap:10px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
++header svg{width:24px;height:24px}
++header b{font-size:15px}
++header .r{margin-left:auto}
++header .r button{background:none;color:var(--soft);padding:6px 8px;min-height:0}
++header .r button:hover{color:var(--text)}
++.app{display:flex;max-width:1180px}
++nav{width:190px;flex:none;padding:18px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:52px;align-self:flex-start}
++nav button{display:flex;align-items:center;gap:10px;background:none;color:var(--soft);text-align:left;padding:8px 12px;font-weight:600}
++nav button svg{width:18px;height:18px;flex:none}
++nav button:hover{background:var(--field);color:var(--text)}
++nav button[aria-current=page]{background:var(--tint);color:var(--blue)}
++main{flex:1;min-width:0;padding:22px 20px 60px}
++main>section>h1{margin-bottom:16px}
++.card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:20px;margin-bottom:16px}
++.card>p{margin-top:4px;max-width:64ch}
++.hero{display:flex;gap:24px;align-items:center}
++.hero .disc{width:116px;flex:none}
++.hero h1{margin-bottom:2px}
++.state{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}
++.dot{width:8px;height:8px;border-radius:50%;background:var(--soft);flex:none}
++.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
++.dot.seek{background:var(--blue);animation:p 1.4s ease-in-out infinite}
++@keyframes p{50%{opacity:.25}}
++@media (prefers-reduced-motion:reduce){.dot.seek{animation:none}}
++.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
++.two .card{margin-bottom:0}
++.two{margin-bottom:16px}
++dl{margin:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:7px 20px}
++dt{color:var(--soft)}
++dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
++.scroll{overflow-x:auto;margin-top:10px}
++table{border-collapse:collapse;width:100%}
++th{font-size:12px;font-weight:600;color:var(--soft);text-align:left;padding:6px 14px 6px 0;white-space:nowrap}
++td{padding:9px 14px 9px 0;border-top:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
++td.n,th.n{text-align:right;padding-right:0}
++.drop{display:block;margin-top:14px;border:1.5px dashed var(--line);border-radius:10px;padding:30px 16px;text-align:center;cursor:pointer}
++.drop:hover,.drop.over{border-color:var(--blue);background:var(--tint)}
++.drop:focus-within{outline:2px solid var(--blue);outline-offset:2px}
++.drop input{position:absolute;opacity:0;width:1px;height:1px}
++.drop b{color:var(--blue)}
++.bar{height:6px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:14px}
++.bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
++.file{margin-top:16px;border:1px solid var(--line);border-radius:10px;padding:16px}
++.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
++.check{display:flex;gap:9px;align-items:flex-start;margin-top:14px;cursor:pointer}
++.check input{accent-color:var(--blue);width:16px;height:16px;margin:3px 0 0}
++.note{border-radius:8px;padding:11px 14px;margin-top:14px;background:var(--tint)}
++.note.bad{background:var(--badtint);color:var(--bad)}
++ol{margin:12px 0 0;padding-left:20px;max-width:68ch}
++li{margin:7px 0;padding-left:4px}
++.line{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--line)}
++.line:first-of-type{margin-top:8px}
++.line:last-child{padding-bottom:0}
++.line button{flex:none}
++pre{margin:0;font:12px/1.6 ui-monospace,Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto}
++.narrow{max-width:360px}
++.wait{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;text-align:center;padding:24px;z-index:5}
++.wait .disc{width:120px;display:block;margin:0 auto 20px}
++.wait p{max-width:46ch;margin:8px auto 0}
++.wait .bar{width:min(340px,80vw);margin:22px auto 0}
++.ring{transition:stroke .4s}
++.wait .ring,.busy .ring{animation:p 1.4s ease-in-out infinite}
++@media (max-width:760px){
++ .app{display:block}
++ nav{width:auto;flex-direction:row;overflow-x:auto;padding:8px 10px;top:52px;background:var(--bg);z-index:1}
++ nav button{padding:8px 11px;flex:none}
++ nav button svg{display:none}
++ main{padding:12px 12px 48px}
++ .two{grid-template-columns:1fr}
++ .hero{gap:16px}.hero .disc{width:84px}
++}
++</style>
++</head>
++<body>
++<svg width="0" height="0" style="position:absolute" aria-hidden="true">
++ <defs><radialGradient id="g" cx="42%" cy="34%" r="75%"><stop offset="0" stop-color="var(--disc1)"/><stop offset="1" stop-color="var(--disc2)"/></radialGradient></defs>
++ <symbol id="ap" viewBox="0 0 120 120"><circle cx="60" cy="60" r="56" fill="url(#g)" stroke="var(--line)" stroke-width="1.5"/><circle class="ring" cx="60" cy="60" r="21" fill="none" stroke="currentColor" stroke-width="3.5"/></symbol>
++</svg>
++
++<div id="gate" class="gate" hidden>
++ <form id="login" hidden>
++  <svg class="disc" style="color:var(--blue)" aria-hidden="true"><use href="#ap"/></svg>
++  <h1 class="product">Access point</h1>
++  <p class="sub soft">Sign in to this access point</p>
++  <label class="f">Username<input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" value="admin" required></label>
++  <label class="f">Password<input type="password" id="pw" autocomplete="current-password" required></label>
++  <p class="err" role="alert"></p>
++  <button>Sign In</button>
++  <p class="sub soft" id="hint" style="margin-top:16px;font-size:13px"></p>
++ </form>
++ <form id="first" hidden>
++  <svg class="disc" style="color:var(--blue)" aria-hidden="true"><use href="#ap"/></svg>
++  <h1>Choose a password</h1>
++  <p class="sub soft">It replaces admin, for this page and for SSH.</p>
++  <input type="text" autocomplete="username" value="admin" hidden>
++  <label class="f">New password<input type="password" id="n1" autocomplete="new-password" minlength="8" maxlength="128" required></label>
++  <label class="f">Repeat it<input type="password" id="n2" autocomplete="new-password" required></label>
++  <p class="err" role="alert"></p>
++  <button>Continue</button>
++ </form>
++</div>
++
++<div id="app" hidden>
++ <header><svg style="color:var(--blue)" aria-hidden="true"><use href="#ap"/></svg><b class="product"></b><span class="r"><button id="out">Sign Out</button></span></header>
++ <div class="app">
++  <nav aria-label="Pages">
++   <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2.8"/></svg>Overview</button>
++   <button data-p="firmware"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V3.5M6.2 7 10 3.2 13.8 7M3.5 13v3.5h13V13"/></svg>Firmware</button>
++   <button data-p="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7"/><circle cx="12.2" cy="6" r="2.2"/><circle cx="7.8" cy="14" r="2.2"/></svg>Settings</button>
++   <button data-p="log"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h12M4 10h12M4 15h7"/></svg>Log</button>
++  </nav>
++  <main>
++   <section id="overview" hidden>
++    <div class="card hero">
++     <svg class="disc" id="disc" aria-hidden="true"><use href="#ap"/></svg>
++     <div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading</span></div><h1 class="product"></h1><p class="soft" id="about"></p></div>
++    </div>
++    <div class="two">
++     <div class="card"><h2>Details</h2><dl id="details"></dl></div>
++     <div class="card"><h2>Ports</h2><dl id="ports"></dl></div>
++    </div>
++    <div class="card"><h2>Radios</h2><div class="scroll"><table><thead><tr><th>Band<th>Channel<th>Width<th>Power<th>Wi-Fi networks<th class="n">Clients</tr></thead><tbody id="radios"></tbody></table></div></div>
++   </section>
++
++   <section id="firmware" hidden>
++    <h1>Firmware</h1>
++    <div class="card">
++     <h2>Update</h2>
++     <p class="soft">Now: <span id="build"></span>. Choose a new build (<code id="own"></code>) or TP-Link's own firmware. The file is checked first; nothing is installed until you press the button.</p>
++     <label class="drop" id="drop"><input type="file" id="file" accept=".bin,.zip"><b>Choose a file</b> or drop it here<br><span class="soft">.bin or .zip</span></label>
++     <div id="up" hidden><div class="bar"><i></i></div><p class="soft" style="margin-top:8px" id="uptext" aria-live="polite"></p></div>
++     <p class="note bad" id="upbad" role="alert" hidden></p>
++     <div class="file" id="ready" hidden>
++      <h2 id="rname"></h2><p class="soft" id="rabout"></p>
++      <label class="check" id="keepl"><input type="checkbox" id="keep" checked><span>Keep the settings and stay adopted in UniFi</span></label>
++      <div class="row"><button id="install">Update</button><button class="quiet" id="cancel">Cancel</button></div>
++     </div>
++    </div>
++    <div class="card" id="back" hidden>
++     <h2>Back to TP-Link's firmware</h2>
++     <ol>
++      <li>Download <a id="surl" rel="noreferrer noopener" target="_blank"></a> from TP-Link. Newer versions are encrypted, so that only TP-Link's own firmware can read them.</li>
++      <li>Choose that file above, and press Install.</li>
++      <li>After about 5 minutes TP-Link's page is on the address that your router gives it, with admin / admin. Install the newest version from <a id="spage" rel="noreferrer noopener" target="_blank">TP-Link's list</a> there.</li>
++     </ol>
++    </div>
++   </section>
++
++   <section id="settings" hidden>
++    <h1>Settings</h1>
++    <div class="card">
++     <h2>UniFi controller</h2>
++     <p class="soft" id="cnow"></p>
++     <form id="cform" class="narrow">
++      <label class="check"><input type="radio" name="c" value="auto" checked><span>Find it automatically</span></label>
++      <label class="check"><input type="radio" name="c" value="ip"><span>Use this address</span></label>
++      <input type="text" id="caddr" inputmode="decimal" placeholder="192.168.1.10" aria-label="Address of the controller" autocomplete="off">
++      <p class="err" role="alert"></p>
++      <div class="row"><button>Save</button></div>
++     </form>
++    </div>
++    <div class="card">
++     <h2>Password</h2>
++     <p class="soft">For this page and for SSH (user root). The device login that UniFi sets at adoption works as well.</p>
++     <form id="pform" class="narrow">
++      <input type="text" autocomplete="username" value="admin" hidden>
++      <label class="f">Present password<input type="password" id="p0" autocomplete="current-password" required></label>
++      <label class="f">New password<input type="password" id="p1" autocomplete="new-password" minlength="8" maxlength="128" required></label>
++      <label class="f">Repeat it<input type="password" id="p2" autocomplete="new-password" required></label>
++      <p class="err" role="alert"></p>
++      <div class="row"><button>Change Password</button><span class="soft" id="pok" role="status"></span></div>
++     </form>
++    </div>
++    <div class="card">
++     <h2>Access point</h2>
++     <div class="line"><div><b>Restart</b><br><span class="soft">Wi-Fi is gone for about 2 minutes.</span></div><button class="quiet" id="reboot">Restart</button></div>
++     <div class="line"><div><b>Forget the controller</b><br><span class="soft">Then another one can adopt it. Remove it in the old UniFi too.</span></div><button class="danger" id="forget">Forget</button></div>
++     <div class="line"><div><b>Factory reset</b><br><span class="soft">Everything goes: the password, the adoption and the Wi-Fi settings. This software stays.</span></div><button class="danger" id="reset">Reset</button></div>
++    </div>
++   </section>
++
++   <section id="log" hidden><h1>Log</h1><div class="card"><pre id="logtext" tabindex="0"></pre></div></section>
++  </main>
++ </div>
++</div>
++
++<div class="wait" id="wait" hidden role="status"><div><svg class="disc" style="color:var(--blue)" aria-hidden="true"><use href="#ap"/></svg><h1 id="wtitle"></h1><p class="soft" id="wtext"></p><div class="bar" id="wbar"><i></i></div></div></div>
++
++<script>
++'use strict'
++const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
++const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e}
++let st=null, page='overview', timer=0, sum='', product='Access point', ctouched=false
++
++async function api(path,data,raw){
++ const o={headers:{'X-AP':'1'},cache:'no-store'}
++ if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
++ let r
++ try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
++ if(raw&&r.ok)return r.text()
++ const j=await r.json().catch(()=>({}))
++ if(!r.ok){
++  if(r.status==401&&path!='login'&&path!='password')hello()
++  throw Error(j.error||'Something went wrong ('+r.status+').')
++ }
++ return j
++}
++function form(id,f){
++ $(id).addEventListener('submit',async e=>{
++  e.preventDefault()
++  const err=$(id+' .err'),b=$(id+' button');err.textContent='';b.disabled=true
++  try{await f()}catch(x){err.textContent=x.message}
++  b.disabled=false
++ })
++}
++const same=(a,b)=>{if($(a).value!==$(b).value)throw Error('The two passwords are not the same.')}
++const clear=(...x)=>x.forEach(i=>$(i).value='')
++
++async function hello(){
++ clearInterval(timer)
++ let h
++ try{h=await api('hello')}catch(e){setTimeout(hello,3000);return}
++ product=h.product;document.title=product;all('.product').forEach(e=>e.textContent=product)
++ $('#wait').hidden=true
++ const open=h.in&&!h.new
++ $('#gate').hidden=open;$('#app').hidden=!open
++ $('#login').hidden=h.in;$('#first').hidden=!(h.in&&h.new)
++ $('#hint').textContent=h.fresh?'First time? Username admin, password admin.':'After adoption, the device login of your UniFi works here too.'
++ if(open){show(page);timer=setInterval(()=>{if(!document.hidden&&page!='log')status()},8000)}
++ else $(h.in?'#n1':'#pw').focus()
++}
++form('#login',async()=>{await api('login',{user:$('#user').value,password:$('#pw').value});clear('#pw');await hello()})
++form('#first',async()=>{same('#n1','#n2');await api('password',{new:$('#n1').value});clear('#n1','#n2');await hello()})
++$('#out').onclick=async()=>{await api('logout',{}).catch(()=>{});page='overview';hello()}
++
++function show(p){
++ page=p
++ all('main>section').forEach(s=>s.hidden=s.id!=p)
++ all('nav button').forEach(b=>b.dataset.p==p?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
++ if(p=='log')api('log',undefined,true).then(t=>{const l=$('#logtext');l.textContent=t||'Nothing yet.';l.scrollTop=l.scrollHeight}).catch(e=>$('#logtext').textContent=e.message)
++ else status()
++}
++all('nav button').forEach(b=>b.onclick=()=>show(b.dataset.p))
++
++function rows(dl,list){dl.replaceChildren(...list.flatMap(([k,v])=>[el('dt',k),el('dd',v)]))}
++const span=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' d '+h+' h':h?h+' h '+m+' min':m+' min'}
++async function status(){
++ let s
++ try{s=await api('status')}catch(e){if(!$('#app').hidden){$('#dot').className='dot bad';$('#state').textContent=e.message}return}
++ st=s
++ const c=s.controller,d=$('#disc')
++ const [dot,text,about]=
++  !c.address?['seek','Looking for your UniFi controller',s.ip?'It searches the network of '+s.ip+'. This takes up to a minute.':'It has no address yet. Is there a cable to your router or switch?']:
++  !c.adopted?['warn','Ready to adopt','Open UniFi on '+c.address+', go to UniFi Devices and click Adopt.']:
++  c.answers?['ok','Adopted','Managed by UniFi on '+c.address+'.']:
++  ['bad','UniFi does not answer','The Wi-Fi keeps working. Last address: '+c.address+'.']
++ $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about
++ d.style.color=dot=='ok'?'var(--blue)':dot=='bad'?'var(--bad)':'var(--soft)';d.classList.toggle('busy',dot=='seek')
++ rows($('#details'),[['IP address',s.ip||'None yet'],['MAC address',s.mac||''],['Gateway',s.gateway||'None'],['Running for',s.uptime?span(s.uptime):''],['Software',s.build||'']])
++ rows($('#ports'),(s.ports||[]).map(p=>[p.name,p.up?(p.speed>=1000?p.speed/1000+' Gbps':p.speed+' Mbps'):'Not connected']))
++ $('#radios').replaceChildren(...(s.radios||[]).map(r=>{
++  const t=el('tr'),w=r.wlans||[]
++  t.append(el('td',r.band),el('td',r.channel||'Off'),el('td',r.width?r.width+' MHz':''),el('td',r.power?r.power+' dBm':''),el('td',w.map(x=>x.ssid).join(', ')||'None'),el('td',w.reduce((n,x)=>n+x.clients,0),'n'))
++  return t}))
++ $('#build').textContent=s.build||'unknown'
++ const b=(s.board||'').split(',').pop().replace('-','')
++ $('#own').textContent=b+'-update.bin'
++ const k=s.stock||{}
++ $('#back').hidden=!k.url
++ if(k.url){$('#surl').textContent='version '+k.version;$('#surl').href=k.url;$('#spage').href=k.page}
++ $('#cnow').textContent=c.address?(c.adopted?'Adopted by the controller on '+c.address+'.':'Found on '+c.address+', not adopted yet.'):'None found yet.'
++ if(!ctouched){$('#cform').c.value=c.auto?'auto':'ip';if(!c.auto)$('#caddr').value=c.address||''}
++}
++
++// controller, password, restart
++$('#cform').addEventListener('input',e=>{ctouched=true;if(e.target.id=='caddr')$('#cform').c.value='ip'})
++form('#cform',async()=>{
++ const auto=$('#cform').c.value=='auto'
++ if(!auto&&!$('#caddr').value.trim())throw Error('Give the address of the controller.')
++ await api('controller',{address:auto?'':$('#caddr').value})
++ ctouched=false;show('overview')
++})
++form('#pform',async()=>{same('#p1','#p2');$('#pok').textContent='';await api('password',{old:$('#p0').value,new:$('#p1').value});clear('#p0','#p1','#p2');$('#pok').textContent='Changed.'})
++const act=(id,ask,f)=>$(id).onclick=async()=>{if(confirm(ask))try{await f()}catch(e){alert(e.message)}}
++act('#reboot','Restart the access point?',async()=>{await api('reboot',{});wait('Restarting','This page comes back by itself.',120)})
++act('#forget','Forget the controller? The access point then looks for one again.',async()=>{await api('controller',{address:'',forget:true});ctouched=false;show('overview')})
++act('#reset','Reset everything? You sign in with admin / admin afterwards.',async()=>{await api('reset',{});wait('Resetting','This page comes back by itself. Its address can change.',180)})
++
++// firmware
++const drop=$('#drop')
++;['dragover','dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.toggle('over',t=='dragover');if(t=='drop'&&e.dataTransfer.files[0])send(e.dataTransfer.files[0])}))
++$('#file').onchange=e=>{if(e.target.files[0])send(e.target.files[0]);e.target.value=''}
++function reset(){$('#up').hidden=$('#ready').hidden=$('#upbad').hidden=true;drop.hidden=false}
++$('#cancel').onclick=reset
++function bad(t){reset();$('#upbad').textContent=t;$('#upbad').hidden=false}
++function send(f){
++ reset()
++ drop.hidden=true;$('#up').hidden=false
++ const bar=$('#up i'),x=new XMLHttpRequest();bar.style.width='0'
++ $('#uptext').textContent='Uploading '+f.name
++ x.open('POST','/api/firmware');x.setRequestHeader('X-AP','1')
++ x.upload.onprogress=e=>{bar.style.width=100*e.loaded/e.total+'%';if(e.loaded==e.total)$('#uptext').textContent='Checking '+f.name}
++ x.onerror=()=>bad('The upload was interrupted. Try again.')
++ x.onload=()=>{
++  let j={};try{j=JSON.parse(x.responseText)}catch(e){}
++  if(x.status==401)return hello()
++  if(x.status!=200)return bad(j.error||'Something went wrong ('+x.status+').')
++  const tp=j.kind=='tplink';sum=j.sha256
++  $('#up').hidden=true;$('#ready').hidden=false
++  $('#rname').textContent=tp?"TP-Link's firmware "+j.version:j.version||f.name
++  $('#rabout').textContent=tp?'For this model. It replaces this software and its settings, and the access point leaves UniFi. Do not unplug it meanwhile.':f.name+', for this model. Do not unplug the access point meanwhile.'
++  $('#keepl').hidden=tp;$('#keep').checked=true;$('#install').textContent=tp?'Install':'Update'
++  $('#install').dataset.tp=tp?1:''
++ }
++ x.send(f)
++}
++$('#install').onclick=async()=>{
++ const tp=$('#install').dataset.tp
++ if(tp&&!confirm("Go back to TP-Link's firmware now?"))return
++ $('#install').disabled=true
++ try{
++  await api('install',{sha256:sum,keep:$('#keep').checked})
++  tp?wait("Installing TP-Link's firmware","Do not unplug it. After about 5 minutes open TP-Link's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
++ }catch(e){bad(e.message)}
++ $('#install').disabled=false
++}
++function wait(title,text,secs,leave){
++ clearInterval(timer);reset()
++ $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
++ const t0=Date.now(),bar=$('#wbar i')
++ let gone=false
++ const tick=setInterval(async()=>{
++  const s=(Date.now()-t0)/1000
++  bar.style.width=Math.min(100,100*s/secs)+'%'
++  if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
++  if(s<8)return
++  const ok=await Promise.race([fetch('/api/hello',{cache:'no-store'}).then(r=>r.ok,()=>false),new Promise(r=>setTimeout(r,1800,false))])
++  if(!ok)gone=true
++  else if(gone){clearInterval(tick);location.reload()}
++  else if(s>90){clearInterval(tick);$('#wait').hidden=true;hello();if(title=='Updating'){show('firmware');bad('The update did not start. Restart the access point and try again.')}}
++ },2000)
++}
++hello()
++</script>
++</body>
++</html>
+diff --git a/internal/webui/webui.go b/internal/webui/webui.go
+new file mode 100644
+index 0000000..7c7a10d
+--- /dev/null
++++ b/internal/webui/webui.go
+@@ -0,0 +1,786 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package webui is the access point's own page: what it is doing, which
++// controller it belongs to, and its firmware, also back to TP-Link's.
++//
++// One set of passwords, those of /etc/shadow, serves for this page and for
++// SSH: root's own (as "admin" or "root") and the device login that UniFi sets.
++// As long as root has none, admin/admin gets in, but only to choose one.
++package webui
++
++import (
++	"archive/zip"
++	"bytes"
++	"context"
++	"crypto/rand"
++	"crypto/sha256"
++	_ "embed"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"regexp"
++	"runtime/debug"
++	"strconv"
++	"strings"
++	"sync"
++	"syscall"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/device"
++	"github.com/antoniocosta/unifi-openwrt/internal/find"
++	"github.com/antoniocosta/unifi-openwrt/internal/inform"
++	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++)
++
++//go:embed index.html
++var page []byte
++
++const (
++	idle       = 30 * time.Minute
++	tries      = 5 // wrong passwords, then a pause
++	lockout    = time.Minute
++	maxUpload  = 24 << 20
++	reserveRAM = 16 << 20 // what sysupgrade needs besides the file
++
++	noRoom = "Not enough free memory. Restart the access point and try again."
++)
++
++// Server is the page. Root and the run functions are there for the tests.
++type Server struct {
++	Root     string // before /etc, /tmp, /sys and /proc
++	StateDir string
++	Snapshot func() (*openwrt.Snapshot, error)
++	Run      func(name string, args ...string) ([]byte, error)
++	Start    func(name string, args ...string) error // outlives this program
++
++	mu       sync.Mutex
++	sessions map[string]*session
++	wrong    map[string]*wrong
++	upload   *upload
++	busy     bool // an upload or an installation is going on
++	flashing bool
++	snap     *openwrt.Snapshot
++	snapAt   time.Time
++	snapMu   sync.Mutex
++}
++
++type session struct {
++	user string
++	new  bool // has to choose a password first
++	seen time.Time
++}
++
++type wrong struct {
++	n     int
++	until time.Time
++}
++
++type upload struct {
++	Kind    string `json:"kind"` // "unifi": a build of this software, "tplink": TP-Link's own
++	Version string `json:"version"`
++	Size    int    `json:"size"`
++	SHA256  string `json:"sha256"`
++	path    string
++}
++
++// New gives the page of the access point it runs on.
++func New(stateDir string) *Server {
++	ap := openwrt.NewClient(openwrt.Target{Addr: "local"})
++	return &Server{StateDir: stateDir, Snapshot: ap.Collect,
++		Run: func(name string, args ...string) ([]byte, error) {
++			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
++			defer cancel()
++			return exec.CommandContext(ctx, name, args...).CombinedOutput()
++		},
++		Start: func(name string, args ...string) error { return exec.Command(name, args...).Start() },
++	}
++}
++
++func (s *Server) path(p string) string { return filepath.Join(s.Root, p) }
++
++func (s *Server) read(p string) string {
++	b, _ := os.ReadFile(s.path(p))
++	return strings.TrimSpace(string(b))
++}
++
++// Handler serves the page and its API.
++func (s *Server) Handler() http.Handler {
++	s.sessions, s.wrong = map[string]*session{}, map[string]*wrong{}
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "text/html; charset=utf-8")
++		w.Write(page)
++	})
++	mux.HandleFunc("GET /api/hello", s.hello)
++	mux.HandleFunc("POST /api/login", s.login)
++	mux.HandleFunc("POST /api/logout", s.logout)
++	mux.HandleFunc("POST /api/password", s.with(true, s.password))
++	mux.HandleFunc("GET /api/status", s.with(false, s.status))
++	mux.HandleFunc("GET /api/log", s.with(false, s.log))
++	mux.HandleFunc("POST /api/controller", s.with(false, s.controller))
++	mux.HandleFunc("POST /api/firmware", s.with(false, s.firmware))
++	mux.HandleFunc("POST /api/install", s.with(false, s.install))
++	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
++	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		h := w.Header()
++		h.Set("Cache-Control", "no-store")
++		h.Set("X-Content-Type-Options", "nosniff")
++		h.Set("X-Frame-Options", "DENY")
++		h.Set("Referrer-Policy", "no-referrer")
++		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
++		// A page of somewhere else cannot make this one do something: its own
++		// name leads here only with a trick (DNS rebinding), and a form or
++		// script of it cannot send this header.
++		if !localName(r.Host) || r.Method != http.MethodGet && r.Header.Get("X-AP") != "1" {
++			http.Error(w, "open this page by the address of the access point", http.StatusForbidden)
++			return
++		}
++		mux.ServeHTTP(w, r)
++	})
++}
++
++// localName: an IP address, or a name that only a local network has.
++func localName(host string) bool {
++	if h, _, err := net.SplitHostPort(host); err == nil {
++		host = h
++	}
++	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
++	if net.ParseIP(host) != nil {
++		return true
++	}
++	name, zone, dot := strings.Cut(host, ".")
++	if name == "" {
++		return false
++	}
++	switch zone {
++	case "local", "lan", "home", "localdomain", "internal", "home.arpa":
++		return true
++	}
++	return !dot
++}
++
++func answer(w http.ResponseWriter, v any) {
++	w.Header().Set("Content-Type", "application/json")
++	json.NewEncoder(w).Encode(v)
++}
++
++func fail(w http.ResponseWriter, code int, text string) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(code)
++	json.NewEncoder(w).Encode(map[string]string{"error": text})
++}
++
++func body(w http.ResponseWriter, r *http.Request, v any) bool {
++	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(v); err != nil {
++		fail(w, http.StatusBadRequest, "The page sent something that cannot be read. Reload it.")
++		return false
++	}
++	return true
++}
++
++// --- signing in -------------------------------------------------------------
++
++func (s *Server) hash(user string) (string, bool) {
++	for _, l := range strings.Split(s.read("/etc/shadow"), "\n") {
++		if f := strings.Split(l, ":"); len(f) > 1 && f[0] == user {
++			return f[1], true
++		}
++	}
++	return "", false
++}
++
++// fresh: nobody has chosen a password yet.
++func (s *Server) fresh() bool {
++	h, ok := s.hash("root")
++	return ok && h == ""
++}
++
++func (s *Server) knows(user, pw string) (new, ok bool) {
++	if s.fresh() {
++		return true, user == "admin" && pw == "admin"
++	}
++	// the logins that UniFi set (internal/openwrt/users.go); they are root's equals
++	for _, u := range strings.Fields(s.read("/etc/unifi-openwrt/users")) {
++		if h, found := s.hash(u); u == user && found && matches(pw, h) {
++			return false, true
++		}
++	}
++	if user == "admin" || user == "root" {
++		h, _ := s.hash("root")
++		return false, matches(pw, h)
++	}
++	return false, false
++}
++
++func (s *Server) product() string {
++	// tplink,eap245-v3 -> EAP245
++	b := s.read("/tmp/sysinfo/board_name")
++	_, b, _ = strings.Cut(b, ",")
++	b, _, _ = strings.Cut(b, "-v")
++	if b == "" {
++		return "Access point"
++	}
++	return strings.ToUpper(b)
++}
++
++func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
++	x, ok := s.session(r)
++	answer(w, map[string]any{"product": s.product(), "fresh": s.fresh(), "in": ok, "new": x.new})
++}
++
++func (s *Server) login(w http.ResponseWriter, r *http.Request) {
++	var in struct{ User, Password string }
++	if !body(w, r, &in) {
++		return
++	}
++	from, _, _ := net.SplitHostPort(r.RemoteAddr)
++	s.mu.Lock()
++	x := s.wrong[from]
++	if x == nil {
++		for k, v := range s.wrong {
++			if len(s.wrong) > 200 && time.Now().After(v.until) {
++				delete(s.wrong, k)
++			}
++		}
++		x = &wrong{}
++		s.wrong[from] = x
++	}
++	if left := time.Until(x.until); x.n >= tries && left > 0 {
++		s.mu.Unlock()
++		fail(w, http.StatusTooManyRequests, fmt.Sprintf("Too many wrong passwords. Try again in %d seconds.", int(left.Seconds())+1))
++		return
++	}
++	if time.Now().After(x.until) {
++		x.n = 0
++	}
++	x.n++ // taken back when it is right; so that many at the same time count as well
++	x.until = time.Now().Add(lockout)
++	s.mu.Unlock()
++	new, ok := s.knows(strings.TrimSpace(in.User), in.Password)
++	if !ok {
++		log.Printf("WEB: wrong password from %s", from)
++		fail(w, http.StatusUnauthorized, "Wrong username or password.")
++		return
++	}
++	b := make([]byte, 24)
++	rand.Read(b)
++	id := hex.EncodeToString(b)
++	s.mu.Lock()
++	delete(s.wrong, from)
++	for k, v := range s.sessions {
++		if time.Since(v.seen) > idle || len(s.sessions) > 32 {
++			delete(s.sessions, k)
++		}
++	}
++	s.sessions[id] = &session{user: in.User, new: new, seen: time.Now()}
++	s.mu.Unlock()
++	log.Printf("WEB: signed in from %s", from)
++	http.SetCookie(w, &http.Cookie{Name: "ap", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
++	answer(w, map[string]bool{"new": new})
++}
++
++func (s *Server) session(r *http.Request) (x session, ok bool) {
++	c, err := r.Cookie("ap")
++	if err != nil {
++		return x, false
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	p := s.sessions[c.Value]
++	if p == nil || time.Since(p.seen) > idle {
++		delete(s.sessions, c.Value)
++		return x, false
++	}
++	p.seen = time.Now()
++	return *p, true
++}
++
++// with lets only those in who have signed in, and with the first password only
++// to choose another.
++func (s *Server) with(first bool, f http.HandlerFunc) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		switch x, ok := s.session(r); {
++		case !ok:
++			fail(w, http.StatusUnauthorized, "Sign in first.")
++		case x.new && !first:
++			fail(w, http.StatusForbidden, "Choose a password first.")
++		default:
++			f(w, r)
++		}
++	}
++}
++
++func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
++	if c, err := r.Cookie("ap"); err == nil {
++		s.mu.Lock()
++		delete(s.sessions, c.Value)
++		s.mu.Unlock()
++	}
++	http.SetCookie(w, &http.Cookie{Name: "ap", Path: "/", MaxAge: -1})
++	answer(w, true)
++}
++
++func (s *Server) password(w http.ResponseWriter, r *http.Request) {
++	var in struct{ Old, New string }
++	if !body(w, r, &in) {
++		return
++	}
++	x, _ := s.session(r)
++	fresh := s.fresh()
++	switch {
++	case x.new && !fresh: // meanwhile by UniFi, or somebody else
++		fail(w, http.StatusConflict, "A password has been set in the meantime. Sign in with that one; after adoption it is the device login of UniFi.")
++		return
++	case !fresh:
++		if h, _ := s.hash("root"); !matches(in.Old, h) {
++			if _, ok := s.knows(x.user, in.Old); !ok {
++				time.Sleep(time.Second)
++				fail(w, http.StatusUnauthorized, "The present password is not right.")
++				return
++			}
++		}
++	}
++	if len(in.New) < 8 || len(in.New) > 128 || strings.ContainsAny(in.New, "\r\n\x00") {
++		fail(w, http.StatusBadRequest, "Choose a password of at least 8 characters.")
++		return
++	}
++	if err := s.setRoot(newHash(in.New)); err != nil {
++		log.Printf("WEB: setting the password: %v", err)
++		fail(w, http.StatusInternalServerError, "The password could not be saved.")
++		return
++	}
++	c, _ := r.Cookie("ap")
++	s.mu.Lock()
++	for k, v := range s.sessions { // everybody else has to sign in again
++		if k == c.Value {
++			v.new = false
++		} else {
++			delete(s.sessions, k)
++		}
++	}
++	s.mu.Unlock()
++	log.Printf("WEB: new password set")
++	answer(w, true)
++}
++
++func (s *Server) setRoot(hash string) error {
++	b, err := os.ReadFile(s.path("/etc/shadow"))
++	if err != nil {
++		return err
++	}
++	lines, done := strings.Split(string(b), "\n"), false
++	for i, l := range lines {
++		if f := strings.Split(l, ":"); f[0] == "root" && len(f) > 2 {
++			f[1], f[2] = hash, strconv.FormatInt(time.Now().Unix()/86400, 10)
++			lines[i], done = strings.Join(f, ":"), true
++		}
++	}
++	if !done {
++		return errors.New("no root in /etc/shadow")
++	}
++	tmp := s.path("/etc/shadow.web")
++	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
++		return err
++	}
++	return os.Rename(tmp, s.path("/etc/shadow"))
++}
++
++// --- what it is doing ---------------------------------------------------------
++
++func (s *Server) snapshot() *openwrt.Snapshot {
++	s.snapMu.Lock()
++	defer s.snapMu.Unlock()
++	if time.Since(s.snapAt) > 5*time.Second {
++		if n, err := s.Snapshot(); err == nil {
++			s.snap = n
++		}
++		s.snapAt = time.Now()
++	}
++	return s.snap
++}
++
++func (s *Server) uci(key string) string {
++	b, err := s.Run("uci", "-q", "get", key)
++	if err != nil {
++		return ""
++	}
++	return strings.TrimSpace(string(b))
++}
++
++func (s *Server) status(w http.ResponseWriter, r *http.Request) {
++	type wlan struct {
++		SSID    string `json:"ssid"`
++		Clients int    `json:"clients"`
++	}
++	type radio struct {
++		Band    string `json:"band"`
++		Channel int    `json:"channel"`
++		Width   int    `json:"width"`
++		Power   int    `json:"power"`
++		WLANs   []wlan `json:"wlans"`
++	}
++	type port struct {
++		Name  string `json:"name"`
++		Up    bool   `json:"up"`
++		Speed int    `json:"speed"`
++	}
++	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.read("/etc/ap-build"),
++		"board": s.read("/tmp/sysinfo/board_name"), "stock": stock[s.read("/tmp/sysinfo/board_name")]}
++	if n := s.snapshot(); n != nil {
++		radios, ports := []radio{}, []port{}
++		for _, x := range n.Radios {
++			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
++			for _, v := range x.VAPs {
++				if v.Mode == "Master" && v.SSID != "" && !strings.HasPrefix(v.SSID, "vwire-") && !strings.HasPrefix(v.SSID, "element-") {
++					y.WLANs = append(y.WLANs, wlan{v.SSID, len(v.Stations)})
++				}
++			}
++			radios = append(radios, y)
++		}
++		for _, p := range n.Ports {
++			ports = append(ports, port{p.Name, p.Up, p.Speed})
++		}
++		out["ip"], out["mac"], out["gateway"], out["uptime"], out["radios"], out["ports"] = n.IP, n.MAC, n.Gateway, n.Uptime, radios, ports
++	}
++	c := map[string]any{"auto": s.uci("unifi-openwrt.main.inform_url") == device.Auto}
++	if st, err := s.state(); err == nil && st.InformURL != "" {
++		if ip, err := inform.InformIP(st.InformURL); err == nil {
++			_, c["answers"] = find.Probe(r.Context(), ip, 2*time.Second)
++			c["address"] = ip
++		}
++		c["adopted"] = st.Adopted
++	}
++	out["controller"] = c
++	answer(w, out)
++}
++
++// state is the agent's (package device), as far as the page shows it.
++func (s *Server) state() (st struct {
++	InformURL string `json:"inform_url"`
++	Adopted   bool   `json:"adopted"`
++}, err error) {
++	b, err := os.ReadFile(filepath.Join(s.StateDir, "state.json"))
++	if err != nil {
++		return st, err
++	}
++	return st, json.Unmarshal(b, &st)
++}
++
++func (s *Server) log(w http.ResponseWriter, r *http.Request) {
++	b, _ := s.Run("logread", "-e", "uow", "-l", "200")
++	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
++	w.Write(b)
++}
++
++// --- the controller -----------------------------------------------------------
++
++func (s *Server) controller(w http.ResponseWriter, r *http.Request) {
++	var in struct {
++		Address string // "" = look for it
++		Forget  bool
++	}
++	if !body(w, r, &in) {
++		return
++	}
++	in.Address = strings.TrimSpace(in.Address)
++	args := []string{"auto"}
++	if in.Address != "" {
++		if ip := net.ParseIP(in.Address); ip == nil || ip.To4() == nil {
++			fail(w, http.StatusBadRequest, "Give an IP address, like 192.168.1.10, or leave it empty.")
++			return
++		}
++		args[0] = in.Address
++	}
++	if in.Forget {
++		if out, err := s.Run("/usr/bin/unifi", "forget"); err != nil {
++			log.Printf("WEB: unifi forget: %v: %s", err, out)
++		}
++	}
++	if out, err := s.Run("/usr/bin/unifi", args...); err != nil {
++		log.Printf("WEB: unifi %s: %v: %s", args[0], err, out)
++		fail(w, http.StatusInternalServerError, "That did not work. See the log.")
++		return
++	}
++	answer(w, true)
++}
++
++// --- the firmware ---------------------------------------------------------------
++
++// Stock says how to go back to TP-Link's firmware: the last version of each
++// that is not encrypted.
++type Stock struct {
++	Product string `json:"product"`
++	Hard    string `json:"hardware"`
++	Version string `json:"version"`
++	URL     string `json:"url"`
++	Page    string `json:"page"`
++}
++
++var stock = map[string]Stock{
++	"tplink,eap245-v3": {"EAP245", "3", "5.3.2", "https://static.tp-link.com/upload/firmware/2026/202605/20260521/EAP245%203.0_5.3.2%20Build%2020250627.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v3/"},
++	"tplink,eap245-v1": {"EAP245", "1", "1.4.0", "https://static.tp-link.com/2018/201804/20180413/EAP245(EU)_V1_1.4.0%20Build%20180323.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v1/"},
++	"tplink,eap225-v3": {"EAP225", "3", "5.2.2", "https://static.tp-link.com/upload/firmware/2026/202606/20260603/EAP225(EU)_V3_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v3/"},
++	"tplink,eap225-v4": {"EAP225", "4", "5.2.2", "https://static.tp-link.com/upload/firmware/2025/202508/20250813/EAP225%204.0_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v4/"},
++}
++
++// flashPart gives the place and size of the partition "firmware".
++func (s *Server) flashPart() (offset, size int, err error) {
++	for _, l := range strings.Split(s.read("/proc/mtd"), "\n") {
++		f := strings.Fields(l)
++		if len(f) < 4 || f[3] != `"firmware"` {
++			continue
++		}
++		n, err1 := strconv.ParseInt(f[1], 16, 32)
++		o, err2 := strconv.Atoi(s.read("/sys/class/mtd/" + strings.TrimSuffix(f[0], ":") + "/offset"))
++		if err1 != nil || err2 != nil {
++			break
++		}
++		return o, int(n), nil
++	}
++	return 0, 0, errors.New("no partition for the firmware")
++}
++
++var memAvailable = regexp.MustCompile(`MemAvailable:\s+(\d+) kB`)
++
++func (s *Server) room(need int) bool {
++	m := memAvailable.FindStringSubmatch(s.read("/proc/meminfo"))
++	if m == nil {
++		return true
++	}
++	kb, _ := strconv.Atoi(m[1])
++	return kb<<10 > need+reserveRAM
++}
++
++func (s *Server) take() bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.busy || s.flashing {
++		return false
++	}
++	s.busy = true
++	return true
++}
++
++func (s *Server) release() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }
++
++// firmware takes a file and says what it is. Nothing is installed yet.
++func (s *Server) firmware(w http.ResponseWriter, r *http.Request) {
++	if !s.take() {
++		fail(w, http.StatusConflict, "Another file is being uploaded or installed.")
++		return
++	}
++	defer s.release()
++	s.mu.Lock()
++	s.upload = nil
++	s.mu.Unlock()
++	file, conv := s.path("/tmp/firmware.bin"), s.path("/tmp/firmware-tplink.bin")
++	os.Remove(file)
++	os.Remove(conv)
++	if r.ContentLength > maxUpload {
++		fail(w, http.StatusRequestEntityTooLarge, "This file is too large to be firmware for this access point.")
++		return
++	}
++	if !s.room(int(max(r.ContentLength, 0)) * 2) {
++		fail(w, http.StatusInsufficientStorage, noRoom)
++		return
++	}
++	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpload))
++	if err != nil {
++		fail(w, http.StatusBadRequest, "The upload was interrupted. Try again.")
++		return
++	}
++	if bytes.HasPrefix(b, []byte("PK\x03\x04")) { // as TP-Link gives it
++		if b = unzip(b); b == nil {
++			fail(w, http.StatusUnprocessableEntity, "There is no firmware in this zip file, or it is damaged.")
++			return
++		}
++	}
++	sum := sha256.Sum256(b)
++	u := &upload{Size: len(b), SHA256: hex.EncodeToString(sum[:])}
++	why := s.inspect(b, u, file, conv)
++	b = nil
++	debug.FreeOSMemory() // the installation needs it
++	if why != "" {
++		os.Remove(file)
++		os.Remove(conv)
++		log.Printf("WEB: firmware file refused: %s", why)
++		fail(w, http.StatusUnprocessableEntity, why)
++		return
++	}
++	s.mu.Lock()
++	s.upload = u
++	s.mu.Unlock()
++	log.Printf("WEB: firmware file accepted: %s %s, sha256 %s", u.Kind, u.Version, u.SHA256)
++	answer(w, u)
++}
++
++// unzip gives the one .bin file in a zip, or nil.
++func unzip(b []byte) []byte {
++	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
++	if err != nil {
++		return nil
++	}
++	var bin *zip.File
++	for _, f := range z.File {
++		if strings.HasSuffix(strings.ToLower(f.Name), ".bin") && !strings.HasPrefix(f.Name, "__MACOSX") {
++			if bin != nil {
++				return nil
++			}
++			bin = f
++		}
++	}
++	if bin == nil || bin.UncompressedSize64 > maxUpload {
++		return nil
++	}
++	r, err := bin.Open()
++	if err != nil {
++		return nil
++	}
++	defer r.Close()
++	out := make([]byte, 0, bin.UncompressedSize64+1)
++	w := bytes.NewBuffer(out)
++	if n, err := io.Copy(w, io.LimitReader(r, maxUpload+1)); err != nil || n > maxUpload { // the size may be a lie
++		return nil
++	}
++	return w.Bytes()
++}
++
++func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
++	st := stock[s.read("/tmp/sysinfo/board_name")]
++	m, err := tplink.Parse(b)
++	switch {
++	case errors.Is(err, tplink.ErrEncrypted):
++		why = "This version of TP-Link's firmware is encrypted: only TP-Link's own firmware can read it."
++		if st.Version != "" {
++			why += " Go back with version " + st.Version + " first (see below), and then install this file on TP-Link's own page."
++		}
++		return why
++	case errors.Is(err, tplink.ErrDamaged):
++		return "This file is damaged. Download it again."
++	case err == nil && m.Version == "":
++		return "This is the file for installing from TP-Link's firmware. Choose the one whose name ends in -update.bin."
++	case err == nil:
++		if st.Product == "" || !m.For(st.Product, st.Hard) {
++			return "This TP-Link file is for another model or hardware version. This is an " + st.Product + " v" + st.Hard + "."
++		}
++		at, size, err := s.flashPart()
++		if err != nil {
++			return "The flash of this access point cannot be read: " + err.Error() + "."
++		}
++		f, err := os.OpenFile(conv, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
++		if err != nil {
++			return noRoom
++		}
++		err = errors.Join(m.Convert(f, at, size), f.Close())
++		if errors.Is(err, syscall.ENOSPC) {
++			return noRoom
++		}
++		if err != nil {
++			return "It cannot be installed: " + err.Error() + "."
++		}
++		u.Kind, u.Version, u.path = "tplink", m.Version, conv
++		return ""
++	}
++	if err := os.WriteFile(file, b, 0o600); err != nil {
++		return noRoom
++	}
++	// OpenWrt's own check: a build for exactly this hardware, and undamaged
++	out, err := s.Run("/usr/libexec/validate_firmware_image", file)
++	var v struct {
++		Valid bool            `json:"valid"`
++		Tests map[string]bool `json:"tests"`
++	}
++	if json.Unmarshal(out, &v) != nil {
++		return "This is not a firmware file for this access point."
++	}
++	if !v.Valid || !v.Tests["fwtool_device_match"] {
++		if _, err := s.Run("fwtool", "-q", "-i", "/dev/null", file); err != nil { // no description
++			return "This is not a firmware file for this access point."
++		}
++		return "This file is for another model or hardware version, or it is damaged."
++	}
++	u.Kind, u.path = "unifi", file
++	u.Version = s.buildOf(file)
++	return ""
++}
++
++var buildName = regexp.MustCompile(`"version":\s*"([^"]{1,60})"`)
++
++// buildOf reads the version in the file's description.
++func (s *Server) buildOf(file string) string {
++	out, err := s.Run("fwtool", "-q", "-i", "-", file)
++	if err != nil {
++		return ""
++	}
++	if m := buildName.FindSubmatch(out); m != nil {
++		return "OpenWrt " + string(m[1])
++	}
++	return ""
++}
++
++func (s *Server) install(w http.ResponseWriter, r *http.Request) {
++	var in struct {
++		SHA256 string
++		Keep   bool
++	}
++	if !body(w, r, &in) {
++		return
++	}
++	if !s.take() {
++		fail(w, http.StatusConflict, "Another file is being uploaded or installed.")
++		return
++	}
++	defer s.release()
++	s.mu.Lock()
++	u := s.upload
++	s.mu.Unlock()
++	if u == nil || u.SHA256 != in.SHA256 {
++		fail(w, http.StatusConflict, "Upload the file again.")
++		return
++	}
++	args := []string{}
++	switch {
++	case u.Kind == "tplink": // has none of OpenWrt's description; it was checked here
++		args = append(args, "-F", "-n")
++	case !in.Keep:
++		args = append(args, "-n")
++	}
++	args = append(args, u.path)
++	log.Printf("WEB: installing %s %s", u.Kind, u.Version)
++	// after the answer, because it stops the network
++	if err := s.Start("/bin/sh", append([]string{"-c", `sleep 2; exec /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1`, "sysupgrade"}, args...)...); err != nil {
++		fail(w, http.StatusInternalServerError, "The installation did not start: "+err.Error())
++		return
++	}
++	s.mu.Lock()
++	s.upload, s.flashing = nil, true
++	s.mu.Unlock()
++	time.AfterFunc(3*time.Minute, func() { // still here: it did not go on
++		s.mu.Lock()
++		s.flashing = false
++		s.mu.Unlock()
++	})
++	answer(w, true)
++}
++
++func (s *Server) reboot(w http.ResponseWriter, r *http.Request) {
++	log.Printf("WEB: restart")
++	s.Start("/bin/sh", "-c", "sleep 1; reboot")
++	answer(w, true)
++}
++
++func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
++	log.Printf("WEB: factory reset")
++	s.Start("/bin/sh", "-c", "sleep 1; firstboot -y && reboot")
++	answer(w, true)
++}
+diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
+new file mode 100644
+index 0000000..e14cd9e
+--- /dev/null
++++ b/internal/webui/webui_test.go
+@@ -0,0 +1,298 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"archive/zip"
++	"bytes"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"math/rand"
++	"net/http"
++	"net/http/cookiejar"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++)
++
++type ap struct {
++	*testing.T
++	s    *Server
++	srv  *httptest.Server
++	c    *http.Client
++	runs []string
++	meta string // what OpenWrt's check says of an uploaded file
++}
++
++func (a *ap) put(p, text string) {
++	a.Helper()
++	p = a.s.path(p)
++	os.MkdirAll(filepath.Dir(p), 0o755)
++	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
++		a.Fatal(err)
++	}
++}
++
++func newAP(t *testing.T) *ap {
++	a := &ap{T: t}
++	a.s = &Server{Root: t.TempDir(), StateDir: t.TempDir(),
++		Snapshot: func() (*openwrt.Snapshot, error) {
++			return &openwrt.Snapshot{IP: "192.168.1.2", MAC: "02:00:00:00:00:01", Uptime: 100, Radios: []openwrt.Radio{{Band: "na", Channel: 36, VAPs: []openwrt.Radio{
++				{Mode: "Master", SSID: "Home <b>", Stations: make([]openwrt.Station, 3)}, {Mode: "Master", SSID: "vwire-1234"}, {Mode: "Client", SSID: "x"}}}}}, nil
++		},
++		Run: func(name string, args ...string) ([]byte, error) {
++			line := name + " " + strings.Join(args, " ")
++			a.runs = append(a.runs, line)
++			switch {
++			case strings.Contains(line, "validate_firmware_image"):
++				return []byte(a.meta), nil
++			case strings.HasPrefix(line, "fwtool -q -i -"):
++				return []byte(`{ "version": { "dist": "OpenWrt", "version": "25.12.7" } }`), nil
++			case strings.HasPrefix(line, "fwtool") && a.meta == invalid:
++				return nil, errors.New("exit 1")
++			}
++			return nil, nil
++		},
++		Start: func(name string, args ...string) error {
++			a.runs = append(a.runs, "start "+strings.Join(args, " "))
++			return nil
++		}}
++	a.put("/etc/shadow", "root:::0:99999:7:::\ndaemon:*:0:0:99999:7:::\n")
++	a.put("/tmp/sysinfo/board_name", "tplink,eap245-v3\n")
++	a.put("/proc/mtd", "dev:    size   erasesize  name\nmtd0: 00040000 00010000 \"factory-boot\"\nmtd5: 00e40000 00010000 \"firmware\"\n")
++	a.put("/sys/class/mtd/mtd5/offset", "786432\n")
++	a.srv = httptest.NewServer(a.s.Handler())
++	t.Cleanup(a.srv.Close)
++	a.c = a.browser()
++	return a
++}
++
++const (
++	valid   = `{"tests":{"fwtool_signature":true,"fwtool_device_match":true},"valid":true,"forceable":true}`
++	other   = `{"tests":{"fwtool_signature":true,"fwtool_device_match":false},"valid":false,"forceable":true}`
++	invalid = `{"tests":{"fwtool_signature":true,"fwtool_device_match":false},"valid":false,"forceable":true} `
++)
++
++func (a *ap) browser() *http.Client {
++	jar, _ := cookiejar.New(nil)
++	return &http.Client{Jar: jar}
++}
++
++func (a *ap) call(method, path string, body []byte) (int, string) {
++	a.Helper()
++	req, _ := http.NewRequest(method, a.srv.URL+path, bytes.NewReader(body))
++	req.Header.Set("X-AP", "1")
++	resp, err := a.c.Do(req)
++	if err != nil {
++		a.Fatal(err)
++	}
++	defer resp.Body.Close()
++	b, _ := io.ReadAll(resp.Body)
++	return resp.StatusCode, string(b)
++}
++
++func (a *ap) want(code int, method, path, body string) string {
++	a.Helper()
++	got, text := a.call(method, path, []byte(body))
++	if got != code {
++		a.Fatalf("%s %s: %d %s, want %d", method, path, got, text, code)
++	}
++	return text
++}
++
++func TestSignIn(t *testing.T) {
++	a := newAP(t)
++	for _, p := range []string{"GET /api/status", "GET /api/log", "POST /api/controller", "POST /api/firmware", "POST /api/install", "POST /api/reboot", "POST /api/reset", "POST /api/password"} {
++		m, p, _ := strings.Cut(p, " ")
++		a.want(401, m, p, "{}")
++	}
++	a.want(401, "POST", "/api/login", `{"user":"root","password":""}`)
++	a.want(401, "POST", "/api/login", `{"user":"admin","password":""}`)
++	if s := a.want(200, "POST", "/api/login", `{"user":"admin","password":"admin"}`); !strings.Contains(s, `"new":true`) {
++		t.Fatal(s)
++	}
++	for _, p := range []string{"GET /api/status", "GET /api/log", "POST /api/controller", "POST /api/firmware", "POST /api/install", "POST /api/reboot", "POST /api/reset"} {
++		m, p, _ := strings.Cut(p, " ")
++		a.want(403, m, p, "{}") // only the new password first
++	}
++	a.want(400, "POST", "/api/password", `{"new":"short"}`)
++	a.want(200, "POST", "/api/password", `{"new":"Long enough 1"}`)
++	a.want(200, "GET", "/api/status", "")
++	shadow := a.s.read("/etc/shadow")
++	if !strings.HasPrefix(shadow, "root:$6$") || !strings.Contains(shadow, "\ndaemon:*:0:0:99999:7:::") {
++		t.Fatal(shadow)
++	}
++	first := a.c
++	a.c = a.browser()
++	a.want(401, "POST", "/api/login", `{"user":"admin","password":"admin"}`)
++	a.want(200, "POST", "/api/login", `{"user":"admin","password":"Long enough 1"}`)
++	a.want(401, "POST", "/api/password", `{"old":"wrong","new":"Another one 2"}`)
++	a.want(200, "POST", "/api/password", `{"old":"Long enough 1","new":"Another one 2"}`)
++	a.want(200, "GET", "/api/status", "")
++	second := a.c
++	a.c = first
++	a.want(401, "GET", "/api/status", "") // signed out by the change
++	a.c = second
++	a.want(200, "POST", "/api/logout", "")
++	a.want(401, "GET", "/api/status", "")
++	// the device login that UniFi set, and nobody else in /etc/shadow
++	a.put("/etc/shadow", "root:"+newHash("Another one 2")+":1:0:99999:7:::\nseppe:"+newHash("from UniFi")+":1:0:99999:7:::\nsomeone:"+newHash("other")+":1:0:99999:7:::\n")
++	a.put("/etc/unifi-openwrt/users", "seppe\n")
++	a.want(401, "POST", "/api/login", `{"user":"someone","password":"other"}`)
++	a.want(200, "POST", "/api/login", `{"user":"seppe","password":"from UniFi"}`)
++}
++
++func TestAdoptedMeanwhile(t *testing.T) { // admin/admin does not outlive it
++	a := newAP(t)
++	a.want(200, "POST", "/api/login", `{"user":"admin","password":"admin"}`)
++	a.put("/etc/shadow", "root:"+newHash("from UniFi")+":1:0:99999:7:::\n")
++	a.want(409, "POST", "/api/password", `{"new":"Long enough 1"}`)
++	a.want(401, "POST", "/api/login", `{"user":"admin","password":"admin"}`)
++}
++
++func TestGuessing(t *testing.T) {
++	a := newAP(t)
++	a.put("/etc/shadow", "root:"+newHash("right one")+":1:0:99999:7:::\n")
++	for range tries {
++		a.want(401, "POST", "/api/login", `{"user":"admin","password":"guess"}`)
++	}
++	a.want(429, "POST", "/api/login", `{"user":"admin","password":"right one"}`)
++	a.s.mu.Lock()
++	for _, x := range a.s.wrong {
++		x.until = time.Now().Add(-time.Second)
++	}
++	a.s.mu.Unlock()
++	a.want(200, "POST", "/api/login", `{"user":"admin","password":"right one"}`)
++}
++
++func TestOtherSites(t *testing.T) {
++	a := newAP(t)
++	req, _ := http.NewRequest("POST", a.srv.URL+"/api/login", strings.NewReader(`{"user":"admin","password":"admin"}`))
++	if resp, _ := a.c.Do(req); resp.StatusCode != 403 { // a form of another page
++		t.Error("without the header:", resp.StatusCode)
++	}
++	req, _ = http.NewRequest("GET", a.srv.URL+"/api/hello", nil)
++	req.Host = "evil.example.com"
++	if resp, _ := a.c.Do(req); resp.StatusCode != 403 {
++		t.Error("by another name:", resp.StatusCode)
++	}
++	for h, want := range map[string]bool{"192.168.1.2": true, "10.1.1.200:80": true, "[fd00::1]:80": true, "eap245": true, "EAP245.lan": true, "eap245.home.arpa": true,
++		"evil.com": false, "a.evil.lan.com": false, "": false, ".lan": false} {
++		if localName(h) != want {
++			t.Errorf("%q: %v", h, !want)
++		}
++	}
++}
++
++func (a *ap) in() *ap {
++	a.Helper()
++	a.want(200, "POST", "/api/login", `{"user":"admin","password":"admin"}`)
++	a.want(200, "POST", "/api/password", `{"new":"Long enough 1"}`)
++	return a
++}
++
++func TestStatus(t *testing.T) {
++	a := newAP(t).in()
++	os.WriteFile(filepath.Join(a.s.StateDir, "state.json"), []byte(`{"key":"secretkey","inform_url":"http://127.0.0.1:8080/inform","adopted":true,"mgmt_cfg":"authkey=secretkey"}`), 0o600)
++	s := a.want(200, "GET", "/api/status", "")
++	if strings.Contains(s, "secretkey") || strings.Contains(s, "vwire") {
++		t.Error(s)
++	}
++	var v struct {
++		Product, IP string
++		Radios      []struct {
++			WLANs []struct {
++				SSID    string
++				Clients int
++			}
++		}
++		Controller struct {
++			Address string
++			Adopted bool
++		}
++	}
++	if json.Unmarshal([]byte(s), &v) != nil || v.Product != "EAP245" || v.IP != "192.168.1.2" || v.Controller.Address != "127.0.0.1" || !v.Controller.Adopted ||
++		len(v.Radios) != 1 || len(v.Radios[0].WLANs) != 1 || v.Radios[0].WLANs[0].SSID != "Home <b>" || v.Radios[0].WLANs[0].Clients != 3 {
++		t.Errorf("%s\n%+v", s, v)
++	}
++}
++
++func TestController(t *testing.T) {
++	a := newAP(t).in()
++	for _, bad := range []string{"1.2.3", "$(reboot)", "-x", "::1", "unifi"} {
++		b, _ := json.Marshal(map[string]string{"address": bad})
++		a.want(400, "POST", "/api/controller", string(b))
++	}
++	a.runs = nil
++	a.want(200, "POST", "/api/controller", `{"address":" 192.168.1.200 "}`)
++	a.want(200, "POST", "/api/controller", `{"address":"","forget":true}`)
++	if got := strings.Join(a.runs, ";"); got != "/usr/bin/unifi 192.168.1.200;/usr/bin/unifi forget;/usr/bin/unifi auto" {
++		t.Error(got)
++	}
++}
++
++func TestFirmware(t *testing.T) {
++	a := newAP(t).in()
++	refuse := func(what string, b []byte, text string) {
++		t.Helper()
++		code, s := a.call("POST", "/api/firmware", b)
++		if code != 422 || !strings.Contains(s, text) {
++			t.Errorf("%s: %d %s", what, code, s)
++		}
++		if _, err := os.Stat(a.s.path("/tmp/firmware.bin")); err == nil {
++			t.Errorf("%s: the file stays", what)
++		}
++		a.want(409, "POST", "/api/install", `{"sha256":""}`)
++	}
++	a.meta = invalid
++	refuse("text", bytes.Repeat([]byte("hello "), 30000), "not a firmware file")
++	refuse("a broken zip", []byte("PK\x03\x04...."), "no firmware in this zip")
++	refuse("a zip with a text", zipped(map[string]string{"readme.txt": "x"}), "no firmware in this zip")
++	refuse("a zip with two", zipped(map[string]string{"a.bin": "x", "b.BIN": "y"}), "no firmware in this zip")
++	a.meta = other
++	refuse("another model", make([]byte, 200000), "another model")
++	noise := make([]byte, 200000)
++	rand.New(rand.NewSource(1)).Read(noise)
++	refuse("encrypted", append(binary.BigEndian.AppendUint32(nil, uint32(len(noise)+4-264)), noise...), "Go back with version 5.3.2 first")
++
++	a.meta = valid
++	file := []byte("a build of this software")
++	s := a.want(200, "POST", "/api/firmware", string(file))
++	var u upload
++	json.Unmarshal([]byte(s), &u)
++	if u.Kind != "unifi" || u.Version != "OpenWrt 25.12.7" || u.Size != len(file) {
++		t.Fatal(s)
++	}
++	a.want(409, "POST", "/api/install", `{"sha256":"0000"}`)
++	a.runs = nil
++	a.want(200, "POST", "/api/install", fmt.Sprintf(`{"sha256":%q,"keep":true}`, u.SHA256))
++	if got := strings.Join(a.runs, ";"); !strings.HasSuffix(got, "sysupgrade "+a.s.path("/tmp/firmware.bin")) || strings.Contains(got, " -F") {
++		t.Error(got)
++	}
++	a.want(409, "POST", "/api/firmware", "x") // while it installs
++
++	a = newAP(t).in()
++	a.meta = valid
++	if got := a.want(200, "POST", "/api/firmware", string(zipped(map[string]string{"How to.pdf": "x", "EAP245/new.bin": string(file)}))); got != s {
++		t.Errorf("in a zip: %s, want %s", got, s)
++	}
++}
++
++func zipped(files map[string]string) []byte {
++	var b bytes.Buffer
++	z := zip.NewWriter(&b)
++	for n, t := range files {
++		w, _ := z.Create(n)
++		w.Write([]byte(t))
++	}
++	z.Close()
++	return b.Bytes()
++}
 diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt
 index 8108696..7490bd6 100644
 --- a/packaging/files/etc/config/unifi-openwrt

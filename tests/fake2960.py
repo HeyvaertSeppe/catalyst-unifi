@@ -12,7 +12,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "agent")]
 import fakeios
 
 fakeios.GLOBAL_KEY.insert(0, r"system mtu jumbo ")
-fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode "]
+fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode ", r"ip tcp synwait-time "]
 fakeios.PORT_KEY += [r"flowcontrol receive ", r"srr-queue bandwidth limit", r"ip address ", r"ip access-group "]
 fakeios.HIDDEN |= set(["flowcontrol receive off", "vtp mode server", "service dhcp"])
 SECTIONS = ("interface ", "vlan ", "event ") + fakeios.NESTED
@@ -28,7 +28,9 @@ class Fake2960(fakeios.FakeIos):
         self.ifs = dict((n, []) for n in self.names)
         self.controller, self.logged, self.cut = controller, [], None
         self.template, self.next, self.ahead, self.cleared, self.beacon, self.domain = "lanbase-default", None, "", [], None, ""
-        self.arps, self.defgw, self.trunks = [], None, set()
+        self.arps, self.defgw, self.trunks, self.dns = [], None, set(), ""
+        self.net, self.hosts, self.pings = "192.168.1.2/24", [], []     # its address; what is in its network and not in the ARP table until it is pinged
+        self.ran = []
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
         self.linked = set(self.names[:3] + self.names[47:49])
         self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
@@ -117,6 +119,9 @@ class Fake2960(fakeios.FakeIos):
                 raise RuntimeError("nobody answers [confirm]")
             self.cleared.append(cmd[14:].strip())
             return 'Clear "show interface" counters on all interfaces [confirm]'
+        if cmd.startswith("event manager run "):
+            self.ran.append(cmd[18:])
+            return ""
         if re.match(r"^hw-module beacon (on|off) switch 1$", cmd):
             self.beacon = cmd.split()[2]
             return ""
@@ -125,6 +130,17 @@ class Fake2960(fakeios.FakeIos):
         if cmd.startswith("ping ") and cmd.split()[1] == self.router:
             self.macs, self.asleep = self.macs + self.asleep, []
             return "!!\nSuccess rate is 100 percent (2/2)\n"
+        if cmd.startswith("ping "):
+            to = cmd.split()[1]
+            self.pings.append(to)
+            if to in self.hosts:
+                self.hosts.remove(to)
+                self.arps.append((to, "0011.2233.55%02x" % len(self.arps), 1))
+            if to == "unifi" and not self.dns:
+                return '% Unrecognized host or address, or protocol not running.\n'
+            return "Type escape sequence to abort.\nSending 1, 100-byte ICMP Echos to %s, timeout is 0 seconds:\n.\nSuccess rate is 0 percent (0/1)\n" % (self.dns if to == "unifi" else to)
+        if cmd.startswith("show ip interface | include"):
+            return "Vlan1 is up, line protocol is up \n  Internet address is %s\n" % self.net
         if cmd == "show sdm prefer":
             return ' The current template is "%s" template.\n The selected template optimizes the resources in\n%s' % (
                 self.template, ' On next reload, template will be "%s" template.\n' % self.next if self.next else "")
@@ -140,8 +156,8 @@ class Fake2960(fakeios.FakeIos):
             return ""
         if cmd == "show ip arp":
             return ("Protocol  Address          Age (min)  Hardware Addr   Type   Interface\r\n"
-                    "Internet  192.168.1.2             -   0cd0.f8e4.0000  ARPA   Vlan1\r\n"
-                    "Internet  %s            3   0a0b.0c0d.0e0f  ARPA   Vlan1\r\n" % self.controller + "".join(
+                    "Internet  %s             -   0cd0.f8e4.0000  ARPA   Vlan1\r\n"
+                    "Internet  %s            3   0a0b.0c0d.0e0f  ARPA   Vlan1\r\n" % (self.net.split("/")[0], self.controller) + "".join(
                         "Internet  %s   0   %s  ARPA   Vlan%d\r\n" % a for a in self.arps))
         if cmd.startswith("show logging"):
             return "\n".join("*Mar  1 00:01:02.000: %%SYS-5-USERLOG_NOTICE: Message from tty1(user id: ): UNIFI: %s" % l for l in self.logged)

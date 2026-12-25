@@ -178,7 +178,7 @@ def want(text, ports, poe_ports=(), uplink=None, protected=(), blocked=()):
     else:
         g["snoop"] = frozenset()
         if c.get("switch.dhcp_snoop.status") == "enabled":
-            notes.append("DHCP snooping needs an uplink port set in the dashboard; left off")
+            notes.append("DHCP snooping needs an uplink port, set on the page UniFi; left off")
     if any("igmp_snooping" in d for d in vlans.values()):
         g["igmp_off"] = frozenset(d["id"] for d in vlans.values() if d.get("igmp_snooping") != "true")
     else:

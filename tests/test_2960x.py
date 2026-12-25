@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -100,6 +101,142 @@ class Agent2960(unittest.TestCase):
 
     def config(self, extra=CFG, vlans=(1, 20, 30)):
         self.c.push(controller.system_cfg(52, vlans, extra))
+
+    # --- finding the controller ---
+    def seek(self, hosts, secs=4):
+        """One round of an agent that has no address of a controller; hosts: {address: port on this computer}."""
+        if not os.path.exists(self.d + "/unifi2960x.set"):
+            with open(self.d + "/unifi2960x.set", "w") as f:
+                f.write("apply=off\ninform=\nuplink=\nreset=0\n")
+        os.environ["HOSTS"] = " ".join("%s %d" % x for x in hosts.items())
+        try:
+            self.run_agent(secs)
+        finally:
+            del os.environ["HOSTS"]
+        self.assertFalse([l for l in self.f.top if "synwait" in l])
+        state = {}
+        for x in "ab":
+            if os.path.exists(self.d + "/unifi2960x." + x):
+                new = dict(l.split("=", 1) for l in self.read("unifi2960x." + x).split("\n") if "=" in l)
+                state = new if int(new["nr"]) > int(state.get("nr", 0)) else state
+        return state
+
+    def port_of(self, c):
+        return c.server.server_address[1]
+
+    def test_finds_the_controller(self):
+        """The switch got 192.168.1.2 and the controller has .200: found from the switch's own address and mask."""
+        os.remove(self.d + "/unifi2960x.set")
+        self.f.controller, self.f.hosts = "192.168.1.1", ["192.168.1.60", "192.168.1.200"]
+        s = self.seek({"192.168.1.200": self.port_of(self.c)}, 9)
+        self.assertEqual((s["url"], s["adopted"], s["ctl"], s["ctlurl"]), ("http://192.168.1.200:8080/inform", "1", self.c.uuid, s["url"]), self.f.logged)
+        self.assertIn("found the UniFi controller on 192.168.1.200: press Adopt there", self.f.logged)
+        self.assertIn("(found by itself)", self.run_agent(4, ("status",)))
+        # it moves: only the same controller will do, not another one that is there as well
+        other = controller.Controller()
+        other.uuid = "11111111-eaa6-4e0d-b528-f60772a90cab"
+        try:
+            self.f.hosts, n = ["192.168.1.9", "192.168.1.77"], len(self.c.seen)
+            s = self.seek({"192.168.1.9": self.port_of(other), "192.168.1.77": self.port_of(self.c)}, 24)
+            self.assertEqual((s["url"], s["adopted"], other.seen), ("http://192.168.1.77:8080/inform", "1", []), self.f.logged)
+            self.seek({"192.168.1.77": self.port_of(self.c)}, 4)
+            self.assertGreater(len(self.c.seen), n)
+        finally:
+            other.close()
+
+    def test_finds_it_in_a_larger_network(self):
+        os.remove(self.d + "/unifi2960x.set")
+        self.f.net, self.f.controller, self.f.hosts = "10.1.1.51/22", "10.1.1.1", ["10.1.2.219"]
+        s = self.seek({"10.1.2.219": self.port_of(self.c)}, 12)
+        self.assertEqual((s["url"], s["adopted"]), ("http://10.1.2.219:8080/inform", "1"), self.f.logged)
+        self.assertEqual({p.rsplit(".", 1)[0] for p in self.f.pings if p[0] == "1"}, {"10.1.%d" % n for n in range(4)})
+
+    def test_several_controllers(self):
+        """Each of them lists the switch, and a person adopts it in one."""
+        os.remove(self.d + "/unifi2960x.set")
+        other = controller.Controller()
+        other.uuid = "11111111-eaa6-4e0d-b528-f60772a90cab"
+        self.c.adopt = False
+        try:
+            self.f.hosts, self.f.controller = ["192.168.1.9", "192.168.1.200"], "192.168.1.1"
+            self.seek({"192.168.1.9": self.port_of(other), "192.168.1.200": self.port_of(self.c)}, 16)
+            self.assertTrue(self.c.seen and other.seen, self.f.logged)
+            self.c.adopt = True
+            s = self.seek({"192.168.1.9": self.port_of(other), "192.168.1.200": self.port_of(self.c)}, 16)
+            self.assertEqual((s["url"], s["adopted"]), ("http://192.168.1.200:8080/inform", "1"))
+        finally:
+            other.close()
+
+    def test_controller_by_name_and_what_is_not_one(self):
+        os.remove(self.d + "/unifi2960x.set")
+        with socket.socket() as mute:           # takes the connection and never says a word
+            mute.bind(("127.0.0.1", 0))
+            mute.listen(5)
+            self.f.hosts, self.f.controller = ["192.168.1.200"], "192.168.1.1"
+            hosts = {"192.168.1.1": mute.getsockname()[1], "192.168.1.200": self.port_of(self.c), "10.9.9.9": self.port_of(self.c)}
+            self.assertEqual(self.seek(hosts, 9)["url"], "http://192.168.1.200:8080/inform", self.f.logged)
+            self.f.dns, self.f.pings = "10.9.9.9", []
+            self.run_agent(4, ("controller", "auto"))
+            s = self.seek(hosts, 9)
+            self.assertEqual((s["url"], [p for p in self.f.pings if p != "unifi"]), ("http://10.9.9.9:8080/inform", []))
+        self.run_agent(4, ("controller", "192.168.1.5"))        # and what a person types stays
+        self.assertIn("inform=http://192.168.1.5:8080/inform", self.read("unifi2960x.set"))
+
+    def test_no_controller_yet(self):
+        os.remove(self.d + "/unifi2960x.set")
+        s = self.seek({}, 4)
+        self.assertEqual((s.get("url", ""), s.get("adopted", "0")), ("", "0"))
+        self.assertTrue([l for l in self.f.logged if l.startswith("no UniFi controller found yet")])
+        self.assertIn("not found yet", self.run_agent(4, ("status",)))
+
+    # --- what the page of the switch asks for ---
+    def web(self, *words):
+        self.n = getattr(self, "n", 0) + 1
+        self.assertEqual(self.run_agent(4, ("web", str(self.n)) + words), "")       # an applet has nowhere to say it
+        out = self.read("unifi2960x.out")
+        self.assertTrue(out.startswith("id=%d\n" % self.n) and out.endswith("\nend\n"), out)
+        return out.split("\n", 1)[1][:-5].strip()
+
+    def test_page_switches_ports(self):
+        self.set("off")
+        self.assertEqual(self.web("port", "Gi1-0-6", "poeoff"), "Done.")
+        self.assertIn("power inline never", self.lines(6))
+        self.web("port", "Gi1-0-6", "poeon")
+        self.web("port", "Gi1-0-7", "off")
+        self.assertNotIn("power inline never", self.lines(6))
+        self.assertIn("shutdown", self.lines(7))
+        self.web("port", "Gi1-0-7", "on")
+        self.assertEqual((self.lines(6), self.lines(7)), ([], []))
+        self.assertEqual(self.web("port", "Gi1-0-2", "cycle"), "Done.")
+        self.assertIn("the way to your network", self.web("port", "Gi1-0-48", "off"))
+        self.assertIn("has no PoE", self.web("port", "Gi1-0-49", "poeoff"))
+        for bad in (("port", "Gi9-0-1", "off"), ("port", "Vlan1", "off"), ("port", "Gi1-0-6", "reload"), ("test;", "x", "x"), ("status", "x", "x")):
+            self.assertIn("Not done", self.web(*bad))
+        self.assertEqual((self.lines(6), self.lines(48), self.lines(49)), ([], [], []))
+
+    def test_page_and_unifi(self):
+        self.config()
+        self.set("off")
+        self.run_agent()
+        plan = self.web("plan", "x", "x")
+        self.assertRegex(plan, r"(?m)^\S[^:]*: .*\n    \S")
+        self.assertIn("Done", self.web("apply", "on", "x"))
+        self.assertIn("apply=on", self.read("unifi2960x.set"))
+        self.run_agent()
+        self.assertIn("shutdown", self.lines(9))
+        self.assertIn("UniFi manages the ports", self.web("port", "Gi1-0-6", "poeoff"))
+        self.web("restart", "on", "x")
+        self.web("pace", "calm", "x")
+        self.web("uplink", "Gi1-0-48", "x")
+        self.web("apply", "off", "x")
+        s = self.read("unifi2960x.set")
+        self.assertTrue(all(x in s for x in ("restart=on", "pace=calm", "uplink=Gi1/0/48", "apply=off")), s)
+        self.assertIn("Copied to flash:", self.web("backup", "x", "x"))
+        self.web("controller", "auto", "x")
+        self.assertIn("inform=\n", self.read("unifi2960x.set"))
+        self.assertEqual(self.run_agent(4, ("web", "x", "test", "x", "x")), "")
+        self.web("reload", "x", "x")
+        self.assertEqual(self.f.ran, ["unifi-reload"])
 
     def test_adopts_and_configures(self):
         self.config()

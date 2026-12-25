@@ -17,4 +17,9 @@ if {[info exists env(ROUND)]} {
     rename after real_after
     proc after {ms} { real_after [expr {$ms / 100}] }
 }
+if {[info exists env(HOSTS)]} {
+    # which addresses take connections on port 8080: {address port-on-this-computer ...}
+    rename socket real_socket
+    proc socket {h p} { global env; array set at $env(HOSTS); if {![info exists at($h)] || $p != 8080} { error "couldn't open socket: connection refused" }; return [real_socket 127.0.0.1 $at($h)] }
+}
 source $script

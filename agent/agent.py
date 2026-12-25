@@ -30,7 +30,7 @@ FIRMWARE = "8.0.8.17876"      # what the agent says it runs; UniFi expects a USW
 MODELS = {24: ("USPH24P", "USW-Pro-HD-24-PoE", 0xED72), 48: ("US48PRO", "USW-Pro-48-PoE", 0xEB67)}
 GE_CAPS, SFP_CAPS = 1048623, 1048928
 STALE_MAX = 90                # seconds of failed reads after which the agent goes silent, like a dead switch
-SLOW, DRIFT, SEARCH = 60, 300, 300
+SLOW, DRIFT, SEARCH, SILENT = 60, 300, 300, 180
 DEFAULTS = {"inform_url": "", "report_ip": "", "mac": "", "ports": "", "uplink": "", "protected": [], "auto": True, "apply": False,
             "save": False, "allow_restart": False, "web_port": 8880, "web_password": ""}
 NO_KEY_STATE = {"authkey": inform.DEFAULT_KEY, "adopted": False, "cfgversion": "?", "last_answer": None}
@@ -113,7 +113,7 @@ class Agent(object):
     def __init__(self, switch, folder, sleep=time.sleep):
         self.ios, self.store, self.sleep = switch, Store(folder), sleep
         self.cfg = self.store.load("config.json", DEFAULTS)
-        self.state = self.store.load("state.json", dict(NO_KEY_STATE, system_cfg="", blocked=[], own={}, inform_url=""))
+        self.state = self.store.load("state.json", dict(NO_KEY_STATE, system_cfg="", blocked=[], own={}, inform_url="", controller=["", ""]))
         self.log_lines, self.lock = collections.deque(maxlen=300), threading.RLock()
         self.jobs, self.wake = collections.deque(), threading.Event()
         self.ports, self.info, self.rows, self.view = [], {}, [], []
@@ -121,7 +121,8 @@ class Agent(object):
         self.learned, self.links, self.zero, self.last_bytes = {}, {}, {}, {}
         self.poe_budget, self.poe, self.guarded = 0.0, {}, set()
         self.pending, self.steps, self.notes, self.drift_t, self.sync_error = None, [], [], 0, None
-        self.synced_t, self.stuck, self.search_t = None, None, 0
+        self.synced_t, self.stuck, self.search_t, self.search, self.found, self.said = None, None, 0, None, [], ""
+        self.known_t, self.heard = 0, time.time()
         self.contact, self.last_ok, self.rejected, self.locating, self.interval = "not started", None, 0, False, 10
         self.boot = time.time()
 
@@ -245,14 +246,12 @@ class Agent(object):
             with self.lock:
                 self.cfg.update(new)
             self.save()
-            self.log("chosen by itself: %s (change it in the dashboard if this is wrong)", ", ".join(
+            self.log("chosen by itself: %s (change it on the switch's page if this is wrong)", ", ".join(
                 "%s %s" % ("uplink" if k == "uplink" else "protected port", v if k == "uplink" else v[0]) for k, v in sorted(new.items())))
 
-    def find_controller(self):
-        """No inform URL yet: look for the controller, now and every few minutes."""
-        if time.time() - self.search_t < SEARCH:
-            return
-        self.search_t = time.time()
+    # --- finding the controller: when nobody set an inform URL ---------------------------------------------------------
+    def networks(self):
+        """[(address, bits)] to look for the controller in: those of the management port and of Guest Shell."""
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("192.0.2.1", 9))      # sends nothing; tells which address would be used
@@ -261,13 +260,59 @@ class Agent(object):
             own = None
         finally:
             s.close()
-        found = find.controllers(own)
-        if len(found) == 1:
-            self.cfg["inform_url"] = found[0]
-            self.save()
-            self.log("found the UniFi controller: %s", found[0])
-        else:
-            self.log("controllers found: %s. Enter the inform URL in the dashboard", ", ".join(found) or "none")
+        port = getattr(self, "ifs", {}).get("Gi0/0") or {}
+        nets = [(port["ip"], port["bits"])] if port.get("ip") and port.get("bits") else []
+        if own and not any(own in find.hosts(ip, bits) or own == ip for ip, bits in nets):
+            nets.append((own, 24))          # its mask is not known
+        return nets
+
+    def find_controller(self):
+        """Until the switch is adopted, every controller found hears of it, in turn, so that each lists it. Afterwards the
+        one that adopted it is looked for, and no other, when it has been silent: it may have got another address."""
+        adopted, now = self.state["adopted"], time.time()
+        if self.search and not self.search.is_alive():
+            self.search, found = None, self.search.found
+            urls = [u for u, _ in found]
+            if adopted:
+                if urls and urls[0] != self.inform_url:
+                    self.log("the UniFi controller moved: %s", urls[0])
+                    self.state["inform_url"] = urls[0]
+                    self.save()
+            else:
+                self.found = urls
+                if urls and self.state["inform_url"] not in urls:
+                    self.state["inform_url"] = urls[0]
+                    self.save()
+                said = "found the UniFi controller: %s" % ", ".join(urls) if urls else "no UniFi controller found yet; its address can be given on the switch's page"
+                if said != self.said:
+                    self.log("%s", said)
+                self.said = said
+        if not adopted and len(self.found) > 1:
+            self.found.append(self.found.pop(0))
+            self.state["inform_url"] = self.found[0]
+        want = self.state["controller"][1] if adopted else None
+        if self.search or now - self.search_t < SEARCH or adopted and (not want or now - self.heard < SILENT):
+            return
+        self.search_t = now
+        nets = self.networks()
+
+        def look():
+            search.found = find.controllers(nets, want)
+        search = threading.Thread(target=look)
+        search.found, search.daemon = [], True
+        self.search = search
+        search.start()
+
+    def know_controller(self):
+        """Remembers which controller adopted the switch."""
+        self.heard = time.time()
+        if self.state["adopted"] and self.state["controller"][0] != self.inform_url and self.heard - self.known_t > SEARCH:
+            self.known_t = self.heard
+            u = urlsplit(self.inform_url)
+            uuid = find.who(u.hostname) if (u.port or 8080) == 8080 else None
+            if uuid:
+                self.state["controller"] = [self.inform_url, uuid]
+                self.save()
 
     def _table(self, ifs, macs, poe, now):
         stp, errdis, channels = (self.slow.get(k) or {} for k in ("stp", "errdis", "channels"))
@@ -472,6 +517,7 @@ class Agent(object):
             return 10
         self.last_ok = time.time()
         self.note_contact("connected" if self.state["adopted"] else "being adopted")
+        self.know_controller()
         if self.state["adopted"] and reply.get("_type") != "noop" and self.replayed(reply):
             self.log("an old %r answer was ignored (played back?)", reply.get("_type"))
             return 10
@@ -533,7 +579,7 @@ class Agent(object):
             # A new controller starts from its own defaults. Nothing of that reaches the switch until someone has
             # seen the plan in the dashboard and turned applying on.
             self.cfg["apply"], self.pending = False, None
-            self.log("adopted. UniFi's settings are only shown in the dashboard until you turn on 'Let UniFi configure'")
+            self.log("adopted. UniFi's settings are only shown on the switch's page until you choose 'Let UniFi Configure It' there")
         if isinstance(reply.get("blocked_sta"), type(u"")):
             st["blocked"] = sorted(set(filter(None, (ios.mac(m) for m in reply["blocked_sta"].split()))))
         text = reply.get("system_cfg")
@@ -555,7 +601,8 @@ class Agent(object):
         return 10 if self.pending else 2
 
     def reset_adoption(self):
-        self.state.update(NO_KEY_STATE, system_cfg="", blocked=[], inform_url="")
+        self.state.update(NO_KEY_STATE, system_cfg="", blocked=[], inform_url="", controller=["", ""])
+        self.search_t = 0
         self.cfg["apply"], self.pending, self.steps, self.notes, self.rejected = False, None, [], [], 0
         self.save()
 
@@ -677,7 +724,7 @@ class Agent(object):
 
     def allowed(self, name, what):
         if not self.cfg["apply"]:
-            self.log("%s %s: not done, 'Let UniFi configure' is off", what, name)
+            self.log("%s %s: not done, UniFi does not configure this switch yet", what, name)
         elif name in self.cfg["protected"]:
             self.log("%s %s: not done, the port is protected", what, name)
         else:
@@ -700,15 +747,18 @@ class Agent(object):
             self.log("power cycle %s: no PoE there to cycle", name)
             return
         if self.allowed(name, "power cycle"):
-            self.log("power cycle %s", name)
-            off = self.typed(["interface " + name, " power inline never"])
-            if off:
-                self.sleep(5)
-            for _ in range(3):
-                if self.typed(["interface " + name, " power inline auto"]):
-                    return
-                self.sleep(2)
-            self.log("%s MAY BE LEFT WITHOUT POWER: type 'power inline auto' on it", name)
+            self.cycle_power(name)
+
+    def cycle_power(self, name):
+        self.log("power cycle %s", name)
+        off = self.typed(["interface " + name, " power inline never"])
+        if off:
+            self.sleep(5)
+        for _ in range(3):
+            if self.typed(["interface " + name, " power inline auto"]):
+                return
+            self.sleep(2)
+        self.log("%s MAY BE LEFT WITHOUT POWER: type 'power inline auto' on it", name)
 
     def recover(self, name):
         if self.allowed(name, "re-enable"):
@@ -731,11 +781,14 @@ class Agent(object):
         self.typed(["hw-module beacon %s switch %d" % ("on" if on else "off", member)])
 
     def restart(self):
-        if not (self.cfg["allow_restart"] and self.cfg["apply"]):
-            self.log("restart from UniFi ignored (allow it in the dashboard first)")
-            return
+        if self.cfg["allow_restart"] and self.cfg["apply"]:
+            self.reload("UniFi")
+        else:
+            self.log("restart from UniFi ignored (allow it on the switch's page first)")
+
+    def reload(self, who):
         # `reload` asks for confirmation; an EEM applet's reload action does not.
-        self.log("restarting the switch, asked by UniFi")
+        self.log("restarting the switch, asked by %s", who)
         if self.typed(["event manager applet unifi-reload", " event none", " action 1.0 reload"]):
             try:
                 self.ios.show("event manager run unifi-reload")
@@ -753,7 +806,7 @@ class Agent(object):
                 self.log("the inform URL of an adopted switch is UniFi's to change; reset the adoption first")
                 new.pop("inform_url")
             else:
-                self.state["inform_url"] = ""
+                self.state["inform_url"], self.found, self.search_t = "", [], 0
         with self.lock:
             self.cfg.update(new)
             if ports_changed:
@@ -767,13 +820,36 @@ class Agent(object):
         self.sync()
 
     def job_reset(self):
-        self.log("adoption reset from the dashboard; also forget the switch in UniFi")
+        self.log("adoption reset from the switch's page; also forget the switch in UniFi")
         self.reset_adoption()
 
-    def job_power_cycle(self, idx):
+    def job_port(self, idx, what):
+        """One port switched on the switch's own page, while UniFi does not manage the ports."""
         name = self.port_name(idx)
-        if name:
-            self.power_cycle(name)
+        if not name:
+            return
+        if what == "cycle":
+            p = self.poe.get(name)
+            if not p or p["admin"] in ("off", "never") or name in self.cfg["protected"] or name == self.cfg["uplink"]:
+                self.log("%s: no power to cycle there, or it is the way to the network", name)
+            else:
+                self.cycle_power(name)
+        elif self.cfg["apply"] or name in self.cfg["protected"] or name == self.cfg["uplink"]:
+            self.log("%s: left as it is, UniFi manages the ports or it is the way to the network", name)
+        else:
+            self.log("%s: %s, from the switch's page", name, what)
+            self.typed(["interface " + name, {"on": " no shutdown", "off": " shutdown", "poeon": " power inline auto", "poeoff": " power inline never"}[what]])
+
+    def job_backup(self):
+        name = "flash:unifi-%s.cfg" % time.strftime("%Y%m%d-%H%M%S")
+        try:
+            self.ios.show("show running-config | redirect " + name)
+            self.log("backup of the configuration: %s", name)
+        except ios.IosError as exc:
+            self.log("no backup: %s", exc)
+
+    def job_reload(self):
+        self.reload("the switch's page")
 
     def job_save(self):
         try:
@@ -796,11 +872,11 @@ class Agent(object):
             if time.time() - self.read_ok > STALE_MAX:
                 return 15   # silent, so UniFi shows it disconnected instead of an old picture
         self.drift()
-        if not self.inform_url and self.cfg["auto"]:
+        if not self.cfg["inform_url"]:
             self.find_controller()
         if not self.inform_url:
-            self.contact = "no inform URL set"
-            return 15
+            self.contact = "looking for the UniFi controller"
+            return 5
         return self.inform_once()
 
     def run(self):

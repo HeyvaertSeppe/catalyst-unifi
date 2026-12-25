@@ -20,10 +20,11 @@ guestshell enable
 copy usbflash0:unifi3650.tar flash:unifi3650.tar
 archive tar /xtract flash:unifi3650.tar flash:unifi3650
 
-! 4. The password of the dashboard, the controller, and a check. Stop here if the check reports a failure.
+! 4. The password of the page, and a check. Stop here if the check reports a failure.
 guestshell run python /flash/unifi3650/agent/ctl.py password
-guestshell run python /flash/unifi3650/agent/ctl.py inform http://<address-of-the-controller>:8080/inform
 guestshell run python /flash/unifi3650/agent/ctl.py check
+! The agent finds the controller by itself. Only if it is in another network:
+!   guestshell run python /flash/unifi3650/agent/ctl.py inform http://<address-of-the-controller>:8080/inform
 
 ! 5. Start the agent, now and after every reload or crash.
 configure terminal
@@ -34,7 +35,18 @@ event manager applet unifi-agent authorization bypass
 end
 write memory
 
-! The dashboard is at http://<address-of-the-switch>:8880 within two minutes.
+! Its page is at http://<address-of-the-switch>:8880 within two minutes.
+
+! 6. The page on port 443, in the place of Cisco's.
+configure terminal
+no ip http secure-server
+no ip http server
+end
+guestshell run python /flash/unifi3650/agent/ctl.py web
+guestshell run python /flash/unifi3650/agent/ctl.py check
+write memory
+! "Page on port 443: ok" and "IOS access: ok"? Then it is at https://<address-of-the-switch>.
+! If not: guestshell run python /flash/unifi3650/agent/ctl.py unweb, and `ip http secure-server` again.
 
 ! To take it all away again (your switching settings stay as they are at that moment):
 !   configure terminal
@@ -43,4 +55,7 @@ write memory
 !   guestshell run python /flash/unifi3650/agent/ctl.py stop
 !   delete /recursive /force flash:unifi3650
 !   guestshell destroy
+!   configure terminal
+!   ip http secure-server
+!   end
 !   write memory

@@ -2,20 +2,20 @@
 
 A script that runs **on the switch itself** and makes a Catalyst 2960-X (made with the 48-port PoE models in mind) appear in
 UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients in UniFi, and set ports, VLANs and
-[routing between VLANs](#let-the-switch-route-between-vlans) there.
-No extra computer, no change to IOS.
+[routing between VLANs](#let-the-switch-route-between-vlans) there. It finds your UniFi controller by itself, and in the place of Cisco's web page
+the switch gets [a page of its own](#the-page-of-the-switch), in the style of UniFi. No extra computer, no change to IOS.
 
 > **Status.** A real UniFi Network 10.6 controller adopts it, and what was set there arrived: names, VLANs, PoE,
 > networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
 > configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
 > The switch in those tests was **simulated**. On a real 2960X-48LPS-L (IOS 15.2(7)E13) the installer, the backup, adoption, clients, PoE
-> watts, the pretended update and taking over the settings have worked. The faster reports of version 2.2 have been measured with a
-> simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
+> watts, the pretended update and taking over the settings have worked. **New in version 2.3 and not yet tried on a real switch**: finding the
+> controller, and the web page. The faster reports of version 2.2 have been measured with a simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
 ## What you need
 
 - A 2960-X with IOS 15.2(7)E or later (`show version`). Older versions may do; the installer checks.
-- The IP address of your UniFi controller. The switch must be able to reach it on port 8080.
+- A UniFi controller that the switch can reach on port 8080. You do not have to know its address.
 - A computer that reaches the switch over the network, or a USB stick that the switch accepts (many are not; see step 1).
 
 ## Install
@@ -47,8 +47,9 @@ No extra computer, no change to IOS.
 
        tclsh flash:install.tcl
 
-   It asks for the controller's address, checks the switch, **makes a backup of the
-   configuration** (`flash:before-unifi-<date>.cfg`) and starts the agent. **It changes none of your ports.**
+   It checks the switch, **makes a backup of the configuration** (`flash:before-unifi-<date>.cfg`), looks for your UniFi controller, starts
+   the agent, and puts its page on `https://<switch>`. It asks for a name and password only if the switch has no login yet. **It changes none of
+   your ports.** Some steps take minutes.
 3. **Adopt.** Within five minutes the switch is in UniFi, *UniFi Devices*: press **Adopt**.
 4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
    - Open UniFi Network in the browser of a computer, at its own address (`https://192.168...`, not `unifi.ui.com`).
@@ -57,6 +58,34 @@ No extra computer, no change to IOS.
      `allow pasting` first.) It shows what it will make in UniFi; press OK.
 
    Some minutes later it says *done*. From then on you manage the switch in UniFi. When all is well: `write memory`
+
+## How it finds the controller
+
+By itself, whatever your network is called. The switch starts from its own address and mask: is it 192.168.1.2 and the controller 192.168.1.200, it finds that.
+It looks at the devices it knows first, then at the rest of its own network, and in larger networks at the likely part. When the controller moves to
+another address, the switch finds it again, and only that same controller. A switch that was adopted already stays with its controller.
+
+Is the controller in **another network**? Give its address on the switch's page, or type `unifi controller 10.1.2.219`; or let the DNS name `unifi`
+point to it. `unifi controller auto` goes back to finding it.
+
+## The page of the switch
+
+`https://<address of the switch>`, on the normal port, where Cisco's page was. The installer turns the web server on if it was off, and turns off
+port 80. Cisco's page is no longer served; IOS itself stays, because the switch cannot work without it.
+
+- **Signing in**: the browser asks for a user of the switch with privilege 15, the same one as for SSH. It warns once about the certificate, which
+  the switch made itself.
+- **Overview**: all ports as on the front of the switch, adopted or not, PoE, temperature, clients.
+- **Ports**: power cycle, PoE off or on, port off or on. Once UniFi configures the switch, you do that in UniFi. The uplink cannot be turned off.
+- **UniFi**: the controller, what UniFi would change, and letting UniFi configure the switch.
+- **Settings**: save the configuration, backup, restart. **Log**: the messages of the agent and the switch.
+
+The first page takes some seconds, a button up to half a minute: the switch has a slow processor, and it also talks to UniFi.
+To sign out, close the browser. To change the password: `configure terminal`, `username <name> privilege 15 secret <new password>`.
+
+**Cisco's page back**: `configure terminal`, `no ip http path`, `ip http server`. **Its files gone for good**, which only frees space: `dir /recursive flash: | include html`
+shows whether there is a folder `html` in the folder of your IOS image; then `delete /recursive /force flash:<that folder>/html`. Take care to name exactly that folder: the
+image next to it is what the switch starts from.
 
 ## Taking over the present settings
 
@@ -97,7 +126,8 @@ Good to know:
 | `unifi apply on` / `off` | let UniFi configure the switch now, whatever it has, or stop that |
 | `unifi backup` | copy the configuration to the flash; the installer and `apply` do that too |
 | `unifi uplink Gi1/0/48` | the port towards your network, if it found the wrong one or none |
-| `unifi controller 192.168.1.10` | another controller |
+| `unifi controller auto` | find the controller by itself (that is how it starts) |
+| `unifi controller 192.168.1.10` | use this one |
 | `unifi routing on` | make the switch ready to route between VLANs; needs one restart |
 | `unifi forget` | after you removed the switch in UniFi: be adopted again |
 | `unifi restart on` | let UniFi restart the switch |
@@ -129,7 +159,7 @@ What IOS can do only in part:
 | Fixed DHCP addresses | for devices that send a client identifier. The others get an address from the range |
 | 802.1X | needs one step by hand, [below](#8021x) |
 
-**Not possible**: the dashboard that the 3650 has, real firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
+**Not possible**: real firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
 is shown.
 
 **Updates.** UniFi may offer an update for this switch. Press *Update*: the agent only pretends. Nothing is downloaded or installed, UniFi sees the version that
@@ -185,12 +215,11 @@ with a user of your own, and keep that session open until you have logged in a s
 
 After that the RADIUS server, port modes, MAC authentication and fallback VLAN come from UniFi.
 
-## Can the web interface of the switch be replaced instead?
+## Why the page alone is not enough
 
-No, and this is why. The pages of the 2960-X's web interface are files on the flash, and you can indeed replace them. But the switch
-only *serves* them: their code runs in the browser on your computer. Close the browser and nothing is left to talk to UniFi. The one
-place where a 2960-X runs a program of yours by itself is Tcl, started by the Embedded Event Manager, and that is what this uses.
-(The 3650 has Guest Shell, a small Linux. The 2960-X does not.)
+The switch only *serves* its page; the code in it runs in your browser. Close the browser and nothing is left to talk to UniFi. The one
+place where a 2960-X runs a program of yours by itself is Tcl, started by the Embedded Event Manager. That is the agent, and the buttons of the page
+hand their work to it.
 
 ## How it stays safe
 
@@ -224,7 +253,13 @@ Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in 
 
 - **Something from UniFi does not arrive.** `unifi plan` shows what is still to be done, what waits for you, and what IOS cannot do.
 
-- **It does not appear in UniFi.** `unifi status`. Is the address right, and does `telnet <controller> 8080` connect?
+- **It does not appear in UniFi.** `unifi status` says which controller it found. None? It must be in the same network, or be given:
+  `unifi controller <address>`. Does `telnet <controller> 8080` connect?
+- **The page does not open.** Use `https://`, not `http://`. `show ip http server secure status` must say *Enabled*, and `show ip http server status`
+  must show `flash:` as its path. An old switch may offer only encryption that a current browser refuses; then
+  `ip http server` puts the same page on `http://<switch>`, without encryption.
+- **The page keeps asking for the password.** The user needs privilege 15: `show running-config | include username`.
+- **The page shows everything, but its buttons do nothing.** Run the installer again and read what step 7 and 8 say.
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running.
 - **You use TACACS or `aaa authorization`.** The event manager needs a user name then: `event manager session cli username <name>`.
 - **Slow switch.** `unifi test` shows the time a report takes. `unifi pace calm` lets the agent work about a quarter of
@@ -236,9 +271,14 @@ Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in 
 
     configure terminal
      no event manager applet unifi2960x
+     no event manager applet unifi-web
      no alias exec unifi
+     no ip http path
      end
     delete /force flash:unifi2960x*
+    delete /force flash:home.html
+    delete /force flash:home.shtml
+    delete /force flash:index.html
     write memory
 
 To go back to the configuration as it was: `dir flash: | include before-unifi`, and then `configure replace flash:before-unifi-<date>.cfg`.
@@ -248,6 +288,10 @@ The VLANs with their names are in the file ending in `.vlans`; IOS does not keep
 
 The adoption key is in `flash:unifi2960x.a` and `.b`; whoever has enable rights can read it, as with the running configuration. The
 traffic with the controller is encrypted with it (AES-GCM), and forged or repeated answers are refused. No login is stored.
+
+Whoever signs in to the page can do everything on the switch, as with Cisco's page. IOS's web server cannot tell a click on this page from one that another website
+makes your browser send while you are signed in. So close the browser when you are done, and let only your own computers in, for example:
+`access-list 23 permit 10.1.1.0 0.0.0.255` and `ip http access-class 23`.
 With 802.1X on, those files and the running configuration also hold the secret of your RADIUS server.
 
 ## Development
@@ -255,6 +299,7 @@ With 802.1X on, those files and the running configuration also hold the secret o
     2960x/build.sh                      # makes dist/2960x/
     cd tests && python3 test_2960x.py   # TCLSH=<path> picks the interpreter
     tclsh tests/install2960_test.tcl
+    python3 tests/demo2960.py           # the page, on http://127.0.0.1:8881 (cisco / cisco), no switch needed
 
 IOS has Tcl **8.3.4**. Run both tests with that version as well: a newer one accepts code that the switch refuses. It builds from
 `core-8-3-4` of github.com/tcltk/tcl with `CC="gcc -m32 -std=gnu89 -fwrapv" ./configure --disable-shared --disable-load`.

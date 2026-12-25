@@ -1,9 +1,11 @@
-"""Set-up from the IOS prompt, for the first start and for when the dashboard cannot be reached.
+"""Set-up from the IOS prompt, for the first start and for when the page cannot be reached.
 
     guestshell run python /flash/unifi3650/agent/ctl.py <one of these>
 
     check                      what Guest Shell can do on this switch
-    password                   set a new dashboard password and show it
+    web                        starts the page on port 443, and says whether it answers there
+    unweb                      ends that; the page on port 8880 stays
+    password                   a new password for the page, and show it
     inform <url>               the controller, like http://192.168.1.10:8080/inform (else the agent looks for it)
     uplink <port>              like Te1/1/4
     protect <port,port|none>   ports UniFi may never change, like Gi1/0/48
@@ -53,9 +55,9 @@ def check(cfg):
     s.settimeout(3)
     try:
         s.connect(("127.0.0.1", cfg["web_port"]))
-        print("Dashboard listens on port", cfg["web_port"])
+        print("The page listens on port", cfg["web_port"])
     except (socket.error, OSError):
-        print("Dashboard: nothing listens on port", cfg["web_port"], "(agent not running?)")
+        print("The page: nothing listens on port", cfg["web_port"], "(agent not running?)")
     s.close()
     if cfg["inform_url"]:
         try:
@@ -64,6 +66,25 @@ def check(cfg):
             print("Controller reachable:", cfg["inform_url"])
         except (socket.error, OSError) as exc:
             print("Controller NOT reachable:", cfg["inform_url"], exc)
+
+
+def web(cfg):
+    import front
+    if os.path.exists(front.OFF):
+        os.remove(front.OFF)
+    problem = front.start(cfg["web_port"])
+    print("Page on port 443:", problem or ("ok" if front.works() else "it does not answer"))
+
+
+def unweb(keep=True):
+    import front
+    if keep and os.path.isdir(os.path.dirname(front.OFF)):
+        open(front.OFF, "w").close()
+    lock = front.held(front.LOCK)
+    if lock:                        # nobody holds it, so the number in it is an old one
+        return lock.close() or print("page on port 443: not running")
+    os.kill(int(open(front.LOCK).read()), signal.SIGTERM)
+    print("page on port 443: ended")
 
 
 def stop():
@@ -117,7 +138,7 @@ def main():
     if what == "password":
         password = binascii.hexlify(os.urandom(8)).decode("ascii")
         change(store, web_password=agent.hash_password(password))
-        print("Dashboard password:", password)
+        print("Password of the page:", password)
     elif what == "inform" and len(sys.argv) > 2:
         problem = agent.url_problem(sys.argv[2])
         if problem:
@@ -133,8 +154,13 @@ def main():
         plan()
     elif what == "check":
         check(cfg)
+    elif what == "web":
+        web(cfg)
+    elif what == "unweb":
+        unweb()
     elif what == "stop":
         stop()
+        unweb(False)
     else:
         print(__doc__)
 

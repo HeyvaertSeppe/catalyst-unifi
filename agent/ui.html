@@ -3,105 +3,133 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Catalyst to UniFi</title>
+<meta name="color-scheme" content="light dark">
+<title>Switch</title>
+<!-- unifi-web -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='9' width='30' height='14' rx='3' fill='%23e9ebee'/%3E%3Cg fill='%23006fff'%3E%3Crect x='5' y='13' width='5' height='6' rx='1'/%3E%3Crect x='13' y='13' width='5' height='6' rx='1'/%3E%3Crect x='21' y='13' width='5' height='6' rx='1'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
-<main id="login" hidden>
-  <form id="login-form">
-    <h1>Catalyst to UniFi</h1>
-    <label for="pw">Password</label>
-    <input id="pw" type="password" autocomplete="current-password" required>
-    <button class="primary">Sign in</button>
-    <p id="login-msg" role="alert"></p>
-  </form>
-</main>
+<svg class="defs" width="0" height="0" aria-hidden="true">
+ <symbol id="sw" viewBox="0 0 120 44"><rect x="1" y="1" width="118" height="42" rx="7" fill="var(--disc)" stroke="var(--line)" stroke-width="1.5"/><g class="lamp" fill="currentColor"><rect x="12" y="10" width="10" height="10" rx="2"/><rect x="26" y="10" width="10" height="10" rx="2"/><rect x="40" y="10" width="10" height="10" rx="2"/><rect x="54" y="10" width="10" height="10" rx="2"/><rect x="68" y="10" width="10" height="10" rx="2"/><rect x="12" y="24" width="10" height="10" rx="2"/><rect x="26" y="24" width="10" height="10" rx="2"/><rect x="40" y="24" width="10" height="10" rx="2"/><rect x="54" y="24" width="10" height="10" rx="2"/><rect x="68" y="24" width="10" height="10" rx="2"/></g><rect x="92" y="14" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</svg>
+
+<div id="gate" class="gate" hidden>
+ <form id="login">
+  <svg class="pic" aria-hidden="true"><use href="#sw"/></svg>
+  <h1 class="product">Switch</h1>
+  <p class="soft">Sign in to this switch</p>
+  <label class="f">Password<input type="password" id="pw" autocomplete="current-password" required></label>
+  <p class="err" id="login-msg" role="alert"></p>
+  <button>Sign In</button>
+ </form>
+</div>
 
 <div id="app" hidden>
-  <header>
-    <div>
-      <h1 id="title">Catalyst</h1>
-      <p id="subtitle"></p>
+ <header><svg aria-hidden="true"><use href="#sw"/></svg><b class="product">Switch</b><span class="r"><button id="out" hidden>Sign Out</button></span></header>
+ <div class="app">
+  <nav aria-label="Pages">
+   <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="6" width="15" height="8" rx="2"/><path d="M6 9v2M9 9v2M12 9v2"/></svg>Overview</button>
+   <button data-p="portpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 4h12v9h-3v3H7v-3H4z"/></svg>Ports</button>
+   <button data-p="unifi"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="14.5" r="1.6"/><path d="M6.4 11a5.2 5.2 0 0 1 7.2 0M3.6 8a9.2 9.2 0 0 1 12.8 0"/></svg>UniFi</button>
+   <button data-p="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7"/><circle cx="12.2" cy="6" r="2.2"/><circle cx="7.8" cy="14" r="2.2"/></svg>Settings</button>
+   <button data-p="logpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h12M4 10h12M4 15h7"/></svg>Log</button>
+  </nav>
+  <main>
+   <p class="note bad" id="alert" role="alert" hidden></p>
+
+   <section id="overview" hidden>
+    <div class="card hero">
+     <svg class="pic" id="pic" aria-hidden="true"><use href="#sw"/></svg>
+     <div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p></div>
     </div>
-    <div class="right">
-      <p id="contact"></p>
-      <button id="logout" class="quiet">Sign out</button>
+    <div class="card"><div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul></div>
+    <div class="two">
+     <div class="card"><h2>Details</h2><dl id="details"></dl></div>
+     <div class="card"><h2>Now</h2><dl id="now"></dl><div id="poebar"><div class="bar"><i></i></div></div></div>
     </div>
-  </header>
+   </section>
 
-  <p id="alert" role="alert" hidden></p>
+   <section id="portpage" hidden>
+    <h1>Ports</h1>
+    <div class="card"><div class="face"></div></div>
+    <div class="card" id="port" hidden><h2 id="pname"></h2><dl id="pfacts"></dl><p class="soft" id="phint"></p><div class="row" id="pdo"></div></div>
+    <div class="card scroll"><table><thead><tr><th>Port<th>Name<th>Link<th>VLAN<th>Power<th class="n">Clients</tr></thead><tbody id="plist"></tbody></table></div>
+   </section>
 
-  <section id="face-wrap" aria-label="Ports">
-    <div class="scroll"><div id="face"></div></div>
-    <ul id="legend">
-      <li><i class="s10000"></i>10 Gb</li><li><i class="s1000"></i>1 Gb</li><li><i class="s100"></i>100 Mb or less</li>
-      <li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Giving PoE power</li>
-    </ul>
-    <div id="port" hidden></div>
-  </section>
+   <section id="unifi" hidden>
+    <h1>UniFi</h1>
+    <div class="card">
+     <h2>Controller</h2>
+     <p class="soft" id="cnow"></p>
+     <form id="cform" class="narrow">
+      <label class="check"><input type="radio" name="c" value="auto"><span>Find it automatically</span></label>
+      <label class="check"><input type="radio" name="c" value="ip"><span>Use this address</span></label>
+      <input type="text" id="caddr" inputmode="decimal" placeholder="192.168.1.10" aria-label="Address of the controller" autocomplete="off">
+      <p class="err" role="alert"></p>
+      <div class="row"><button>Save</button></div>
+     </form>
+     <div class="line top"><div><b>Forget the controller</b><br><span class="soft">Then it can be adopted again. Remove the switch in UniFi too. The settings on the switch stay.</span></div><button class="danger" id="forget">Forget</button></div>
+    </div>
+    <div class="card">
+     <h2>Who configures the switch</h2>
+     <p class="soft" id="anow"></p>
+     <div class="row"><button id="apply"></button><button class="quiet" id="compare">Show what UniFi would change</button></div>
+     <ul id="notes"></ul>
+     <div id="plan"></div>
+    </div>
+    <div class="card">
+     <h2>Way to your network</h2>
+     <p class="soft">The port towards your router. UniFi's port settings are never put on it, and it is never turned off.</p>
+     <form id="uform" class="narrow">
+      <label class="f">Uplink port<select id="uplink"></select></label>
+      <div id="guard" hidden><label class="f">Protected ports<input type="text" id="protected" placeholder="Gi1/0/48" autocomplete="off"></label><p class="soft">UniFi can never change these either. Put the port with the management cable here.</p></div>
+      <p class="err" role="alert"></p>
+      <div class="row"><button>Save</button></div>
+     </form>
+    </div>
+   </section>
 
-  <section id="numbers" aria-label="Switch"></section>
+   <section id="settings" hidden>
+    <h1>Settings</h1>
+    <div class="card">
+     <h2>Switch</h2>
+     <div class="line"><div><b>Save the configuration</b><br><span class="soft">Else changes are gone after a restart.</span></div><button class="quiet" id="save">Save</button></div>
+     <div class="line" id="backupl"><div><b>Backup</b><br><span class="soft">A copy of the configuration on the switch's own memory.</span></div><button class="quiet" id="backup">Make Backup</button></div>
+     <div class="line"><div><b>Restart</b><br><span class="soft">The network behind it is gone for about 5 minutes. What is not saved is lost.</span></div><button class="danger" id="reload">Restart</button></div>
+    </div>
+    <div class="card">
+     <h2>Options</h2>
+     <label class="check" id="savel"><input type="checkbox" id="autosave"><span>Save the configuration after each change by UniFi</span></label>
+     <label class="check"><input type="checkbox" id="mayrestart"><span>UniFi may restart the switch</span></label>
+     <label class="check" id="calml"><input type="checkbox" id="calm"><span>Report less often, which asks less of the switch</span></label>
+     <form id="oform" class="narrow" hidden>
+      <label class="f">Address shown in UniFi<input type="text" id="report_ip" placeholder="Chosen automatically" autocomplete="off"></label>
+      <label class="f">MAC address in UniFi<input type="text" id="mac" autocomplete="off"></label>
+      <label class="f">Ports to show<input type="text" id="shown" placeholder="All ports of the first switch" autocomplete="off"></label>
+      <p class="err" role="alert"></p>
+      <div class="row"><button>Save</button></div>
+     </form>
+    </div>
+    <div class="card" id="pass">
+     <h2>Password</h2>
+     <form id="pform" class="narrow" hidden>
+      <label class="f">Present password<input type="password" id="p0" autocomplete="current-password" required></label>
+      <label class="f">New password<input type="password" id="p1" autocomplete="new-password" minlength="10" maxlength="128" required></label>
+      <label class="f">Repeat it<input type="password" id="p2" autocomplete="new-password" required></label>
+      <p class="err" role="alert"></p>
+      <div class="row"><button>Change Password</button></div>
+     </form>
+     <p class="soft" id="ownpass" hidden>This page takes the users of the switch itself, the same as for SSH. To change a password, type on the switch: <code>configure terminal</code> and <code>username &lt;name&gt; privilege 15 secret &lt;new password&gt;</code>. To sign out, close the browser.</p>
+    </div>
+   </section>
 
-  <div class="cols">
-    <section>
-      <h2>Adoption</h2>
-      <p id="adopt-text"></p>
-      <form id="adopt-form">
-        <label for="inform_url">Inform URL</label>
-        <input id="inform_url" inputmode="url" placeholder="http://192.168.1.10:8080/inform">
-        <label for="report_ip">Address shown in UniFi</label>
-        <input id="report_ip" placeholder="chosen automatically">
-        <p class="hint" id="ip-hint"></p>
-        <label for="mac">MAC address in UniFi</label>
-        <input id="mac">
-        <div class="row"><button class="primary">Save</button>
-        <button type="button" id="reset" class="danger">Reset adoption</button></div>
-      </form>
-    </section>
-
-    <section>
-      <h2>Who configures the switch</h2>
-      <label class="switch"><input type="checkbox" id="apply"> <span>Let UniFi configure this switch</span></label>
-      <p class="hint">While this is off, the switch is only shown in UniFi and nothing is changed on it.</p>
-      <label class="switch"><input type="checkbox" id="save"> <span>Save to the startup config after each change</span></label>
-      <label class="switch"><input type="checkbox" id="allow_restart"> <span>Let UniFi restart the switch</span></label>
-      <form id="ports-form">
-        <label for="uplink">Uplink port</label>
-        <select id="uplink"></select>
-        <p class="hint">Never shut down, and the only port trusted for DHCP snooping.</p>
-        <label for="protected">Protected ports</label>
-        <input id="protected" placeholder="Gi1/0/48">
-        <p class="hint">UniFi can never change these. Put the port that carries the management cable here.</p>
-        <label for="ports">Ports to show</label>
-        <input id="ports" placeholder="all ports of the first switch">
-        <div class="row"><button class="primary">Save</button></div>
-      </form>
-    </section>
-  </div>
-
-  <section>
-    <h2 id="plan-title">Changes</h2>
-    <p id="plan-text"></p>
-    <ul id="notes"></ul>
-    <div id="plan"></div>
-    <div class="row"><button id="sync">Compare again</button><button id="save-now">Save to startup config now</button></div>
-  </section>
-
-  <section>
-    <h2>Log</h2>
-    <pre id="log" tabindex="0"></pre>
-  </section>
-
-  <section>
-    <h2>Dashboard password</h2>
-    <form id="pw-form" class="narrow">
-      <label for="old">Current password</label><input id="old" type="password" autocomplete="current-password" required>
-      <label for="new">New password</label><input id="new" type="password" autocomplete="new-password" minlength="10" required>
-      <div class="row"><button>Change password</button></div>
-    </form>
-  </section>
+   <section id="logpage" hidden><h1>Log</h1><div class="card"><pre id="log" tabindex="0"></pre></div></section>
+  </main>
+ </div>
 </div>
 <p id="toast" role="status"></p>
+<script src="/backend.js"></script>
 <script src="/ui.js"></script>
 </body>
 </html>

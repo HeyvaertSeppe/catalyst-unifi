@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -159,8 +160,8 @@ class Auto(Base):
         self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", []))
 
     def test_what_counts_as_a_controller(self):
-        answers = {b'{"meta":{"rc":"ok","uuid":"7907cc38-eaa6-4e0d-b528-f60772a90cab"},"data":[]}': True,   # 10.6.111
-                   b'{"status":"ok"}': False, b'<html>': False, b'[]': False}
+        answers = {b'{"meta":{"rc":"ok","uuid":"7907cc38-eaa6-4e0d-b528-f60772a90cab"},"data":[]}': "7907cc38-eaa6-4e0d-b528-f60772a90cab",   # 10.6.111
+                   b'{"meta":{"rc":"ok","server_version":"7.0.1"}}': "", b'{"status":"ok"}': None, b'<html>': None, b'[]': None}
 
         class Conn(object):
             def __init__(self, *a, **k): pass
@@ -171,21 +172,88 @@ class Auto(Base):
         old, find.inform.httplib.HTTPConnection = find.inform.httplib.HTTPConnection, Conn
         try:
             for Conn.body, yes in answers.items():
-                self.assertEqual(find.answers("x"), yes, Conn.body)
+                self.assertEqual(find.who("x"), yes, Conn.body)
         finally:
             find.inform.httplib.HTTPConnection = old
 
-    def test_controller_is_found(self):
-        self.a.cfg["inform_url"], old = "", find.controllers
+    def test_where_it_looks(self):
+        """Always in the network that follows from the address and mask of the moment, the nearest first."""
+        n = find.hosts("192.168.1.2", 24)
+        self.assertEqual((n[0], n[-1], len(n), "192.168.1.200" in n, "192.168.1.2" in n), ("192.168.1.1", "192.168.1.254", 253, True, False))
+        n = find.hosts("10.1.1.51", 22)
+        self.assertEqual((n[0], len(n), "10.1.2.219" in n), ("10.1.1.0", 1021, True))
+        n = find.hosts("10.200.7.9", 8)
+        self.assertEqual((n[0], len(n), "10.200.255.254" in n), ("10.200.7.0", 65533, True))
+        self.assertEqual((len(find.hosts("172.16.5.5", 30)), find.hosts("172.16.5.5", 31), find.hosts("172.16.5.5", 32)), (1, [], []))
+        self.a.ifs = {"Gi0/0": {"ip": "192.168.1.2", "bits": 24}}
+        self.assertEqual(self.a.networks()[0], ("192.168.1.2", 24))
+
+    def test_search(self):
+        there = {"10.1.2.219": "id-1", "10.1.1.9": "id-2", "10.1.1.8": "id-2"}
+        old, find.who = find.who, lambda host, timeout=2: there.get(host)
+        name, find.socket.gethostbyname = find.socket.gethostbyname, lambda h: "10.9.9.9"
         try:
-            find.controllers = lambda own: ["http://192.0.2.5:8080/inform", "http://192.0.2.6:8080/inform"]
-            self.a.cycle()
-            self.assertEqual(self.a.cfg["inform_url"], "")              # two: a person decides
-            find.controllers, self.a.search_t = (lambda own: [self.ctl.url]), 0
-            self.a.cycle()
-            self.assertEqual((self.a.cfg["inform_url"], len(self.ctl.seen)), (self.ctl.url, 1))
+            u = find.url
+            self.assertEqual(find.controllers([("10.1.1.51", 22)]), [(u("10.1.1.8"), "id-2"), (u("10.1.2.219"), "id-1")])
+            self.assertEqual(find.controllers([("10.1.1.51", 22)], "id-1"), [(u("10.1.2.219"), "id-1")])
+            self.assertEqual(find.controllers([("10.1.1.51", 24)], "id-1"), [])
+            there["10.9.9.9"] = "id-3"          # the network says it by name
+            self.assertEqual(find.controllers([("10.1.1.51", 22)]), [(u("10.9.9.9"), "id-3")])
         finally:
-            find.controllers = old
+            find.who, find.socket.gethostbyname = old, name
+
+    def look(self, *found):
+        """One search, with this outcome."""
+        find.controllers, self.a.search_t = (lambda nets, uuid=None: [f for f in found if uuid in (None, f[1])]), 0
+        self.a.cycle()
+        if self.a.search:
+            self.a.search.join(5)
+        self.a.cycle()
+
+    def test_controller_is_found(self):
+        old, old_who = find.controllers, find.who
+        self.a.cfg["inform_url"] = ""
+        try:
+            self.look()
+            self.assertEqual(self.a.inform_url, "")
+            other = self.ctl.url.replace("127.0.0.1", "localhost")
+            self.look((self.ctl.url, "id-1"), (other, "id-2"))
+            seen = set()
+            for _ in range(4):
+                self.a.cycle()
+                seen.add(self.a.inform_url)
+            self.assertEqual(seen, set([self.ctl.url, other]))          # two: both list it, a person adopts it in one
+            self.look((self.ctl.url, "id-1"))
+            self.assertEqual((self.a.inform_url, self.a.cfg["inform_url"]), (self.ctl.url, ""))
+            self.assertTrue(self.ctl.seen)
+            # adopted, and then the controller is at another address
+            self.a.state.update(adopted=True, controller=["http://192.0.2.9:8080/inform", "id-1"], inform_url="http://192.0.2.9:8080/inform")
+            self.a.contact, self.a.found = "", []
+            self.a.inform_once = lambda: 10
+            self.look((other, "id-2"), (self.ctl.url, "id-1"))
+            self.assertEqual(self.a.inform_url, "http://192.0.2.9:8080/inform")      # not silent for long enough
+            self.a.heard -= agent.SILENT + 1
+            self.look((other, "id-2"))
+            self.assertEqual(self.a.inform_url, "http://192.0.2.9:8080/inform")      # another one is not the one
+            self.look((other, "id-2"), (self.ctl.url, "id-1"))
+            self.assertEqual(self.a.inform_url, self.ctl.url)
+            # what a person typed is never searched for
+            self.a.cfg["inform_url"], find.controllers = "http://192.0.2.7:8080/inform", None
+            self.a.search_t = 0
+            self.a.cycle()
+        finally:
+            find.controllers, find.who = old, old_who
+
+    def test_knows_its_controller(self):
+        old, find.who = find.who, lambda host, timeout=2: "id-1"
+        try:
+            self.a.state["adopted"], self.a.state["inform_url"] = True, "http://192.0.2.5:8080/inform"
+            self.a.know_controller()
+            self.assertEqual(self.a.state["controller"], ["http://192.0.2.5:8080/inform", "id-1"])
+            self.a.reset_adoption()
+            self.assertEqual((self.a.state["controller"], self.a.state["inform_url"]), (["", ""], ""))
+        finally:
+            find.who = old
 
 
 class Report(Base):
@@ -514,10 +582,77 @@ class Dashboard(Base):
         self.assertEqual(self.call("/api/settings", {"uplink": "Te1/1/4", "protected": ["Gi1/0/48"]})[0], 200)
         self.a.cycle()
         self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/4", ["Gi1/0/48"]))
-        for path in ("/", "/ui.js", "/ui.css"):
+        for path in ("/", "/ui.js", "/ui.css", "/backend.js"):
             self.assertEqual(self.call(path)[0], 200)
         for path in ("/state/state.json", "/../state/state.json", "/agent.py"):
             self.assertEqual(self.call(path)[0], 404)
+
+    def test_page_switches_ports(self):
+        self.a.cycle()
+        self.call("/api/login", {"password": "correct horse"})
+        for bad in ({"port": 5, "do": "reload"}, {"port": "x", "do": "on"}, {"do": "no"}):
+            self.assertEqual(self.call("/api/port", bad)[0], 400)
+
+        def do(port, what):
+            self.assertEqual(self.call("/api/port", {"port": port, "do": what})[0], 200)
+            self.a.cycle()
+        do(5, "off")
+        do(2, "poeoff")
+        self.assertIn("shutdown", self.lines("GigabitEthernet1/0/5"))
+        self.assertIn("power inline never", self.lines("GigabitEthernet1/0/2"))
+        do(5, "on")
+        do(2, "poeon")
+        self.assertNotIn("shutdown", self.lines("GigabitEthernet1/0/5"))
+        self.assertNotIn("power inline never", self.lines("GigabitEthernet1/0/2"))
+        self.sw.sent[:] = []
+        do(2, "cycle")
+        self.assertEqual([l.strip() for l in self.sw.sent if "power" in l], ["power inline never", "power inline auto"])
+        self.a.cfg.update(protected=["Gi1/0/6"], uplink="Gi1/0/7", auto=False)
+        do(6, "off")
+        do(7, "off")
+        self.a.cfg["apply"] = True
+        do(8, "off")
+        self.assertNotIn("shutdown", self.lines("GigabitEthernet1/0/6") + self.lines("GigabitEthernet1/0/7") + self.lines("GigabitEthernet1/0/8"))
+        for what in ("backup", "reload"):
+            self.assertEqual(self.call("/api/" + what, {})[0], 200)
+        shown, self.a.ios.show = [], lambda c: shown.append(c) or ""
+        while self.a.jobs:
+            name, args = self.a.jobs.popleft()
+            getattr(self.a, "job_" + name)(*args)
+        self.assertTrue(shown[0].startswith("show running-config | redirect flash:unifi-") and shown[1] == "event manager run unifi-reload", shown)
+
+    def test_https(self):
+        """The page on port 443, started through a sudo that wants a terminal, as on Guest Shell's CentOS."""
+        try:
+            import front
+        except ImportError as exc:
+            return self.skipTest(str(exc))
+        d, path, uid = tempfile.mkdtemp(), os.environ["PATH"], os.getuid
+        saved, port = (front.PEM, front.LOCK), socket.socket()
+        port.bind(("127.0.0.1", 0))
+        n = port.getsockname()[1]
+        front.PEM, front.LOCK = d + "/web.pem", d + "/lock"
+        with open(d + "/sudo", "w") as f:
+            f.write("#!/bin/sh\n[ -t 0 ] || { echo no terminal; exit 1; }\nshift\nexec \"$@\"\n")
+        os.chmod(d + "/sudo", 0o755)
+        os.environ["PATH"], os.getuid = d + ":" + path, lambda: 1000
+        pid = 0
+        try:
+            self.assertIn("in use", front.start(self.server.server_address[1], n))     # Cisco's page is still there
+            port.close()
+            self.assertEqual(front.start(self.server.server_address[1], n), "")
+            self.assertTrue(front.works(n))
+            self.assertEqual(front.start(self.server.server_address[1], n), "")      # runs already
+            pid = int(open(front.LOCK).read())
+            with open("/proc/%d/status" % pid) as f:
+                self.assertIn("Uid:\t1000\t1000" if uid() == 0 else "Uid:", f.read())
+            self.assertEqual(os.stat(front.PEM).st_mode & 0o777, 0o600)
+        finally:
+            os.environ["PATH"], os.getuid = path, uid
+            front.PEM, front.LOCK = saved
+            if pid:
+                os.kill(pid, 15)
+            shutil.rmtree(d)
 
     def test_too_many_wrong_passwords(self):
         self.assertEqual([self.call("/api/login", {"password": "x"})[0] for _ in range(11)][-1], 429)

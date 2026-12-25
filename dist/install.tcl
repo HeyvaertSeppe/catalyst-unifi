@@ -62,9 +62,30 @@ proc install {} {
         "action 1.0 cli command \"enable\"" "action 2.0 cli command \"guestshell run python /flash/unifi3650/agent/boot.py\""
     puts [run "guestshell run python /flash/unifi3650/agent/boot.py"]
 
+    say "Its page takes the place of Cisco's, on port 443"
+    set was {}
+    foreach l [split [run "show running-config | include ^ip http"] "\n"] { set l [string trim $l]; if {[regexp {^ip http (secure-)?server$} $l]} { lappend was $l } }
+    ios_config "no ip http secure-server" "no ip http server"
+    set page ""
+    for {set i 0} {$i < 6} {incr i} {
+        after 5000
+        set page [run "$ctl web"]
+        if {[regexp {443: ok} $page]} break
+    }
+    if {[regexp {443: ok} $page] && ![regexp {IOS access: ok} [run "$ctl check"]]} { set page "the agent needs Cisco's web server to be on" }
+    set https [regexp {443: ok} $page]
+    if {!$https} {
+        puts "The page cannot use port 443: $page"
+        run "$ctl unweb"
+        foreach l $was { ios_config $l }
+    }
+
     set address "the address of Gi0/0"
     regexp {GigabitEthernet0/0 +(\d+\.\d+\.\d+\.\d+)} [run "show ip interface brief"] all address
-    puts "\nDone. Dashboard:  http://$address:8880"
+    if {$https} {
+        puts "\nDone. Cisco's page is gone. The new one:  https://$address"
+        puts "(the browser warns once about its certificate; if it cannot be opened, use http://$address:8880)"
+    } else { puts "\nDone. The page of the switch:  http://$address:8880" }
     puts "The agent looks for your UniFi controller by itself. In UniFi, press Adopt."
     puts "To keep this after a reload, type:  write memory"
 }

@@ -35,11 +35,19 @@ class Controller(object):
     def __init__(self, mac=None):
         self.key, self.adopt, self.known, self.cfg, self.version = KEY, False, False, None, "v0"
         self.once, self.seen, self.clock, self.raw = [], [], int(time.time() * 1000), None
+        self.uuid = "7907cc38-eaa6-4e0d-b528-f60772a90cab"
         c = self
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
+
+            def do_GET(self):       # /status, as 10.6.111 answers it
+                body = json.dumps({"meta": {"rc": "ok", "up": True, "server_version": "10.6.111", "uuid": c.uuid}, "data": []}).encode("ascii")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
