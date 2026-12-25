@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+# As a UniFi access point: reachable at 192.168.1.20 as long as nothing on the cable gives it an address.
+START=21
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/libexec/eap245-address
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+}

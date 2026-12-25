@@ -1,5 +1,5 @@
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..d8be6de 100644
+index 48a25e6..4a35096 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -74,6 +74,7 @@ func main() {
@@ -66,7 +66,7 @@ index 48a25e6..d8be6de 100644
  	}
  }
  
-@@ -1498,6 +1516,7 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1498,15 +1516,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  var (
  	ledStarted bool              // the controller has answered once
  	ledShown   *openwrt.LEDState // what the LEDs show now
@@ -74,7 +74,9 @@ index 48a25e6..d8be6de 100644
  	ledCfgPath string            // system_cfg.txt (ledbar.* colour/brightness)
  )
  
-@@ -1505,6 +1524,16 @@ var (
+-// ledWanted: flashing white while starting, white until adopted, fast blue
++// ledWanted: white until adopted, flashing white until the controller of an
++// adopted AP has answered, fast blue
  // flashing for Locate (also with the LED off), dark when the LED is off,
  // else blue or the controller's ledbar colour at its brightness.
  func ledWanted(x *device.Session) openwrt.LEDState {
@@ -89,9 +91,12 @@ index 48a25e6..d8be6de 100644
 +		return s
 +	}
  	switch {
- 	case !ledStarted:
+-	case !ledStarted:
++	case !ledStarted && x.S.Adopted:
  		s := openwrt.LEDWhite
-@@ -1540,6 +1569,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+ 		s.Blink = openwrt.Flash
+ 		return s
+@@ -1540,6 +1570,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  

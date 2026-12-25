@@ -4,13 +4,27 @@
 . /lib/functions.sh
 
 port=eth0
-for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p' | sort -r); do uci -q delete "network.$s"; done
-for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch$/\1/p'); do
-	# EAP245 v3 has a switch between its two sockets and the processor. Without VLAN tables it passes tags as they are.
-	uci set "network.$s.enable_vlan=0"
-done
+vlans() { uci -q show network | sed -n 's/^network\.\([^.=]*\)=switch_vlan$/\1/p'; }
+# EAP245 v3 has a switch chip between its two sockets (2 and 5) and the processor (0). Without VLAN tables it passes tags as they
+# are. But one list with all ports has to stay: also without tables the driver reads in it which ports may talk to each other, and
+# without a list none may, so that the access point is deaf. If anything is unexpected here, OpenWrt's own settings stay.
+name=$(uci -q get network.@switch[0].name)
+ports=$(for s in $(vlans); do uci -q get "network.$s.ports"; done | tr -d t | tr ' ' '\n' | sort -un | tr '\n' ' '); ports=${ports% }
+case "$name:$ports" in
+:*) ;;
+*:0\ [0-9]*)
+	for s in $(vlans | sort -r); do uci -q delete "network.$s"; done
+	uci set network.@switch[0].enable_vlan=0
+	uci add network switch_vlan >/dev/null
+	uci set network.@switch_vlan[-1].device="$name"
+	uci set network.@switch_vlan[-1].vlan=1
+	uci set network.@switch_vlan[-1].ports="$ports"
+	;;
+*) port= ;;
+esac
 for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
 	[ "$(uci -q get "network.$s.name")" = br-lan ] || continue
+	[ -n "$port" ] || continue
 	uci -q delete "network.$s.ports"
 	uci add_list "network.$s.ports=$port"
 done
@@ -22,5 +36,6 @@ uci -q set dhcp.lan.ignore=1 && uci commit dhcp
 uci set system.@system[0].hostname=EAP245; uci commit system
 for s in dnsmasq odhcpd firewall usteer; do [ -x /etc/init.d/$s ] && /etc/init.d/$s disable; done
 /etc/init.d/eap245 enable
+/etc/init.d/eap245-address enable
 /etc/init.d/unifi-openwrt enable
 exit 0

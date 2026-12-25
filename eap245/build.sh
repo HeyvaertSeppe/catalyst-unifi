@@ -20,12 +20,15 @@ F=$W/files; rm -rf "$F"; mkdir -p "$F/usr/bin"
 cp -r "$SRC/packaging/files/." "$F/"; cp -r files/. "$F/"
 sed -i "s/option discovery '0'/option discovery '1'/; s/option enabled '0'/option enabled '1'/; s/option mesh_uplink '0'/option mesh_uplink '1'/; s/option firmware_version ''/option firmware_version '99.99.99.99999'/" "$F/etc/config/unifi-openwrt"
 (cd "$SRC" && GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat go build -trimpath -ldflags '-s -w' -o "$F/usr/bin/uow" ./cmd/uow)
-chmod 755 "$F/etc/init.d/"* "$F/usr/bin/"*
-P="-wpad-basic-mbedtls wpad-mbedtls -ppp -ppp-mod-pppoe hostapd-utils kmod-nft-bridge kmod-veth usteer tc-tiny kmod-sched-core kmod-ifb lldpd ${EXTRA:-}"
+chmod 755 "$F/etc/init.d/"* "$F/usr/bin/"* "$F/usr/libexec/"*
+P="-wpad-basic-mbedtls wpad-mbedtls -ppp -ppp-mod-pppoe hostapd-utils kmod-nft-bridge kmod-veth usteer tc-tiny kmod-sched-core kmod-ifb lldpd rpcd rpcd-mod-iwinfo ${EXTRA:-}"
 for p in ${PROFILES:-tplink_eap245-v3 tplink_eap245-v1}; do
 	make -C "$BUILDER" image PROFILE="$p" PACKAGES="$P" FILES="$F" BIN_DIR="$W/out-$p" > "$W/$p.log" 2>&1 || { tail -30 "$W/$p.log"; exit 1; }
 	ls -l "$W/out-$p" | grep -E "bin|img|elf" || true
 	[ "$T" = ath79 ] || continue
+	for k in rpcd rpcd-mod-iwinfo wpad-mbedtls swconfig dropbear; do
+		grep -q "^$k - " "$W/out-$p"/*.manifest || { echo "$p: $k is not in the image"; exit 1; }
+	done
 	s=${p#tplink_}; s=${s/-/}		# a short name: some versions of TP-Link's page refuse a long one
 	cp "$W/out-$p"/*-factory.bin "$OUT/$s-install.bin"; cp "$W/out-$p"/*-sysupgrade.bin "$OUT/$s-update.bin"
 done

@@ -4,7 +4,8 @@ An image that turns a TP-Link Omada EAP245 into an access point that UniFi Netwo
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,
 [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) and a few settings; no Ubiquiti software.
 
-> **Status: built, but never started on an access point.** The images fit the flash (10.5 of 14.2 MB on the v3). Tried so far, piece by piece:
+> **Status: a first image was started on a v3 and was deaf: no address, no SSH, a blinking light.** The cause is found and solved in the
+> images of 25 December (`eap245v3-install.bin` starts with `6ed3ba47` in `sha256sums.txt`), but these have not been on an access point yet. They fit the flash (10.5 of 14.2 MB on the v3). Tried so far, piece by piece:
 > what a real UniFi Network 10.6 sends for WPA Enterprise and meshing, and that it shows one (pretend) access point meshed to another;
 > that OpenWrt's own programs take the settings; the mesh logic and VLANs over a mesh link in simulations. Radio traffic was not tried.
 > Begin with one EAP245 that you can do without for a while.
@@ -64,15 +65,22 @@ As a UniFi access point, with orange for its white and green for its blue:
 
 | | |
 | --- | --- |
-| orange, flashing each half second | starting, or UniFi does not answer yet |
-| orange | ready to be adopted |
+| orange, flashing each half second | starting; or, once adopted, UniFi does not answer yet |
+| orange | started, ready to be adopted |
 | green | adopted and running |
 | green, off for a moment every 5 seconds | no cable and no mesh link |
 | green, flashing fast | *Locate* |
 | orange and green in turn | *Update* in UniFi |
 | off | turned off in UniFi |
 
+Orange flashing so fast that you cannot count it is OpenWrt's rescue mode (the button was pressed during the start): restart without touching it.
+
 The first seconds after power on belong to TP-Link's boot program and can be green.
+
+## No address?
+
+The access point asks for an address on the cable (DHCP). As long as nothing answers, it is at **192.168.1.20** after some 45 seconds, as a UniFi
+access point: give a computer 192.168.1.100, mask 255.255.255.0, on the same cable or the second socket, and `ssh root@192.168.1.20`.
 
 ## Commands
 
@@ -80,8 +88,10 @@ The first seconds after power on belong to TP-Link's boot program and can be gre
 
 ## Back to TP-Link
 
-Not tried. TP-Link describes a [recovery mode](https://www.tp-link.com/co/support/faq/3186) for the EAP245 v3; some people report that it refused
-their file. Download the firmware for exactly your version beforehand.
+Download the firmware for exactly your version **before** you install. TP-Link's [recovery mode](https://support.omadanetworks.com/en/document/13072/)
+works before the image starts, so also when the image does not. For the v3, over TFTP: a computer with address 192.168.1.100 and
+[Tftpd64](https://pjo2.github.io/tftpd64/), the firmware renamed to `EAP245v3_up.bin`; hold the button while you connect the power, until the transfer
+starts (less than 30 seconds). Do not install a file of TP-Link with `sysupgrade`.
 
 ## Update and build
 
