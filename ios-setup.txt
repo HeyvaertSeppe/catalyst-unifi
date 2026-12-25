@@ -1,4 +1,4 @@
-! Catalyst 3650: what IOS needs to run the agent. Read README.md first; change every <...>.
+! Catalyst 3650: what IOS needs to run the agent. Read 3650/README.md first; change every <...>.
 ! Paste block by block. Nothing here changes your switching.
 
 ! 1. The management port. Guest Shell reaches the network only through it (Mgmt-vrf).

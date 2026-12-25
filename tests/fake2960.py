@@ -1,6 +1,7 @@
 """A pretend Catalyst 2960X-48FPS for the Tcl agent: answers `exec` and `ios_config` (tests/shim2960.tcl) over a socket.
 Written from IOS documentation, not from a real 2960-X.   python3 tests/fake2960.py [controller address]   serves it."""
 import json
+import hashlib
 import os
 import re
 import socketserver
@@ -12,9 +13,9 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "agent")]
 import fakeios
 
 fakeios.GLOBAL_KEY.insert(0, r"system mtu jumbo ")
-fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode ", r"ip tcp synwait-time "]
+fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode ", r"ip tcp synwait-time ", r"file prompt "]
 fakeios.PORT_KEY += [r"flowcontrol receive ", r"srr-queue bandwidth limit", r"ip address ", r"ip access-group "]
-fakeios.HIDDEN |= set(["flowcontrol receive off", "vtp mode server", "service dhcp"])
+fakeios.HIDDEN |= set(["flowcontrol receive off", "vtp mode server", "service dhcp", "file prompt alert"])
 SECTIONS = ("interface ", "vlan ", "event ") + fakeios.NESTED
 PORTS = {"80": "www", "443": "443", "53": "domain", "22": "22", "23": "telnet"}
 
@@ -31,6 +32,8 @@ class Fake2960(fakeios.FakeIos):
         self.arps, self.defgw, self.trunks, self.dns = [], None, set(), ""
         self.net, self.hosts, self.pings = "192.168.1.2/24", [], []     # its address; what is in its network and not in the ARP table until it is pinged
         self.ran = []
+        self.flash, self.files, self.fetched, self.nameserver, self.clock = "", {}, [], "192.168.1.1", "*14:03:04.123 CET Fri Dec 25 2026"
+        self.refuse = ""     # what IOS says when it cannot fetch
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
         self.linked = set(self.names[:3] + self.names[47:49])
         self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
@@ -119,6 +122,18 @@ class Fake2960(fakeios.FakeIos):
                 raise RuntimeError("nobody answers [confirm]")
             self.cleared.append(cmd[14:].strip())
             return 'Clear "show interface" counters on all interfaces [confirm]'
+        if cmd.startswith("copy "):
+            return self.copy(*cmd.split()[1:])
+        if cmd.startswith("verify /md5 flash:"):
+            try:
+                with open(os.path.join(self.flash, cmd[18:]), "rb") as f:
+                    return "..........Done!\nverify /md5 (%s) = %s\n" % (cmd[12:], hashlib.md5(f.read()).hexdigest())
+            except IOError:
+                return "%%Error verifying %s (No such file or directory)" % cmd[12:]
+        if cmd == "show hosts":
+            return "Default domain is not set\nName/address lookup uses domain service\nName servers are %s\n" % self.nameserver
+        if cmd == "show clock":
+            return self.clock
         if cmd.startswith("event manager run "):
             self.ran.append(cmd[18:])
             return ""
@@ -164,6 +179,25 @@ class Fake2960(fakeios.FakeIos):
         if cmd == "show ip interface brief":
             return "Interface              IP-Address      OK? Method Status                Protocol\nVlan1                  192.168.1.2     YES NVRAM  up                    up\n"
         return fakeios.FakeIos.execute(self, cmd)
+
+    def copy(self, what, to):
+        """`copy` as far as an update needs it. It asks nothing only after `file prompt quiet`."""
+        if "file prompt quiet" not in self.top:
+            raise RuntimeError("nobody answers: Destination filename?")
+        if to == "running-config":
+            with open(os.path.join(self.flash, what[6:])) as f:
+                self.pasted = f.read()
+            self.top += re.findall(r"(?m)^crypto pki trustpoint \S+", self.pasted)
+            return "%d bytes copied in 0.5 secs" % len(self.pasted)
+        self.fetched.append(what)
+        if self.refuse or not [l for l in self.top if l.startswith("crypto pki trustpoint")]:
+            return "%%Error opening %s (%s)" % (what, self.refuse or "I/O error")
+        b = self.files.get(what.split("/main/")[-1])
+        if b is None:
+            return "%%Error opening %s (No such file or directory)" % what
+        with open(os.path.join(self.flash, to[6:]), "wb") as f:
+            f.write(b)
+        return "Loading %s !\n%d bytes copied in 1.234 secs (99 bytes/sec)\n" % (what, len(b))
 
     def version(self):
         return ("Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3, RELEASE SOFTWARE (fc3)\n\n%s uptime is 1 week, "

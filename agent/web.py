@@ -11,6 +11,7 @@ import time
 
 import agent as agent_mod
 import ios
+import update
 
 try:
     from BaseHTTPServer import BaseHTTPRequestHandler, HTTPServer
@@ -166,6 +167,15 @@ def handler(a):
                 if data.get("do") not in ("on", "off", "poeon", "poeoff", "cycle"):
                     raise ValueError("Unknown request")
                 a.queue("port", int(data.get("port", 0)), data["do"])
+            elif self.path == "/api/update":
+                if data.get("do") == "mode" and data.get("mode") in update.MODES:
+                    a.cfg["update"] = data["mode"]
+                    a.save()
+                    a.log("new versions: %s", data["mode"])
+                elif data.get("do") not in ("look", "install"):
+                    raise ValueError("Unknown request")
+                elif not a.updater.start(data["do"]):
+                    raise ValueError("It is busy with that already")
             elif self.path in ("/api/sync", "/api/reset", "/api/save", "/api/backup", "/api/reload"):
                 a.queue(self.path[5:])
             else:

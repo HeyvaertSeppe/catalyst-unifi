@@ -25,8 +25,22 @@ proc install {} {
         if {[string first "proc gcm_open" $text] < 0 || [string first "proc console" $text] < 0} { stop "$me is damaged; copy it again" }
         set f [open flash:unifi2960x.tcl w]; puts -nonewline $f $text; close $f
     }
-    # a file of its own, because not every IOS hands words after the file name to a script
-    set f [open flash:unifi2960x-run.tcl w]; puts $f "set argv run\nsource flash:unifi2960x.tcl"; close $f
+    # a file of its own, because not every IOS hands words after the file name to a script. It also puts the version before an
+    # update back, when the new one was started three times and never got through a round
+    set f [open flash:unifi2960x-run.tcl w]
+    puts $f {proc slurp {n} { set t ""; catch {set f [open flash:$n r]; set t [read $f]; close $f}; return $t }
+proc spit {n t} { set f [open flash:$n w]; puts -nonewline $f $t; close $f }
+set AGAIN 1
+for {set i 0} {$AGAIN && $i < 2} {incr i} {
+    set AGAIN 0
+    if {[regexp {^([0-9]+) ([0-9.]+)} [slurp unifi2960x.try] x n v]} {
+        if {$n < 3} { spit unifi2960x.try "[expr {$n + 1}] $v" } elseif {[string length [set t [slurp unifi2960x.old]]] > 9999} { spit unifi2960x.tcl $t; spit unifi2960x.try "bad $v" }
+    }
+    set argv run
+    if {[catch {source flash:unifi2960x.tcl} e]} { catch {exec "send log 5 UNIFI: the agent does not start: $e"} }
+}}
+    close $f
+    set f [open flash:unifi2960x.try w]; puts $f ok; close $f
 
     puts "\n2. The address of the switch"
     set ip ""
@@ -69,7 +83,7 @@ proc install {} {
     # what was typed earlier stays; else the agent looks for it, now and later
     set text ""; set old ""
     if {[file exists flash:unifi2960x.set]} { set f [open flash:unifi2960x.set r]; set text [read $f]; close $f; regexp {inform=http://([0-9.]+):} $text x old }
-    if {![string length $text]} { set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=\nuplink=\nreset=0\nrestart=off"; close $f }
+    if {![string length $text]} { set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=\nuplink=\nreset=0\nrestart=off\nupdate=offer"; close $f }
     set known 0
     if {[string length $old]} { puts "   $old, as it was. To have it found by itself: unifi controller auto" } else {
         uplevel #0 { load_set; load_state }

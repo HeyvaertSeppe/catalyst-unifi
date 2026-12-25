@@ -106,10 +106,25 @@ function render(s) {
     $("#uplink").replaceChildren(new Option(backend.finds + (!s.cfg.uplink && s.ports.some(p => p.uplink) ? ": port " + s.ports.find(p => p.uplink).idx : ""), ""), ...s.ports.map(p => new Option("Port " + p.idx + " (" + p.name + ")", p.name)));
     $("#uplink").value = s.cfg.uplink || "";
   }
+  updates(s);
   fill("#mayrestart", s.cfg.restart); fill("#autosave", s.cfg.save); fill("#calm", s.cfg.calm);
   fill("#protected", s.cfg.protected); fill("#report_ip", s.cfg.report_ip); fill("#mac", s.cfg.mac); fill("#shown", s.cfg.ports); $("#mac").disabled = s.adopted;
   const log = $("#log"), end = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
   log.textContent = s.log.join("\n") || "Nothing yet."; if (end) log.scrollTop = log.scrollHeight;
+}
+function updates(s) {
+  const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of the UniFi agent.";
+  $("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
+  if (!u) return;
+  const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;
+  $("#uname").textContent = u.new ? "Version " + u.new.version + " is available" : "Updates";
+  $("#uabout").textContent = now + (u.new ? "" : u.mode === "off" ? "" : u.checked ? " That is the newest. Checked " + (ago < 90 ? "just now." : span(ago) + " ago.") : " It has not looked for a newer one yet.");
+  $("#unews").hidden = !(u.new && u.new.news); $("#unews").textContent = u.new ? u.new.news : "";
+  $("#uerr").hidden = !u.error; $("#uerr").textContent = u.error ? "The last attempt failed: " + u.error : "";
+  $("#uinstall").hidden = !u.new; $("#uinstall").disabled = $("#ulook").disabled = busy > 0 || !!u.doing; $("#udoing").textContent = u.doing ? u.doing + "\u2026" : "";
+  $("#uhand").hidden = !u.hand; $("#uhand p").textContent = u.hand || "";
+  if (!dirty.has("u")) $("#umode").m.value = u.mode;
+  if (u.new) { $("#offer b").textContent = "Version " + u.new.version + " is available"; $("#offer p").textContent = u.new.news; }
 }
 function showPlan(s) {
   $("#notes").replaceChildren(...(s.notes || []).map(t => el("li", t)));
@@ -171,6 +186,10 @@ $("#apply").onclick = async () => {
 };
 const option = (id, name) => $(id).onchange = async e => { dirty.add(id); const on = e.target.checked; if (!await act("option", { name, on })) e.target.checked = !on; clean(id); };
 option("#mayrestart", "restart"); option("#autosave", "save"); option("#calm", "calm");
+$("#oshow").onclick = () => { show("settings"); $("#updates").scrollIntoView(); };
+$("#ulook").onclick = () => act("update", { do: "look" }, "Looking for the newest version\u2026");
+$("#uinstall").onclick = () => confirm("Install version " + last.update.new.version + "? The network goes on working. The switch is out of sight in UniFi for some minutes.") && act("update", { do: "install" }, "Updating. This takes some minutes\u2026");
+$("#umode").onchange = async e => { dirty.add("u"); await act("update", { do: "mode", mode: e.target.value }); clean("u"); };
 $("#save").onclick = () => act("save", {}, "Saving\u2026");
 $("#backup").onclick = () => act("backup", {}, "Making a backup\u2026");
 $("#reload").onclick = () => confirm("Restart the switch? Everything connected to it is without network for about 5 minutes. What is not saved is lost.") && act("reload", {}, "Restarting. This page comes back by itself\u2026");

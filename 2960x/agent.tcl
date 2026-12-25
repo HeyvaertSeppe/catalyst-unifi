@@ -5,10 +5,13 @@
 #
 # Files: flash:unifi2960x.set   what you choose (written by `unifi` only)
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
+#        and those of update.tcl
 
-set VERSION 2.3
-# newer than any firmware there is; UniFi may offer an update all the same, see upgrade
-set FIRMWARE 99.99.99.99999
+set VERSION 2.4.0
+# UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required one
+# (UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has, and requires what no
+# version is, until there is a new version of the agent.
+set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
 if {[info exists env(ROUND)]} { set ROUND $env(ROUND) }
@@ -62,7 +65,7 @@ proc write_file {name text} { set f [open $name w]; puts -nonewline $f $text; cl
 proc load_set {} {
     global SET FLASH
     catch {unset SET}
-    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0 pace fast}
+    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0 pace fast update offer}
     foreach l [split [read_file ${FLASH}unifi2960x.set] "\n"] { if {[regexp {^([a-z]+)=(.*)$} $l x k v]} { set SET($k) $v } }
 }
 proc save_set {} {
@@ -73,7 +76,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 fw "" ctl "" ctlurl "" found "" nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -1588,7 +1591,7 @@ proc payload {{full 1}} {
     set ip 192.0.2.[expr {$tail % 254 + 1}]
     if {$ST(adopted) && [ip? $SW(ip)]} { set ip $SW(ip) }
     set up [expr {$SW(up) + $now - $START}]
-    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"[expr {[string equal $ST(fw) ""] ? $FIRMWARE : $ST(fw)}]\",\"required_version\":\"4.3.22\",\"manufacturer_id\":61,\"board_rev\":20"
+    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"$FIRMWARE\",\"required_version\":\"[expr {[string length [offered]] ? "4.3.22" : "99.99.99"}]\",\"manufacturer_id\":61,\"board_rev\":20"
     append b ",\"hostname\":[js $SW(host)],\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"inform_url\":[js [inform_url]],\"default\":[jb [expr {!$ST(adopted)}]],\"state\":[expr {$ST(adopted) ? 2 : 1}]"
     append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"inform_min_interval\":90,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
     if {![string equal $HW(temp) ""]} { append b ",\"general_temperature\":$HW(temp)" }
@@ -1679,14 +1682,10 @@ proc inform {{full 1}} {
         reboot { global SET
             if {[string equal $SET(restart) on]} { reload "UniFi" } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
         upgrade {
-            # nothing is fetched or installed; UniFi sees the version that it asked for, and is content
-            set v ""
-            if {[info exists R(version)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?} $R(version) v }
-            if {[string equal $v ""] && [info exists R(url)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+} $R(url) v }
-            if {[string equal $v ""]} { log "update from UniFi ignored: it names no version" } else {
-                set ST(fw) $v; save_state; log "UniFi sees version $v from now on; nothing was installed"
-                return 2
-            }
+            # UniFi names a firmware of its own; what comes is the newest version of this agent
+            log "update asked for in UniFi"
+            if {[catch {alone update_install} e]} { log "no update: $e" } elseif {[replaced]} { return 0 }
+            return 2
         }
     }
     return 10
@@ -1696,7 +1695,7 @@ proc reload {who} {
     type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
     show? "event manager run unifi-reload"
 }
-proc forget {} { global ST; foreach {k v} [list url [expr {[auto?] ? $ST(url) : ""}] found $ST(found) vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc forget {} { global ST; foreach {k v} [list url [expr {[auto?] ? $ST(url) : ""}] found $ST(found) vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 
 # Turning PoE or a port on or off is what someone stands waiting for. But UniFi sends all settings of all ports every time,
 # some 20 KB, and it takes the switch most of twenty seconds to decrypt that and seconds more to read its own configuration.
@@ -1825,6 +1824,7 @@ proc start {} {
     set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set HEARD [clock seconds]; set ASKED 0
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
+    load_upd
     read_version; read_template; read_poe; read_macs; read_slow; find_uplink
 }
 # Waits, but not longer than until a port changes: a cable pulled out has to show in UniFi soon.
@@ -1838,15 +1838,18 @@ proc pause {secs} {
     return 0
 }
 proc run {} {
-    global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK
+    global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK AGAIN
+    global PROVEN; catch {unset PROVEN}
     set START [clock seconds]
     crypto_init
     start
     set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
+        # an update took the place of this version: the loader starts it
+        if {[replaced]} { set AGAIN 1; return }
         set how [catch {
-            load_set
+            load_set; load_upd
             # an older agent kept less of what UniFi sent: have it sent again
             if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
@@ -1866,6 +1869,7 @@ proc run {} {
             set full [expr {![string equal $now $clients] || $began - $told >= 45}]
             set wait [inform $full]
             remember; moved
+            if {$first != 1} { update_round }
             if {$full} { set clients $now; set told $began }
             set first [expr {$first == 1 && [applying] ? 2 : 0}]
         } e]
@@ -1885,6 +1889,7 @@ proc run {} {
         if {$wait > $left} { set wait [expr {$left > 0 ? $left : 0}] }
         if {[pause $wait] && $hot < $began + 60} { set hot [expr {$began + 60}] }
     }
+    if {[replaced]} { set AGAIN 1 }
 }
 
 # --- what you type -------------------------------------------------------------------------------------------------------
@@ -1901,6 +1906,8 @@ proc usage {} {
     say "unifi forget         be adopted again (after removing the switch in UniFi)"
     say "unifi restart on|off let UniFi restart the switch"
     say "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
+    say "unifi update         look for a new version of this agent; unifi update install puts it in place"
+    say "unifi update offer|auto|off   show new versions in UniFi, install them at night, or never look"
     say "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
@@ -1918,7 +1925,7 @@ proc show_plan {} {
 proc console {words} {
     global SET ST SW UPLINK VERSION OUT
     set a [lindex $words 1]
-    if {[catch {start} e]} { say "Problem: $e"; return }
+    if {[string equal [lindex $words 0] update]} { load_set; load_upd } elseif {[catch {start} e]} { say "Problem: $e"; return }
     switch -exact -- [lindex $words 0] {
         status {
             say "$SW(model), IOS $SW(ios), agent $VERSION"
@@ -1970,6 +1977,16 @@ proc console {words} {
         forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; say "Done. Within five minutes the switch asks to be adopted again." }
         pace { if {[lsearch {fast calm} $a] < 0} { usage; return }; set SET(pace) $a; save_set; say "Done." }
         restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; say "Done." }
+        update {
+            if {[lsearch {offer auto off} $a] >= 0} { set SET(update) $a; save_set; say "Done."; return }
+            if {[lsearch {"" look install} $a] < 0} { usage; return }
+            if {[catch {alone [expr {[string equal $a install] ? "update_install" : "update_look"}]} e]} { say "Not done: $e"; return }
+            global UPD
+            if {[string equal $a install]} { say $e
+            } elseif {[string length $e]} { say "Not done: $e"
+            } elseif {[newer $UPD(version) $VERSION]} { say "Version $UPD(version) is available. $UPD(news)"
+            } else { say "This is the newest version." }
+        }
         test { crypto_init; set t [clock seconds]; gcm_key 00112233445566778899aabbccddeeff
             set k [clock seconds]; read_ports; set r [clock seconds]
             set text [payload]; set small [snappy $text]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $small
@@ -2007,7 +2024,7 @@ proc web {id what a b} {
             say "Done."
         } elseif {[string equal $what reload]} { reload "the page of the switch"
         } elseif {[string equal $what test]} { say "Done."
-        } elseif {[lsearch {plan backup apply uplink controller forget pace restart} $what] >= 0} {
+        } elseif {[lsearch {plan backup apply uplink controller forget pace restart update} $what] >= 0} {
             regsub -all -- - $a / a
             console [list $what $a]
         } else { error "unknown request" }

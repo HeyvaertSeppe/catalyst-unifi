@@ -51,6 +51,8 @@ case " $o " in *" 43 "*) ;; *) uci -q delete network.lan.reqopts; uci set networ
 # Older builds had an address there that nobody chose.
 [ "$(uci -q get unifi-openwrt.main.inform_url)" = http://192.168.1.1:8080/inform ] && ! grep -q '"adopted": *true' /etc/unifi-openwrt/state/state.json 2>/dev/null &&
 	uci set unifi-openwrt.main.inform_url=auto && uci commit unifi-openwrt
+# They also said 99.99.99.99999 to UniFi. Now it is their own version, so that UniFi has an Update button.
+[ "$(uci -q get unifi-openwrt.main.firmware_version)" = 99.99.99.99999 ] && uci set unifi-openwrt.main.firmware_version= && uci commit unifi-openwrt
 for s in dnsmasq odhcpd firewall usteer; do [ -x /etc/init.d/$s ] && /etc/init.d/$s disable; done
 /etc/init.d/eap245 enable
 /etc/init.d/eap245-address enable

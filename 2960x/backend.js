@@ -2,7 +2,8 @@
 // Catalyst 2960-X: IOS's own web server hands out this page and runs commands (/level/15/exec/-/...). Reading is done with
 // show commands. What changes something goes to the agent, through the applet unifi-web, and its answer comes back in a file.
 const backend = (() => {
-  let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve();
+  let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve(), seen = null, asked = false;
+  const REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/";
   const forms = [w => "/level/15/exec/-/" + w + "/CR", w => "/level/15/exec/-/" + w, w => "/exec/" + w + "/CR"];
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // one at a time: the web server of a switch takes only a few connections
@@ -57,6 +58,20 @@ const backend = (() => {
     const by = Object.fromEntries(ports.map(p => [p.name, p]));
     for (const m of t.matchAll(/^\s*\d+\s+([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\s+DYNAMIC\s+(\S+)/gim)) { const p = by[m[2]]; if (p) { p.macs.push(mac(m[1])); p.clients++; } }
   }
+  const numbers = v => (String(v || "").match(/\d+/g) || []).concat(0, 0, 0, 0).slice(0, 4).map(Number);
+  const newer = (a, b) => { const x = numbers(a), y = numbers(b), i = x.findIndex((n, j) => n !== y[j]); return i >= 0 && x[i] > y[i]; };
+  // The browser looks as well: it can often reach GitHub where the switch cannot.
+  async function look() {
+    try {
+      const r = await fetch(((slow.set || {}).source || REPO) + "dist/versions.txt", { cache: "no-store", credentials: "omit" }), t = r.ok ? await r.text() : "";
+      const m = /^catalyst-2960x ([\d.]+) [^|\n]*\|(.*)$/m.exec(t);
+      if (m && /(^|\n)end\s*$/.test(t)) seen = { version: m[1], news: m[2].trim() };
+    } catch (e) { /* no way to the internet here */ }
+  }
+  function updates(own, mode) {
+    const u = slow.upd || {}, best = seen && newer(seen.version, u.version) ? seen : { version: u.version, news: u.news }, some = mode !== "off" && own && newer(best.version, own) ? best : null;
+    return { mode, checked: +u.checked || 0, error: some || mode !== "off" ? u.error : "", new: some, hand: some && u.error ? "The switch has to reach GitHub for this. If it cannot: take install.tcl and unifi2960x.tcl from the folder dist/2960x of github.com/HeyvaertSeppe/catalyst-unifi, put them on a USB stick in the switch, and type: tclsh usbflash0:install.tcl" : "" };
+  }
   const files = t => { const s = pairs(t); return /^\s*end\s*$/m.test(t) && s.nr ? s : null; };
 
   function make() {
@@ -69,14 +84,14 @@ const backend = (() => {
       name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
       controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
       problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
-      poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
+      update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
       cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
     };
   }
   async function request(what, a, b) {
     const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
     await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       await wait(i < 10 ? 1500 : 3000);
       const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
       if (at >= 0) { const m = /id=\d+[^\n]*\n([\s\S]*?)\n\s*end\s*(\n|$)/.exec(t.slice(at)); if (m) { const said = m[1].trim(); slowAt = 0; if (/^(Not done|No such|No backup|First set|Give the)/.test(said)) throw Error(said.replace(/^Not done: /, "")); return said; } }
@@ -96,6 +111,8 @@ const backend = (() => {
         if (!slow.set) part(make());
         slow.set = pairs(await run("more flash:unifi2960x.set"));
         const a = files(await run("more flash:unifi2960x.a")), b = files(await run("more flash:unifi2960x.b"));
+        const upd = await run("more flash:unifi2960x.upd"); slow.upd = /^\s*end\s*$/m.test(upd) ? pairs(upd) : null;
+        if (!asked && slow.set.update !== "off") { asked = true; look().then(() => part(make())); }
         slow.state = a && b ? (+a.nr > +b.nr ? a : b) : a || b || {}; slow.none = !a && !b;
         slow.log = (await run("show logging")).split("\n").filter(l => /UNIFI: /.test(l)).map(l => l.replace(/%SYS-\d-USERLOG_\w+: Message from tty\d+\(user id:[^)]*\): /, "").trim());
         if (!slow.macs) part(make());
@@ -126,6 +143,18 @@ const backend = (() => {
       if (what === "uplink") return request("uplink", d.port || "auto");
       if (what === "option") return d.name === "calm" ? request("pace", d.on ? "calm" : "fast") : request("restart", d.on ? "on" : "off");
       if (what === "apply") return request("apply", d.on ? "on" : "off");
+      if (what === "update") {
+        if (d.do === "mode") return request("update", d.mode);
+        if (d.do === "look") { await look(); return request("update", "look"); }
+        const said = await request("update", "install");
+        for (let i = 0; i < 60 && / is in place/.test(said); i++) {
+          await wait(8000);
+          const t = await run("more flash:unifi2960x.try").catch(() => "");
+          if (/^\s*ok\s*$/m.test(t)) { location.reload(); break; }
+          if (/^\s*bad /m.test(t)) throw Error("The new version did not work on this switch, so the one before is back.");
+        }
+        return said;
+      }
       if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
       return request(what);
     }

@@ -1,0 +1,10 @@
+# The newest version for every device. The devices read this file themselves; ./release.sh writes it.
+# device version date size sha256 md5 file | what is new
+eap245-v3 1.0.0 2026-12-25 10682641 62d1df93784627f5ba2f940a8c41527071ab658e07c9e83d15fd943e999c6359 721607041a6f40b33e9b207d53870b79 dist/eap245/eap245v3-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
+eap245-v1 1.0.0 2026-12-25 10420497 f85e128dbf4d5bcd6537b1b14947f37ffbf805cf5270936598250163e026101a 7a5de8c2919dc8ab6565a65782d19d77 dist/eap245/eap245v1-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
+eap225-v4 1.0.0 2026-12-25 10682641 d9511334080320c88524dfed33481641f74424276104befcef76d2ca4217fcd6 e86416ae55b749be021c7e682b24055a dist/eap225/eap225v4-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
+eap225-v3 1.0.0 2026-12-25 10682641 4e7906ea2d04b36189aad17825cc84de2a9d2606a94bb08c6d8d151131ed03b6 591fc4c87978ef50e4be3747993b4175 dist/eap225/eap225v3-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
+catalyst-3650 1.0.0 2026-12-25 276480 33170fa6b50f27c5043487139394731ccc331273ab92687014b7e4003d1f4f20 1315fea4a8a32dc0702934dd8b75d8cf dist/unifi3650.tar | First numbered version: finds its own updates
+catalyst-2960x 2.4.0 2026-12-25 147060 d581cd97d40127ccc0cdb09211d3213ccaacbbe73da900275df0fffc1466c8ea 4fc920ffb01699aacd18fed064d76854 dist/2960x/unifi2960x.tcl | Finds its own updates
+catalyst-2960x-page 2.4.0 2026-12-25 47315 e0cd11baf8599791451200f29dcd55d29c424cd11eb35f831425109090334682 fa543bab2de4e808aab067ac86e600d3 dist/2960x/home.html | Finds its own updates
+end

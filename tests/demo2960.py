@@ -3,9 +3,11 @@
 IOS's web server, pretended: it serves flash:home.html and runs commands under /level/15/exec/-/. How the real one wraps the
 output of a command is written from memory of older IOS, so the page counts on as little of it as it can."""
 import base64
+import hashlib
 import html
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,10 +30,14 @@ test_2960x.inform.encode, test_2960x.inform.decode = test_2960x.plain, test_2960
 class Demo:
     def __init__(self, port=0):
         self.ios, self.ctl, self.flash, self.asked = fake2960.Fake2960(), controller.Controller(), tempfile.mkdtemp(), []
-        self.link = fake2960.serve(self.ios)
+        self.link, self.ios.flash = fake2960.serve(self.ios), self.flash
         text = open(ROOT + "/dist/2960x/install.tcl", encoding="ascii").read()
         self.page = re.search(r"(?s)set PAGE \{(.*?</html>\n)\}\n", text).group(1)
-        self.put("unifi2960x.set", "apply=off\ninform=%s\nuplink=\nreset=0\nrestart=off\n" % self.ctl.url)
+        self.put("unifi2960x.set", "apply=off\ninform=%s\nuplink=\nreset=0\nrestart=off\nupdate=%s\n" % (self.ctl.url, os.environ.get("UPDATE", "off")))
+        self.put("home.html", self.page)
+        self.put("unifi2960x.try", "ok\n")
+        shutil.copy(ROOT + "/dist/2960x/unifi2960x.tcl", self.flash)
+        self.put("run.tcl", re.search(r"(?s)unifi2960x-run\.tcl w\]\n    puts \$f \{(.*?\n\})\}\n", text).group(1).replace("flash:", self.flash + "/"))
         demo = self
 
         class H(BaseHTTPRequestHandler):
@@ -61,12 +67,13 @@ class Demo:
             f.write(text)
 
     def tcl(self, *words, secs=4):
-        return subprocess.run([test_2960x.TCLSH, HERE + "/shim2960.tcl", ROOT + "/dist/2960x/unifi2960x.tcl", str(self.link), self.flash] + list(words),
+        return subprocess.run([test_2960x.TCLSH, HERE + "/shim2960.tcl", self.flash + ("/run.tcl" if words == ("run",) else "/unifi2960x.tcl"), str(self.link), self.flash] + list(words),
                               env=dict(os.environ, ROUND=str(secs)), capture_output=True, text=True)
 
     def answer(self, path):
         if path in ("/", "/home.html"):
-            return self.page
+            with open(self.flash + "/home.html") as f:
+                return f.read()
         m = re.match(r"^/level/15/exec/-/(.*?)(/CR)?$", path)
         if not m:
             return None
@@ -92,8 +99,22 @@ class Demo:
                 "<INPUT NAME=command></DL></FORM><HR>\nCommand was:  %s\n\n%s\n\ncommand completed.\n</PRE></BODY></HTML>" % (path, path, html.escape(cmd), html.escape(out)))
 
 
+def release(version, news, folder=ROOT + "/dist/2960x/"):
+    """What git would hold after a newer release: the present files under another number."""
+    with open(folder + "unifi2960x.tcl") as f:
+        a = re.sub(r"(?m)^set VERSION .*$", "set VERSION " + version, f.read()).encode()
+    with open(folder + "home.html") as f:
+        page = f.read().encode()
+    line = "%s " + version + " 2026-12-25 %d - %s dist/2960x/%s | %s\n"
+    return {"dist/2960x/unifi2960x.tcl": a, "dist/2960x/home.html": page, "dist/versions.txt": (
+        line % ("catalyst-2960x", len(a), hashlib.md5(a).hexdigest(), "unifi2960x.tcl", news)
+        + line % ("catalyst-2960x-page", len(page), hashlib.md5(page).hexdigest(), "home.html", "") + "end\n").encode()}
+
+
 if __name__ == "__main__":
     d = Demo(int(os.environ.get("PORT", "8881")))
+    if os.environ.get("RELEASE"):
+        d.ios.files = release(os.environ["RELEASE"], os.environ.get("NEWS", "Better"))
     print(d.url, flush=True)
     d.ctl.adopt = os.environ.get("ADOPT", "1") == "1"
     d.ctl.push(controller.system_cfg(52, (1, 20, 30), "switch.port.1.name=Office\nswitch.port.7.pvid=20\nswitch.port.9.status=disabled"))

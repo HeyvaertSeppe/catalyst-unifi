@@ -24,7 +24,7 @@ const backend = (() => {
       const w = s.switch, c = s.config, near = n => (s.neighbours.find(x => x.port === n) || {});
       return Object.assign({
         name: w.hostname || w.model || "Catalyst 3650", model: w.model, version: w.version && "IOS-XE " + w.version, shown_as: s.shown_as, ip: s.source_ip, mac: c.mac, serial: w.serial, uptime: w.uptime, agent: s.version,
-        controller: host(s.inform_url), auto: !c.inform_url, adopted: s.adopted, contact: s.contact, ok: s.contact === "connected" && !s.read_error,
+        update: s.update && Object.assign({ now: s.now }, s.update), controller: host(s.inform_url), auto: !c.inform_url, adopted: s.adopted, contact: s.contact, ok: s.contact === "connected" && !s.read_error,
         problems: [s.read_error && "The switch could not be read: " + s.read_error + ".", s.sync_error && "Settings from UniFi are not applied: " + s.sync_error + ".", w.hot && "A temperature sensor is in the red.", w.fan_fault && "A fan has failed.",
           s.ip_clash && "UniFi would see the address that the switch calls from, and then tries to adopt over SSH. Enter another address under Settings."].filter(Boolean),
         poe: s.poe, temp: w.temp, cpu: w.cpu, mem: w.mem, applying: c.apply, waiting: false,
@@ -42,6 +42,17 @@ const backend = (() => {
       else if (what === "options") { const v = { report_ip: d.report_ip, ports: d.ports }; if (!document.getElementById("mac").disabled) v.mac = d.mac; await set(v); }
       else if (what === "option") await set({ [d.name === "restart" ? "allow_restart" : d.name]: d.on });
       else if (what === "apply") await set({ apply: d.on });
+      else if (what === "update") {
+        await call("/api/update", d);
+        if (d.do === "mode") return "";
+        for (let i = 0, was = (await call("/api/status")).version; i < 100; i++) {
+          await new Promise(r => setTimeout(r, 2000));
+          let s; try { s = await call("/api/status"); } catch (e) { if (e.status === 401) location.reload(); continue; }     // the new one starts
+          if (s.version !== was) { location.reload(); return "Version " + s.version + " runs now"; }
+          if (!s.update.doing) { if (s.update.error) throw Error("That did not work: " + s.update.error); return s.update.new ? "Version " + s.update.new.version + " is available" : "This is the newest version"; }
+        }
+        throw Error("This takes long. See the page Log.");
+      }
       else await call("/api/" + what, {});
       return { save: "Saved", backup: "The backup is made. The log says its name", reload: "The switch restarts" }[what];
     },

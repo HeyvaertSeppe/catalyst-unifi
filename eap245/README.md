@@ -4,11 +4,12 @@ An image that turns a TP-Link Omada EAP245 into an access point that UniFi Netwo
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,
 [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) and a few settings; no Ubiquiti software.
 
-> **Status: a first image was deaf on a real v3** (no address, no SSH). The cause is found and solved in these images, but they have not been
+> **Status: experimental.** A first image was deaf on a real v3 (no address, no SSH). The cause is found and solved in these images, but they have not been
 > confirmed on an access point yet. The same software ran in a virtual machine with simulated radios, with a real UniFi Network 10.6. That worked:
 > finding the controller in four different networks, adopting, settings, restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA
-> Enterprise with a login server, signing in on the web page, and the rescue mode below up to the last command. Not tried: the EAP245's own radios,
-> lights and switch chip, meshing by radio, and the installation of a file by the web page or `sysupgrade`, TP-Link's firmware included.
+> Enterprise with a login server, signing in on the web page, the rescue mode below up to the last command, and updating from the page and with UniFi's
+> *Update* button, up to the writing of the flash. Not tried: the EAP245's own radios, lights and switch chip, meshing by radio, and the last step of
+> each installation by the web page or `sysupgrade`: writing the flash, also with TP-Link's firmware.
 > Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
@@ -52,7 +53,7 @@ address later, the access point finds it again and goes on, some three minutes l
 
 Is the controller in **another network** (another VLAN, another building)? Do one of these:
 
-- on the access point's web page, *Settings*, give the controller's address; or by SSH: `unifi 10.1.2.219`
+- on the access point's web page, *Settings*, give the controller's address; or by SSH: `unifi 192.168.20.10`
 - once for all your access points: let your router name the controller, by **DHCP option 43** (in UniFi: *Settings, Networks*, the network, *DHCP*,
   *Option 43 Application Server Address*), or by a DNS name **`unifi`** for that address
 
@@ -65,7 +66,7 @@ Authentication* in the settings of UniFi), next to your own.
 | | |
 | --- | --- |
 | Overview | adopted or not, address, Wi-Fi networks, channels, clients, cable |
-| Firmware | upload a new build from here (`-update.bin`), or [TP-Link's firmware](#back-to-tp-links-firmware), and press *Update* |
+| Firmware | [new versions](#updates), installing a file by hand (`-update.bin`), and the button [back to TP-Link's firmware](#back-to-tp-links-firmware) |
 | Settings | the controller (found by itself, or an address of your choice), password, restart, back to the first settings |
 | Log | what it is doing |
 
@@ -100,8 +101,7 @@ Added here (`unifi-openwrt.patch`):
   another one; with a cable, or a mesh link of its own, it serves others. All VLANs go along. As soon as a cable is back the wireless link goes.
   A device on the second socket counts as a cable too, so leave both sockets empty on a meshed access point, and use a power adapter or a
   PoE injector without network.
-- **Firmware**: it reports version 99.99.99, so UniFi should offer no update. If it does, *Update* only makes UniFi content: nothing is
-  installed. Real updates, security fixes included, come only with a new image from here (see below).
+- **Updates**: UniFi's *Update* button installs the newest version from here ([more](#updates)).
 
 Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 
@@ -128,10 +128,35 @@ The first seconds after power on belong to TP-Link's boot program and can be gre
 The access point asks for an address on the cable (DHCP). As long as nothing answers, it is at **192.168.1.20** after some 45 seconds, as a UniFi
 access point: give a computer 192.168.1.100, mask 255.255.255.0, on the same cable or the second socket, and open `http://192.168.1.20`.
 
+## Updates
+
+By themselves. When there is a new version here, the access point's web page says so, and UniFi shows its *Update* button. Press either one: the access point
+downloads the new version from this repository, checks it and installs it. The Wi-Fi is gone for about four minutes; password, adoption and settings stay.
+
+On the page, *Firmware*, you choose: tell me (how it starts), install by itself at night, or never look. UniFi's dialog names a version of Ubiquiti; what is
+installed is always the one from here. [How it works, and what it sends](../UPDATES.md).
+
+**By hand**, without internet or from an image that has no *Software updates* on its page: on the web page, *Firmware, Install a file*, choose the new
+`-update.bin` for your version. It stays adopted. From an image without a web page, by SSH:
+
+    scp -O eap245v3-update.bin root@<address>:/tmp/
+    ssh root@<address>
+    echo /etc/unifi-openwrt/ >> /etc/sysupgrade.conf      # keeps the adoption
+    sysupgrade /tmp/eap245v3-update.bin
+
 ## Back to TP-Link's firmware
 
-TP-Link encrypts its newest firmware, and only TP-Link's own firmware can read that. So you go back with the last version that is **not** encrypted,
-and update from there on TP-Link's page:
+**One button.** On the access point's web page: *Firmware*, *Back to TP-Link's firmware*, **Restore TP-Link's firmware**. The access point downloads the right file for
+its model from TP-Link's own server, checks it, and installs it. Wait six minutes and do not cut the power. Then:
+
+- TP-Link's page is back at the access point's address. Does it not take your password? Hold the reset button for some 10 seconds: on a v1, and on the EAP225,
+  TP-Link's old settings are still there.
+- Remove the access point in UniFi. Do you want TP-Link's newest firmware? Install it now on TP-Link's page, *System, Firmware Update*.
+
+This has not been tried on a real access point yet: the download, the check and the conversion were, with TP-Link's real files, and the writing of the flash was not.
+
+**Without internet**, do the same with a file that you download yourself. TP-Link encrypts its newest firmware, and only TP-Link's own firmware can read
+that. So you go back with the last version that is **not** encrypted (the button does the same), and update from there on TP-Link's page:
 
 | | first this one | after that, on TP-Link's page |
 | --- | --- | --- |
@@ -141,13 +166,10 @@ and update from there on TP-Link's page:
 | EAP225 **v4** | [5.2.2](https://support.omadanetworks.com/en/download/firmware/eap225/v4/) | 5.2.3 or newer |
 
 1. Download that version, for exactly your hardware version (see the label). The zip file is fine as it is.
-2. On the access point's web page: *Firmware*, choose the file. The page says what it is, and refuses a file for another model, a damaged one, or
-   an encrypted one. Press **Update**. Wait five minutes. Do not cut the power.
-3. TP-Link's page is back at the access point's address. Does it not take your password? Hold the reset button for some 10 seconds: on a v1, and on the EAP225,
-   TP-Link's old settings are still there.
-4. Remove the access point in UniFi. Do you want the newest firmware? Install it now on TP-Link's page, *System, Firmware Update*.
+2. On the access point's web page: *Firmware*, *Install a file*, choose it. The page says what it is, and refuses a file for another model, a damaged one, or
+   an encrypted one. Press **Update**, and go on as after the button above.
 
-This has not been tried on a real access point yet. OpenWrt describes the same way, with the file converted by hand, for the
+OpenWrt describes the same way, with the file converted by hand, for the
 [EAP245 v3](https://openwrt.org/toh/tp-link/eap245_v3), and [others](https://forum.openwrt.org/t/tp-link-eap225-back-to-original-firmware/129626) did it on an EAP225.
 
 **Can the web page not be reached?** The EAP245 **v3** has a [recovery mode](https://support.omadanetworks.com/en/document/13072/) of TP-Link that works
@@ -167,13 +189,7 @@ TP-Link's recovery starts instead). Then, with the `-update.bin` for your versio
     ssh root@192.168.1.1
     sysupgrade -n /tmp/eap245v3-update.bin
 
-## Update and build
+## Build
 
-**Update**: on the web page, *Firmware*, choose the new `-update.bin`, and *Update*. It stays adopted. From an image without a web page, by SSH:
-
-    scp -O eap245v3-update.bin root@<address>:/tmp/
-    ssh root@<address>
-    echo /etc/unifi-openwrt/ >> /etc/sysupgrade.conf      # keeps the adoption
-    sysupgrade /tmp/eap245v3-update.bin
-
-`./build.sh` makes the images.
+`./build.sh` makes the images, and `../release.sh` a new version for everybody ([how](../UPDATES.md#making-a-new-version)). The program on the access point is unifi-openwrt with
+[`unifi-openwrt.patch`](unifi-openwrt.patch); in a copy with that patch, `go test ./...` runs its tests. What is in the images, and its source: [SOURCES.md](../SOURCES.md).

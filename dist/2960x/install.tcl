@@ -131,6 +131,13 @@ main{padding:12px 12px 48px}
 .two{grid-template-columns:1fr}
 .hero{gap:16px;align-items:flex-start}.hero .pic{width:96px}
 }
+.offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
+.offer button{flex:none}
+#umode{margin-top:18px;border-top:1px solid var(--line);padding-top:4px}
+#unews{margin-top:8px}
+#uhand{margin-top:16px}
+#uhand p{margin-top:8px;max-width:64ch}
+a{color:var(--blue)}
 </style>
 </head>
 <body>
@@ -163,6 +170,7 @@ main{padding:12px 12px 48px}
 <p class="note bad" id="alert" role="alert" hidden></p>
 
 <section id="overview" hidden>
+<div class="card offer" id="offer" hidden><div><b></b><p class="soft"></p></div><button id="oshow">Show update</button></div>
 <div class="card hero">
 <svg class="pic" id="pic" aria-hidden="true"><use href="#sw"/></svg>
 <div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p></div>
@@ -222,6 +230,19 @@ main{padding:12px 12px 48px}
 <div class="line" id="backupl"><div><b>Backup</b><br><span class="soft">A copy of the configuration on the switch's own memory.</span></div><button class="quiet" id="backup">Make Backup</button></div>
 <div class="line"><div><b>Restart</b><br><span class="soft">The network behind it is gone for about 5 minutes. What is not saved is lost.</span></div><button class="danger" id="reload">Restart</button></div>
 </div>
+<div class="card" id="updates">
+<h2 id="uname">Updates</h2>
+<p class="soft" id="uabout"></p>
+<p id="unews" hidden></p>
+<p class="note bad" id="uerr" role="alert" hidden></p>
+<div class="row"><button id="uinstall" hidden>Update</button><button class="quiet" id="ulook">Check now</button><span class="soft" id="udoing" role="status"></span></div>
+<form id="umode">
+<label class="check"><input type="radio" name="m" value="offer"><span>Tell me here and in UniFi<br><span class="soft">UniFi then shows its Update button for this switch.</span></span></label>
+<label class="check"><input type="radio" name="m" value="auto"><span>Install new versions by itself<br><span class="soft">Between 3 and 5 at night. The network goes on working meanwhile.</span></span></label>
+<label class="check"><input type="radio" name="m" value="off"><span>Never look for new versions</span></label>
+</form>
+<details id="uhand" hidden><summary>Update by hand</summary><p class="soft"></p></details>
+</div>
 <div class="card">
 <h2>Options</h2>
 <label class="check" id="savel"><input type="checkbox" id="autosave"><span>Save the configuration after each change by UniFi</span></label>
@@ -246,6 +267,7 @@ main{padding:12px 12px 48px}
 </form>
 <p class="soft" id="ownpass" hidden>This page takes the users of the switch itself, the same as for SSH. To change a password, type on the switch: <code>configure terminal</code> and <code>username &lt;name&gt; privilege 15 secret &lt;new password&gt;</code>. To sign out, close the browser.</p>
 </div>
+<p class="soft">Free software under the GPL, without any warranty. Not made or supported by Ubiquiti or Cisco. <a href="https://github.com/HeyvaertSeppe/catalyst-unifi" target="_blank" rel="noreferrer noopener">Source, licences and help</a></p>
 </section>
 
 <section id="logpage" hidden><h1>Log</h1><div class="card"><pre id="log" tabindex="0"></pre></div></section>
@@ -256,7 +278,8 @@ main{padding:12px 12px 48px}
 <script>
 "use strict";
 const backend = (() => {
-let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve();
+let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve(), seen = null, asked = false;
+const REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/";
 const forms = [w => "/level/15/exec/-/" + w + "/CR", w => "/level/15/exec/-/" + w, w => "/exec/" + w + "/CR"];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function run(words) { const p = queue.then(() => ask(words)); queue = p.catch(() => {}); return p; }
@@ -309,6 +332,19 @@ function clients(t, ports) {
 const by = Object.fromEntries(ports.map(p => [p.name, p]));
 for (const m of t.matchAll(/^\s*\d+\s+([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\s+DYNAMIC\s+(\S+)/gim)) { const p = by[m[2]]; if (p) { p.macs.push(mac(m[1])); p.clients++; } }
 }
+const numbers = v => (String(v || "").match(/\d+/g) || []).concat(0, 0, 0, 0).slice(0, 4).map(Number);
+const newer = (a, b) => { const x = numbers(a), y = numbers(b), i = x.findIndex((n, j) => n !== y[j]); return i >= 0 && x[i] > y[i]; };
+async function look() {
+try {
+const r = await fetch(((slow.set || {}).source || REPO) + "dist/versions.txt", { cache: "no-store", credentials: "omit" }), t = r.ok ? await r.text() : "";
+const m = /^catalyst-2960x ([\d.]+) [^|\n]*\|(.*)$/m.exec(t);
+if (m && /(^|\n)end\s*$/.test(t)) seen = { version: m[1], news: m[2].trim() };
+} catch (e) { /* no way to the internet here */ }
+}
+function updates(own, mode) {
+const u = slow.upd || {}, best = seen && newer(seen.version, u.version) ? seen : { version: u.version, news: u.news }, some = mode !== "off" && own && newer(best.version, own) ? best : null;
+return { mode, checked: +u.checked || 0, error: some || mode !== "off" ? u.error : "", new: some, hand: some && u.error ? "The switch has to reach GitHub for this. If it cannot: take install.tcl and unifi2960x.tcl from the folder dist/2960x of github.com/HeyvaertSeppe/catalyst-unifi, put them on a USB stick in the switch, and type: tclsh usbflash0:install.tcl" : "" };
+}
 const files = t => { const s = pairs(t); return /^\s*end\s*$/m.test(t) && s.nr ? s : null; };
 function make() {
 const v = slow.version || {}, set = slow.set || {}, st = slow.state || {}, ports = slow.ports || [], log = slow.log || [], said = [...log].reverse();
@@ -319,14 +355,14 @@ return {
 name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
 controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
 problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
-poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
+update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
 cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
 };
 }
 async function request(what, a, b) {
 const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
 await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 90; i++) {
 await wait(i < 10 ? 1500 : 3000);
 const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
 if (at >= 0) { const m = /id=\d+[^\n]*\n([\s\S]*?)\n\s*end\s*(\n|$)/.exec(t.slice(at)); if (m) { const said = m[1].trim(); slowAt = 0; if (/^(Not done|No such|No backup|First set|Give the)/.test(said)) throw Error(said.replace(/^Not done: /, "")); return said; } }
@@ -346,6 +382,8 @@ if (Date.now() - slowAt > 45000) {
 if (!slow.set) part(make());
 slow.set = pairs(await run("more flash:unifi2960x.set"));
 const a = files(await run("more flash:unifi2960x.a")), b = files(await run("more flash:unifi2960x.b"));
+const upd = await run("more flash:unifi2960x.upd"); slow.upd = /^\s*end\s*$/m.test(upd) ? pairs(upd) : null;
+if (!asked && slow.set.update !== "off") { asked = true; look().then(() => part(make())); }
 slow.state = a && b ? (+a.nr > +b.nr ? a : b) : a || b || {}; slow.none = !a && !b;
 slow.log = (await run("show logging")).split("\n").filter(l => /UNIFI: /.test(l)).map(l => l.replace(/%SYS-\d-USERLOG_\w+: Message from tty\d+\(user id:[^)]*\): /, "").trim());
 if (!slow.macs) part(make());
@@ -375,6 +413,18 @@ if (what === "controller") return request("controller", d.address || "auto");
 if (what === "uplink") return request("uplink", d.port || "auto");
 if (what === "option") return d.name === "calm" ? request("pace", d.on ? "calm" : "fast") : request("restart", d.on ? "on" : "off");
 if (what === "apply") return request("apply", d.on ? "on" : "off");
+if (what === "update") {
+if (d.do === "mode") return request("update", d.mode);
+if (d.do === "look") { await look(); return request("update", "look"); }
+const said = await request("update", "install");
+for (let i = 0; i < 60 && / is in place/.test(said); i++) {
+await wait(8000);
+const t = await run("more flash:unifi2960x.try").catch(() => "");
+if (/^\s*ok\s*$/m.test(t)) { location.reload(); break; }
+if (/^\s*bad /m.test(t)) throw Error("The new version did not work on this switch, so the one before is back.");
+}
+return said;
+}
 if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
 return request(what);
 }
@@ -480,10 +530,25 @@ if (!dirty.has("#uplink")) {
 $("#uplink").replaceChildren(new Option(backend.finds + (!s.cfg.uplink && s.ports.some(p => p.uplink) ? ": port " + s.ports.find(p => p.uplink).idx : ""), ""), ...s.ports.map(p => new Option("Port " + p.idx + " (" + p.name + ")", p.name)));
 $("#uplink").value = s.cfg.uplink || "";
 }
+updates(s);
 fill("#mayrestart", s.cfg.restart); fill("#autosave", s.cfg.save); fill("#calm", s.cfg.calm);
 fill("#protected", s.cfg.protected); fill("#report_ip", s.cfg.report_ip); fill("#mac", s.cfg.mac); fill("#shown", s.cfg.ports); $("#mac").disabled = s.adopted;
 const log = $("#log"), end = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
 log.textContent = s.log.join("\n") || "Nothing yet."; if (end) log.scrollTop = log.scrollHeight;
+}
+function updates(s) {
+const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of the UniFi agent.";
+$("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
+if (!u) return;
+const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;
+$("#uname").textContent = u.new ? "Version " + u.new.version + " is available" : "Updates";
+$("#uabout").textContent = now + (u.new ? "" : u.mode === "off" ? "" : u.checked ? " That is the newest. Checked " + (ago < 90 ? "just now." : span(ago) + " ago.") : " It has not looked for a newer one yet.");
+$("#unews").hidden = !(u.new && u.new.news); $("#unews").textContent = u.new ? u.new.news : "";
+$("#uerr").hidden = !u.error; $("#uerr").textContent = u.error ? "The last attempt failed: " + u.error : "";
+$("#uinstall").hidden = !u.new; $("#uinstall").disabled = $("#ulook").disabled = busy > 0 || !!u.doing; $("#udoing").textContent = u.doing ? u.doing + "\u2026" : "";
+$("#uhand").hidden = !u.hand; $("#uhand p").textContent = u.hand || "";
+if (!dirty.has("u")) $("#umode").m.value = u.mode;
+if (u.new) { $("#offer b").textContent = "Version " + u.new.version + " is available"; $("#offer p").textContent = u.new.news; }
 }
 function showPlan(s) {
 $("#notes").replaceChildren(...(s.notes || []).map(t => el("li", t)));
@@ -543,6 +608,10 @@ if (p && confirm((p.plan.length ? "UniFi will now change " + p.plan.length + (p.
 };
 const option = (id, name) => $(id).onchange = async e => { dirty.add(id); const on = e.target.checked; if (!await act("option", { name, on })) e.target.checked = !on; clean(id); };
 option("#mayrestart", "restart"); option("#autosave", "save"); option("#calm", "calm");
+$("#oshow").onclick = () => { show("settings"); $("#updates").scrollIntoView(); };
+$("#ulook").onclick = () => act("update", { do: "look" }, "Looking for the newest version\u2026");
+$("#uinstall").onclick = () => confirm("Install version " + last.update.new.version + "? The network goes on working. The switch is out of sight in UniFi for some minutes.") && act("update", { do: "install" }, "Updating. This takes some minutes\u2026");
+$("#umode").onchange = async e => { dirty.add("u"); await act("update", { do: "mode", mode: e.target.value }); clean("u"); };
 $("#save").onclick = () => act("save", {}, "Saving\u2026");
 $("#backup").onclick = () => act("backup", {}, "Making a backup\u2026");
 $("#reload").onclick = () => confirm("Restart the switch? Everything connected to it is without network for about 5 minutes. What is not saved is lost.") && act("reload", {}, "Restarting. This page comes back by itself\u2026");
@@ -581,8 +650,22 @@ proc install {} {
         if {[string first "proc gcm_open" $text] < 0 || [string first "proc console" $text] < 0} { stop "$me is damaged; copy it again" }
         set f [open flash:unifi2960x.tcl w]; puts -nonewline $f $text; close $f
     }
-    # a file of its own, because not every IOS hands words after the file name to a script
-    set f [open flash:unifi2960x-run.tcl w]; puts $f "set argv run\nsource flash:unifi2960x.tcl"; close $f
+    # a file of its own, because not every IOS hands words after the file name to a script. It also puts the version before an
+    # update back, when the new one was started three times and never got through a round
+    set f [open flash:unifi2960x-run.tcl w]
+    puts $f {proc slurp {n} { set t ""; catch {set f [open flash:$n r]; set t [read $f]; close $f}; return $t }
+proc spit {n t} { set f [open flash:$n w]; puts -nonewline $f $t; close $f }
+set AGAIN 1
+for {set i 0} {$AGAIN && $i < 2} {incr i} {
+    set AGAIN 0
+    if {[regexp {^([0-9]+) ([0-9.]+)} [slurp unifi2960x.try] x n v]} {
+        if {$n < 3} { spit unifi2960x.try "[expr {$n + 1}] $v" } elseif {[string length [set t [slurp unifi2960x.old]]] > 9999} { spit unifi2960x.tcl $t; spit unifi2960x.try "bad $v" }
+    }
+    set argv run
+    if {[catch {source flash:unifi2960x.tcl} e]} { catch {exec "send log 5 UNIFI: the agent does not start: $e"} }
+}}
+    close $f
+    set f [open flash:unifi2960x.try w]; puts $f ok; close $f
 
     puts "\n2. The address of the switch"
     set ip ""
@@ -625,7 +708,7 @@ proc install {} {
     # what was typed earlier stays; else the agent looks for it, now and later
     set text ""; set old ""
     if {[file exists flash:unifi2960x.set]} { set f [open flash:unifi2960x.set r]; set text [read $f]; close $f; regexp {inform=http://([0-9.]+):} $text x old }
-    if {![string length $text]} { set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=\nuplink=\nreset=0\nrestart=off"; close $f }
+    if {![string length $text]} { set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=\nuplink=\nreset=0\nrestart=off\nupdate=offer"; close $f }
     set known 0
     if {[string length $old]} { puts "   $old, as it was. To have it found by itself: unifi controller auto" } else {
         uplevel #0 { load_set; load_state }

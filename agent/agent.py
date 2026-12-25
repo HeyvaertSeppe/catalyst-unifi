@@ -11,6 +11,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -21,18 +22,22 @@ import inform
 import ios
 import ports as extra
 import translate
+import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "0.1.0"
-FIRMWARE = "8.0.8.17876"      # what the agent says it runs; UniFi expects a USW firmware number
+VERSION = "1.0.0"
+# UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
+# one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
+# and requires what no version is, until there is a new version of the agent.
+FIRMWARE, REQUIRES_ANY, REQUIRES_NONE = "99." + VERSION, "4.3.22", "99.99.99"
 # ports the controller draws: (copper, cages) -> (model, name, sysid) from UniFi's public device database
 MODELS = {24: ("USPH24P", "USW-Pro-HD-24-PoE", 0xED72), 48: ("US48PRO", "USW-Pro-48-PoE", 0xEB67)}
 GE_CAPS, SFP_CAPS = 1048623, 1048928
 STALE_MAX = 90                # seconds of failed reads after which the agent goes silent, like a dead switch
 SLOW, DRIFT, SEARCH, SILENT = 60, 300, 300, 180
 DEFAULTS = {"inform_url": "", "report_ip": "", "mac": "", "ports": "", "uplink": "", "protected": [], "auto": True, "apply": False,
-            "save": False, "allow_restart": False, "web_port": 8880, "web_password": ""}
+            "save": False, "allow_restart": False, "web_port": 8880, "web_password": "", "update": "offer", "update_url": ""}
 NO_KEY_STATE = {"authkey": inform.DEFAULT_KEY, "adopted": False, "cfgversion": "?", "last_answer": None}
 
 
@@ -124,7 +129,7 @@ class Agent(object):
         self.synced_t, self.stuck, self.search_t, self.search, self.found, self.said = None, None, 0, None, [], ""
         self.known_t, self.heard = 0, time.time()
         self.contact, self.last_ok, self.rejected, self.locating, self.interval = "not started", None, 0, False, 10
-        self.boot = time.time()
+        self.boot, self.updater = time.time(), update.Updater(self, VERSION)
 
     # --- small things ------------------------------------------------------------------------------------------
     def log(self, text, *args):
@@ -468,7 +473,8 @@ class Agent(object):
         version = st["cfgversion"]
         body = {
             "mac": cfg["mac"], "serial": cfg["mac"].replace(":", "").upper(), "model": model, "model_display": display,
-            "sysid": sysid, "version": FIRMWARE, "required_version": "4.3.22", "manufacturer_id": 61, "board_rev": 20,
+            "sysid": sysid, "version": FIRMWARE, "required_version": REQUIRES_ANY if self.updater.offered() else REQUIRES_NONE,
+            "manufacturer_id": 61, "board_rev": 20,
             "hostname": v.get("hostname") or "catalyst", "ip": ip, "netmask": "255.255.255.0", "inform_url": self.literal_url(),
             "default": not st["adopted"], "state": 2 if st["adopted"] else 1, "discovery_response": False,
             "cfgversion": version, "cfgversion_effective": version, "cfgversion_saved": version,
@@ -561,8 +567,9 @@ class Agent(object):
             self.restart()
             return 10
         if kind == "upgrade":
-            self.log("firmware update to %s ignored: this is a Catalyst (turn off auto-update for it in UniFi)", reply.get("version"))
-            return 15
+            self.log("update asked for in UniFi: the newest version of the agent, not UniFi's %s", reply.get("version"))
+            self.updater.start("install")
+            return 5
         self.log("answer of type %r ignored", kind)
         return 10
 
@@ -858,6 +865,13 @@ class Agent(object):
         except ios.IosError as exc:
             self.log("%s", exc)
 
+    def job_relaunch(self):
+        """After an update: ends this one, and its page, and starts what is in the folder now."""
+        self.save()
+        subprocess.Popen(["sh", "-c", 'sleep 1; "$0" "$1/ctl.py" stop; exec "$0" "$1/boot.py"', sys.executable, update.HERE],
+                         close_fds=True, preexec_fn=os.setsid)
+        os._exit(0)
+
     # --- the loop ----------------------------------------------------------------------------------------------------
     def cycle(self):
         while self.jobs:
@@ -871,6 +885,9 @@ class Agent(object):
             self.read_error = str(exc)
             if time.time() - self.read_ok > STALE_MAX:
                 return 15   # silent, so UniFi shows it disconnected instead of an old picture
+        else:
+            self.updater.confirm()
+        self.updater.tick()
         self.drift()
         if not self.cfg["inform_url"]:
             self.find_controller()
@@ -897,7 +914,7 @@ class Agent(object):
             env, mem = self.slow.get("env") or {}, self.slow.get("mem")
             source, reported = self.addresses() if self.inform_url and self.cfg["mac"] else (None, self.cfg["report_ip"])
             return {
-                "version": VERSION, "now": int(time.time()), "read_error": self.read_error, "contact": self.contact,
+                "version": VERSION, "update": self.updater.status(), "now": int(time.time()), "read_error": self.read_error, "contact": self.contact,
                 "adopted": self.state["adopted"], "last_ok": self.last_ok, "inform_url": self.inform_url,
                 "source_ip": source, "report_ip": reported, "ip_clash": bool(source) and source == reported,
                 "shown_as": self.model()[1] if self.ports else "", "switch": dict(v, temp=env.get("temp"), hot=env.get("hot"),

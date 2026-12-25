@@ -39,6 +39,7 @@
    <p class="note bad" id="alert" role="alert" hidden></p>
 
    <section id="overview" hidden>
+    <div class="card offer" id="offer" hidden><div><b></b><p class="soft"></p></div><button id="oshow">Show update</button></div>
     <div class="card hero">
      <svg class="pic" id="pic" aria-hidden="true"><use href="#sw"/></svg>
      <div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p></div>
@@ -98,6 +99,19 @@
      <div class="line" id="backupl"><div><b>Backup</b><br><span class="soft">A copy of the configuration on the switch's own memory.</span></div><button class="quiet" id="backup">Make Backup</button></div>
      <div class="line"><div><b>Restart</b><br><span class="soft">The network behind it is gone for about 5 minutes. What is not saved is lost.</span></div><button class="danger" id="reload">Restart</button></div>
     </div>
+    <div class="card" id="updates">
+     <h2 id="uname">Updates</h2>
+     <p class="soft" id="uabout"></p>
+     <p id="unews" hidden></p>
+     <p class="note bad" id="uerr" role="alert" hidden></p>
+     <div class="row"><button id="uinstall" hidden>Update</button><button class="quiet" id="ulook">Check now</button><span class="soft" id="udoing" role="status"></span></div>
+     <form id="umode">
+      <label class="check"><input type="radio" name="m" value="offer"><span>Tell me here and in UniFi<br><span class="soft">UniFi then shows its Update button for this switch.</span></span></label>
+      <label class="check"><input type="radio" name="m" value="auto"><span>Install new versions by itself<br><span class="soft">Between 3 and 5 at night. The network goes on working meanwhile.</span></span></label>
+      <label class="check"><input type="radio" name="m" value="off"><span>Never look for new versions</span></label>
+     </form>
+     <details id="uhand" hidden><summary>Update by hand</summary><p class="soft"></p></details>
+    </div>
     <div class="card">
      <h2>Options</h2>
      <label class="check" id="savel"><input type="checkbox" id="autosave"><span>Save the configuration after each change by UniFi</span></label>
@@ -122,6 +136,7 @@
      </form>
      <p class="soft" id="ownpass" hidden>This page takes the users of the switch itself, the same as for SSH. To change a password, type on the switch: <code>configure terminal</code> and <code>username &lt;name&gt; privilege 15 secret &lt;new password&gt;</code>. To sign out, close the browser.</p>
     </div>
+    <p class="soft">Free software under the GPL, without any warranty. Not made or supported by Ubiquiti or Cisco. <a href="https://github.com/HeyvaertSeppe/catalyst-unifi" target="_blank" rel="noreferrer noopener">Source, licences and help</a></p>
    </section>
 
    <section id="logpage" hidden><h1>Log</h1><div class="card"><pre id="log" tabindex="0"></pre></div></section>

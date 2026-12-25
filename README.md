@@ -1,122 +1,52 @@
-# Catalyst 3650 in UniFi
+# Cisco Catalyst and TP-Link EAP in UniFi
 
-**You have a Catalyst 2960-X? See [`2960x/`](2960x/README.md).** The rest of this page is about the 3650.
+Software that makes devices of other brands appear in your own **UniFi Network** controller: you adopt them, see their ports or Wi-Fi clients, and
+set them up there. It runs **on the device itself**, so there is no extra computer. Every device finds your controller by itself, has a web
+page of its own, and gets new versions from here.
 
-**You have a TP-Link EAP245 or EAP225? See [`eap245/`](eap245/README.md) and [`eap225/`](eap225/README.md)** (experimental).
+| Your device | In UniFi it is a | Guide | How far it is |
+| --- | --- | --- | --- |
+| Cisco Catalyst **2960-X** (PoE models) | USW-Pro-48-PoE | [`2960x/`](2960x/README.md) | in use on a real switch; the web page and updates were only tried with a simulation |
+| Cisco Catalyst **3650** | USW-Pro-48-PoE or USW-Pro-HD-24-PoE | [`3650/`](3650/README.md) | only tried with a simulated switch |
+| TP-Link **EAP245** v1, v3 | UAP-AC-Pro | [`eap245/`](eap245/README.md) | experimental: tried in a simulation, not yet confirmed on real ones |
+| TP-Link **EAP225** v3, v4 | UAP-AC-LR | [`eap225/`](eap225/README.md) | the same |
 
-An agent that runs **on the switch itself**, in IOS-XE's Guest Shell. It makes a Catalyst 3650 appear in UniFi Network as
-a PoE switch, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. It finds your UniFi
-controller by itself. In the place of Cisco's web page, on `https://<switch>`, comes a page in the style of UniFi, which also shows what UniFi would
-change before anything is changed.
+All of them were adopted and set up by a real UniFi Network 10.6. Read the *Status* in the guide of your device, begin with one that you can do
+without for a while, and keep the way back at hand that the guide describes.
 
-> **Status.** Tested with a real UniFi Network 10.6.111 controller: it adopts the agent, and 15 different port settings made
-> in UniFi arrived. The switch in those tests was a **simulated** 3650: nobody has run this on the real hardware yet. Use a
-> switch you can miss at first, and keep a console cable at hand.
+- **On the switches**, IOS stays as it is. The agent is a script beside it, and nothing changes on your ports until you allow it.
+- **On the access points**, OpenWrt takes the place of TP-Link's firmware. One button on the page puts [TP-Link's firmware back](eap245/README.md#back-to-tp-links-firmware).
 
 ## Install
 
-You need a Catalyst 3650 with IOS-XE 16.x, a USB stick, and a UniFi controller.
+Open the guide of your device; it takes three or four steps. The files are in [`dist/`](dist). On GitHub, open a file and use *Download raw file*.
 
-1. Copy the two files in [`dist/`](dist) (`unifi3650.tar` and `install.tcl`) to the USB stick (FAT32) and put it in the switch.
-2. Connect the switch's **management port** (Gi0/0, at the back) to your network. One of the switch's own front ports is fine.
-3. On the switch's console or SSH, in enable mode, type:
+## Updates
 
-       tclsh usbflash0:install.tcl
+When there is a new version here, the web page of your device says so, and UniFi shows its **Update** button. Press either one, and the device fetches the new
+version from this repository and installs it. On the page of each device you can turn that off, or let it install new versions by itself at night.
+See [UPDATES.md](UPDATES.md).
 
-   It makes a backup, turns on Guest Shell, installs and checks the agent, starts it, and puts its page on port 443 instead of Cisco's. This takes
-   about ten minutes. **Write down the password** that it shows on the way; it ends with the address of the page. If the check fails, it stops
-   there and starts nothing.
-4. In UniFi, open *UniFi Devices* and press **Adopt**.
-5. Open `https://<that address>`, go to *UniFi*, press *Show what UniFi would change*, and then **Let UniFi Configure It**. Anything set on the
-   switch but not in UniFi goes back to UniFi's default, so make those settings in UniFi first.
-6. When all is well, type `write memory` on the switch.
+## Good to know
 
-It finds these by itself, and its page lets you change them: the address of the management port (DHCP, if it has none),
-the UniFi controller, the uplink port, and the port with the management cable (which it protects from changes).
+- **Not made, endorsed or supported by Ubiquiti, Cisco, TP-Link or OpenWrt.** Their names are only used to say what this works with. A new version of UniFi can
+  break it at any time. Do not ask them for help with a device that runs this.
+- **No warranty.** Installing other firmware can make an access point useless, and may end its warranty. A wrong setting can cut you off from a switch.
+- **No software of Ubiquiti, Cisco or TP-Link is in this repository**, and none is needed. For the way back, an access point downloads TP-Link's firmware from
+  TP-Link's own server, when you press that button.
+- **Nothing about you or your network is reported to anybody.** What a device asks on the internet is the list of versions here (you can turn that off), the files that
+  you install, and on an access point the time, from OpenWrt's time servers.
+- **Whoever can write in this repository can change the devices that take updates from it.** If that is not for you, turn updates off, or
+  [take them from a copy of your own](UPDATES.md#from-a-copy-of-your-own).
 
-**The controller** may have any address in the network of the management port: with the switch on 192.168.1.2 it finds one on 192.168.1.200. If the
-controller moves, the agent finds it again. Is it in another network, then give its address on the page under *UniFi*, or let the DNS name `unifi` point to it.
+## Licence
 
-**The page** is on the address of Gi0/0. The installer turns Cisco's page off (`no ip http server`, `no ip http secure-server`), also when it was not on.
-Can the new page not use port 443 on your release, then Cisco's settings are put back, and the new page is on `http://<address>:8880`. Cisco's page back later:
-`guestshell run python /flash/unifi3650/agent/ctl.py unweb`, and `ip http secure-server` in configuration mode. IOS-XE itself is not changed.
-
-**Update:** put the new files on the stick and run the same command. **Remove:** see the end of `ios-setup.txt`, which also has
-every step for doing it by hand.
-
-**Cabling.** Guest Shell reaches the network only through the management port, Gi0/0. Run a cable from it to your network;
-one of the switch's own front ports will do. That port must be protected; the agent does this when it recognises it.
-
-**Address.** UniFi shows another address than the management one, on purpose: when the two are the same, UniFi tries to
-adopt by SSH and reaches IOS's login instead.
-
-**Turn off automatic firmware updates** for this switch in UniFi. Updates are ignored, but UniFi keeps offering them.
-
-## What works from UniFi
-
-| Per port | Whole switch |
-| --- | --- |
-| Name, on/off, speed and duplex | Name, VLANs, jumbo frames |
-| Untagged and tagged VLANs, voice VLAN, LLDP-MED | Rapid spanning tree and priority |
-| PoE on/off, power cycle | IGMP snooping, fast leave, querier, router ports |
-| Isolation, storm control, egress limit, MAC filter | DHCP snooping (once an uplink is set) |
-| Edge port, BPDU guard, spanning tree off, loop protection | 802.1X with RADIUS servers |
-| 802.1X | Block and unblock clients |
-| Link aggregation (LACP), one mirror | Locate, reset statistics, restart (if you allow it) |
-| Re-enable after a loop or BPDU guard | |
-
-Reported per port: link, speed, traffic and rates, errors and drops, clients, neighbours, spanning tree, PoE state, class and
-watts. Reported for the switch: PoE budget and use, temperature, CPU, memory, uptime.
-
-Notes:
-
-- **PoE watts** are what the port measures when IOS shows that, otherwise the power IOS has set aside for the device.
-  The page says which. Voltage and current are not reported. Modes other than on and off do not exist on a Catalyst.
-- **802.1X** needs `aaa new-model`. The agent never types that itself, because it changes how you sign in to the switch. Until you
-  do, it reports the settings as *not applied*, and the ports stay open.
-- **MAC filter and 802.1X** are not put on the uplink, a mirror port or a member of an aggregation; the page says so.
-- **Voice VLAN** is announced to phones only on a port whose one tagged VLAN is the voice VLAN (an IOS rule).
-- Spanning tree is never turned off for the whole switch, and MST is left as it is.
-
-**Not done:** routing on the switch (layer 3 networks, static routes, DHCP server), ACL rules, QoS profiles, unknown-unicast
-storm control, link debounce, firmware updates, SNMP and the debug terminal. The switch does not tell UniFi it has them, so
-UniFi should not offer most of them. In a stack only the first member is shown, unless you list ports yourself (52 at most).
-
-UniFi draws a 48-port 3650 as a USW-Pro-48-PoE and a 24-port one as a USW-Pro-HD-24-PoE.
-
-## How it stays safe
-
-- Nothing is changed until you turn it on, and a new adoption turns it off again.
-- After each change the running configuration is read back. UniFi hears "applied" only when IOS really shows it.
-- Protected and routed ports, and VLANs or channels the agent did not make, are left alone. The uplink is never shut down.
-- Changes typed on the switch are put back to UniFi's settings within about five minutes.
-
-## Security
-
-- The page is on HTTPS with a certificate that the switch makes itself, so the browser warns once. The same page on port 8880 is plain HTTP. Keep Gi0/0
-  on a management network.
-- On port 443 a small program starts with root rights inside Guest Shell, takes the port, and gives those rights up at once.
-- The agent runs IOS commands with full rights. No switch login is stored.
-- `state/` on the flash holds the adoption key and, with 802.1X, the RADIUS secret. Treat it like the running configuration.
-
-## Still unproven on hardware
-
-Cisco does not document all of these. The installer's check covers some of them:
-
-- how `install.tcl` runs on your release (it was tested against a pretend IOS);
-- what Guest Shell's `cli` module returns on your release;
-- whether the page can be reached from outside Guest Shell, on port 443 and on 8880;
-- UniFi Network 11 (only 10.6.111 was tried), and the 24-port model in a real controller;
-- how long reading the configuration takes on the 3650's processor.
-
-If the page cannot be reached, the agent still works: `ctl.py` can set the address, uplink and protected ports, show the
-plan and turn applying on.
+GPL-3.0 for everything here ([LICENSE](LICENSE)), except the changes to unifi-openwrt and the access point images, which are GPL-2.0-or-later and what
+OpenWrt consists of. [NOTICE](NOTICE) says what was used from whom, and [SOURCES.md](SOURCES.md) where the source code of the images is.
 
 ## Development
 
-    tests/run.sh python2.7 python3      # Guest Shell has Python 2.7
-    tclsh tests/install_test.tcl         # IOS has Tcl 8.3.4: run it with that version too
-    ./build.sh                          # makes dist/ again
-    python3 tests/demo.py               # its page on http://127.0.0.1:8880, password demo-demo, no hardware needed
-
-GPL-3.0, see `LICENSE` and `NOTICE`.
+    release.sh                 makes a new version; see UPDATES.md
+    agent/                     the agent of the 3650, and the web page of both switches
+    2960x/  eap245/            the agent of the 2960-X, and the image for the access points
+    tests/                     pretend switches and a pretend controller; each guide says how to run them

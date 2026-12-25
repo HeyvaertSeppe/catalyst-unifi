@@ -210,8 +210,247 @@ proc snappy {marked} {
     if {![string equal $lit ""]} { append out [snap_literal $lit] }
     return $out
 }
-set VERSION 2.3
-set FIRMWARE 99.99.99.99999
+set REPO https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
+set DEVICE catalyst-2960x
+set ROOTS {crypto pki trustpoint unifi-isrg-root-x1
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-isrg-root-x1
+ certificate ca 8210CFB0D240E3594463E0BB63828B00
+  3082056B 30820353 A0030201 02021100 8210CFB0 D240E359 4463E0BB 63828B00 300D0609
+  2A864886 F70D0101 0B050030 4F310B30 09060355 04061302 55533129 30270603 55040A13
+  20496E74 65726E65 74205365 63757269 74792052 65736561 72636820 47726F75 70311530
+  13060355 0403130C 49535247 20526F6F 74205831 301E170D 31353036 30343131 30343338
+  5A170D33 35303630 34313130 3433385A 304F310B 30090603 55040613 02555331 29302706
+  0355040A 1320496E 7465726E 65742053 65637572 69747920 52657365 61726368 2047726F
+  75703115 30130603 55040313 0C495352 4720526F 6F742058 31308202 22300D06 092A8648
+  86F70D01 01010500 0382020F 00308202 0A028202 0100ADE8 2473F414 37F39B9E 2B57281C
+  87BEDCB7 DF38908C 6E3CE657 A078F775 C2A2FEF5 6A6EF600 4F28DBDE 68866C44 93B6B163
+  FD14126B BF1FD2EA 319B217E D1333CBA 48F5DD79 DFB3B8FF 12F1219A 4BC18A86 71694A66
+  666C8F7E 3C70BFAD 292206F3 E4C0E680 AEE24B8F B7997E94 039FD347 977C9948 2353E838
+  AE4F0A6F 832ED149 578C8074 B6DA2FD0 388D7B03 70211B75 F2303CFA 8FAEDDDA 63ABEB16
+  4FC28E11 4B7ECF0B E8FFB577 2EF4B27B 4AE04C12 250C708D 0329A0E1 5324EC13 D9EE19BF
+  10B34A8C 3F89A361 51DEAC87 0794F463 71EC2EE2 6F5B9881 E1895C34 796C76EF 3B906279
+  E6DBA49A 2F26C5D0 10E10EDE D9108E16 FBB7F7A8 F7C7E502 07988F36 0895E7E2 37960D36
+  759EFB0E 72B11D9B BC03F949 05D881DD 05B42AD6 41E9AC01 76950A0F D8DFD5BD 121F352F
+  28176CD2 98C1A809 64776E47 37BACEAC 595E689D 7F72D689 C5064129 3E593EDD 26F524C9
+  11A75AA3 4C401F46 A199B5A7 3A516E86 3B9E7D72 A7120578 59ED3E51 78150B03 8F8DD02F
+  05B23E7B 4A1C4B73 0512FCC6 EAE05013 7C439374 B3CA74E7 8E1F0108 D030D45B 7136B407
+  BAC13030 5C48B782 3B98A67D 608AA2A3 2982CCBA BD83041B A2830341 A1D605F1 1BC2B6F0
+  A87C863B 46A8482A 88DC769A 76BF1F6A A53D198F EB38F364 DEC82B0D 0A28FFF7 DBE21542
+  D422D027 5DE179FE 18E77088 AD4EE6D9 8B3AC6DD 27516EFF BC64F533 434F0203 010001A3
+  42304030 0E060355 1D0F0101 FF040403 02010630 0F060355 1D130101 FF040530 030101FF
+  301D0603 551D0E04 16041479 B459E67B B6E5E401 73800888 C81A58F6 E99B6E30 0D06092A
+  864886F7 0D01010B 05000382 02010055 1F58A9BC B2A850D0 0CB1D81A 69202729 08AC6175
+  5C8A6EF8 82E5692F D5F6564B B9B87310 59D32197 7EE74C71 FBB2D260 AD39A80B EA172156
+  85F1500E 59EBCEE0 59E9BAC9 15EF869D 8F8480F6 E4E99190 DC179B62 1B45F066 95D27C6F
+  C2EA3BEF 1FCFCBD6 AE27F1A9 B0C8AEFD 7D7E9AFA 2204EBFF D97FEA91 2B22B117 0E8FF28A
+  345B58D8 FC01C954 B9B826CC 8A883389 4C2D843C 82DFEE96 5705BA2C BBF7C4B7 C74E3B82
+  BE31C822 737392D1 C280A439 39103323 824C3C9F 86B25598 1DBE2986 8C229B9E E26B3B57
+  3A82704D DC09C789 CB0A074D 6CE85D8E C9EFCEAB C7BBB52B 4E45D64A D026CCE5 72CA086A
+  A595E315 A1F7A4ED C92C5FA5 FBFFAC28 022EBED7 7BBBE371 7B9016D3 075E4653 7C370742
+  8CD3C496 9CD599B5 2AE0951A 8048AE4C 3907CECC 47A45295 2BBAB8FB ADD23353 7DE51D4D
+  6DD5A1B1 C7426FE6 4027355C A328B707 8DE78D33 90E7239F FB509C79 6C46D5B4 15B3966E
+  7E9B0C96 3AB8522D 3FD65BE1 FB08C284 FE24A8A3 89DAAC6A E1182AB1 A843615B D31FDC3B
+  8D76F22D E88D75DF 17336C3D 53FB7BCB 415FFFDC A2D06138 E196B8AC 5D8B37D7 75D533C0
+  9911AE9D 41C17275 84BE0241 425F6724 4894D19B 27BE073F B9B84F81 7451E17A B7ED9D23
+  E2BEE0D5 2804133C 31039EDD 7A6C8FC6 0718C67F DE478E3F 289E0406 CFA55434 77BDEC89
+  9BE91743 DF5BDB5F FE8E1E57 A2CD409D 7E6222DA DE1827
+  quit
+crypto pki trustpoint unifi-digicert-global-root-g2
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-digicert-global-root-g2
+ certificate ca 033AF1E6A711A9A0BB2864B11D09FAE5
+  3082038E 30820276 A0030201 02021003 3AF1E6A7 11A9A0BB 2864B11D 09FAE530 0D06092A
+  864886F7 0D01010B 05003061 310B3009 06035504 06130255 53311530 13060355 040A130C
+  44696769 43657274 20496E63 31193017 06035504 0B131077 77772E64 69676963 6572742E
+  636F6D31 20301E06 03550403 13174469 67694365 72742047 6C6F6261 6C20526F 6F742047
+  32301E17 0D313330 38303131 32303030 305A170D 33383031 31353132 30303030 5A306131
+  0B300906 03550406 13025553 31153013 06035504 0A130C44 69676943 65727420 496E6331
+  19301706 0355040B 13107777 772E6469 67696365 72742E63 6F6D3120 301E0603 55040313
+  17446967 69436572 7420476C 6F62616C 20526F6F 74204732 30820122 300D0609 2A864886
+  F70D0101 01050003 82010F00 3082010A 02820101 00BB37CD 34DC7B6B C9B26890 AD4A75FF
+  46BA210A 088DF519 54C9FB88 DBF3AEF2 3A89913C 7AE6AB06 1A6BCFAC 2DE85E09 2444BA62
+  9A7ED6A3 A87EE054 752005AC 50B79C63 1A6C30DC DA1F19B1 D71EDEFD D7E0CB94 8337AEEC
+  1F434EDD 7B2CD2BD 2EA52FE4 A9B8AD3A D499A4B6 25E99B6B 00609260 FF4F2149 18F76790
+  AB61069C 8FF2BAE9 B4E99232 6BB5F357 E85D1BCD 8C1DAB95 049549F3 352D96E3 496DDD77
+  E3FB494B B4AC5507 A98F95B3 B423BB4C 6D45F0F6 A9B29530 B4FD4C55 8C274A57 147C829D
+  CD7392D3 164A060C 8C50D18F 1E09BE17 A1E621CA FD83E510 BC83A50A C46728F6 7314143D
+  4676C387 14892134 4DAF0F45 0CA649A1 BABB9CC5 B1338329 85020301 0001A342 3040300F
+  0603551D 130101FF 04053003 0101FF30 0E060355 1D0F0101 FF040403 02018630 1D060355
+  1D0E0416 04144E22 54201895 E6E36EE6 0FFAFAB9 12ED0617 8F39300D 06092A86 4886F70D
+  01010B05 00038201 01006067 28946F0E 4863EB31 DDEA6718 D5897D3C C58B4A7F E9BEDB2B
+  17DFB05F 73772A32 13398167 428423F2 456735EC 88BFF88F B0610C34 A4AE204C 84C6DBF8
+  35E176D9 DFA642BB C7440886 7F367424 5ADA6C0D 145935BD F249DDB6 1FC9B30D 472A3D99
+  2FBB5CBB B5D420E1 995F5346 15DB689B F0F330D5 3E31E28D 849EE38A DADA963E 3513A55F
+  F0F97050 70474111 57194EC0 8FAE06C4 9513172F 1B259F75 F2B18E99 A16F13B1 4171FE88
+  2AC84F10 2055D7F3 1445E5E0 44F4EA87 9532930E FE5346FA 2C9DFF8B 22B94BD9 0945A4DE
+  A4B89A58 DD1B7D52 9F8E5943 8881A49E 26D56FAD DD0DC637 7DED0392 1BE5775F 76EE3C8D
+  C45D565B A2D9666E B33537E5 32B6
+  quit
+crypto pki trustpoint unifi-usertrust-rsa-certificat
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-usertrust-rsa-certificat
+ certificate ca 01FD6D30FCA3CA51A81BBC640E35032D
+  308205DE 308203C6 A0030201 02021001 FD6D30FC A3CA51A8 1BBC640E 35032D30 0D06092A
+  864886F7 0D01010C 05003081 88310B30 09060355 04061302 55533113 30110603 55040813
+  0A4E6577 204A6572 73657931 14301206 03550407 130B4A65 72736579 20436974 79311E30
+  1C060355 040A1315 54686520 55534552 54525553 54204E65 74776F72 6B312E30 2C060355
+  04031325 55534552 54727573 74205253 41204365 72746966 69636174 696F6E20 41757468
+  6F726974 79301E17 0D313030 32303130 30303030 305A170D 33383031 31383233 35393539
+  5A308188 310B3009 06035504 06130255 53311330 11060355 0408130A 4E657720 4A657273
+  65793114 30120603 55040713 0B4A6572 73657920 43697479 311E301C 06035504 0A131554
+  68652055 53455254 52555354 204E6574 776F726B 312E302C 06035504 03132555 53455254
+  72757374 20525341 20436572 74696669 63617469 6F6E2041 7574686F 72697479 30820222
+  300D0609 2A864886 F70D0101 01050003 82020F00 3082020A 02820201 00801265 17360EC3
+  DB08B3D0 AC570D76 EDCD27D3 4CAD5083 61E2AA20 4D092D64 09DCCE89 9FCC3DA9 ECF6CFC1
+  DCF1D3B1 D67B3728 112B47DA 39C6BC3A 19B45FA6 BD7D9DA3 6342B676 F2A93B2B 91F8E26F
+  D0EC1620 90093EE2 E874C918 B491D462 64DB7FA3 06F18818 6A90223C BCFE13F0 87147BF6
+  E41F8ED4 E451C611 67460851 CB861454 3FBC33FE 7E6C9CFF 169D18BD 518E35A6 A766C872
+  67DB2166 B1D49B78 03C0503A E8CCF0DC BC9E4CFE AF059635 1F575AB7 FFCEF93D B72CB6F6
+  54DDC8E7 123A4DAE 4C8AB75C 9AB4B720 3DCA7F22 34AE7E3B 68660144 E7014E46 539B3360
+  F794BE53 37907343 F332C353 EFDBAAFE 744E69C7 6B8C6093 DEC4C70C DFE132AE CC933B51
+  7895678B EE3D56FE 0CD0690F 1B0FF325 266B336D F76E47FA 7343E57E 0EA566B1 297C3284
+  635589C4 0DC19354 301913AC D37D37A7 EB5D3A6C 355CDB41 D712DAA9 490BDFD8 808A0993
+  628EB566 CF2588CD 84B8B13F A4390FD9 029EEB12 4C957CF3 6B05A95E 1683CCB8 67E2E813
+  9DCC5B82 D34CB3ED 5BFFDEE5 73AC233B 2D00BF35 55740949 D849581A 7F9236E6 51920EF3
+  267D1C4D 17BCC9EC 4326D0BF 415F40A9 4444F499 E757879E 501F5754 A83EFD74 632FB150
+  6509E658 422E431A 4CB4F025 4759FA04 1E93D426 464A5081 B2DEBE78 B7FC6715 E1C95784
+  1E0F63D6 E962BAD6 5F552EEA 5CC62808 042539B8 0E2BA9F2 4C971C07 3F0D52F5 EDEF2F82
+  0F020301 0001A342 3040301D 0603551D 0E041604 145379BF 5AAA2B4A CF5480E1 D89BC09D
+  F2B20366 CB300E06 03551D0F 0101FF04 04030201 06300F06 03551D13 0101FF04 05300301
+  01FF300D 06092A86 4886F70D 01010C05 00038202 01005CD4 7C0DCFF7 017D4199 650C73C5
+  529FCBF8 CF99067F 1BDA4315 9F9E0255 579614F1 523C2787 9428ED1F 3A0137A2 76FC5350
+  C0849BC6 6B4EBA8C 214FA28E 556291F3 6915D8BC 88E3C4AA 0BFDEFA8 E94B552A 06206D55
+  782919EE 5F305C4B 241155FF 249A6E5E 2A2BEE0B 4D9F7FF7 01389414 95430709 FB60A9EE
+  1CAB128C A09A5EA7 986A596D 8B3F08FB C8D145AF 18156490 120F7328 2EC5E224 4EFC58EC
+  F0F445FE 22B3EB2F 8ED2D945 6105C197 6FA87672 8F8B8C36 AFBF0D05 CE718DE6 A66F1F6C
+  A67162C5 D8D08372 0CF16711 890C9C13 4C7234DF BCD571DF AA71DDE1 B96C8C3C 125D65DA
+  BD5712B6 436BFFE5 DE4D6611 51CF99AE EC17B6E8 71918CDE 49FEDD35 71A21527 941CCF61
+  E326BB6F A3672521 5DE6DD1D 0B2E681B 3B82AFEC 836785D4 985174B1 B9998089 FF7F7819
+  5C794A60 2E9240AE 4C372A2C C9C762C8 0E5DF736 5BCAE025 2501B4DD 1A079C77 003FD0DC
+  D5EC3DD4 FABB3FCC 85D66F7F A92DDFB9 02F7F597 9AB535DA C367B087 4AA9289E 238EFF5C
+  276BE1B0 4FF307EE 002ED459 87CB5241 95EAF447 D7EE6441 557C8D59 0295DD62 9DC2B9EE
+  5A287484 A59BB790 C70C07DF F5893674 32D628C1 B0B00BE0 9C4CC31C D6FCE369 B5474681
+  2FA282AB D3634470 C48DFF2D 33BAAD8F 7BB57088 AE3E19CF 4028D8FC C890BB5D 9922F552
+  E658C51F 883143EE 881DD7C6 8E3C436A 1DA718DE 7D3D16F1 62F9CA90 A8FD
+  quit
+end}
+proc numbers {v} { set n {}; foreach x [split $v .] { scan $x %d i; lappend n $i }; while {[llength $n] < 4} { lappend n 0 }; return $n }
+proc newer {a b} { foreach x [numbers $a] y [numbers $b] { if {$x != $y} { return [expr {$x > $y}] } }; return 0 }
+proc load_upd {} {
+    global UPD FLASH
+    catch {unset UPD}
+    array set UPD {version 0 size 0 md5 "" pagemd5 "" news "" checked 0 error "" fails 0 night 0 busy 0}
+    set t [read_file ${FLASH}unifi2960x.upd]
+    if {[regexp {\nend\n$} $t]} { foreach l [split $t "\n"] { if {[regexp {^([a-z0-9]+)=(.*)$} $l x k v]} { set UPD($k) $v } } }
+}
+proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD]] { append t "$k=$UPD($k)\n" }; write_file ${FLASH}unifi2960x.upd "${t}end\n" }
+proc tried {} { global FLASH; return [string trim [read_file ${FLASH}unifi2960x.try]] }
+proc offered {} { global UPD SET VERSION; return [expr {![string equal $SET(update) off] && [newer $UPD(version) $VERSION] ? $UPD(version) : ""}] }
+proc fetch {path to} {
+    global SET REPO ROOTS FLASH
+    set base [expr {[info exists SET(source)] ? $SET(source) : $REPO}]
+    if {![regexp {^https://([A-Za-z0-9.-]+)/} $base x host]} { error "the address for updates must begin with https://" }
+    if {[clock seconds] < 1735689600} { error "the clock of the switch is wrong, so no certificate can be checked. Set it: ntp server pool.ntp.org" }
+    set run [show "show running-config"]
+    set asks alert; regexp -line {^file prompt (\S+)} $run x asks
+    type {{file prompt quiet}}
+    set bad [catch {
+        if {[string first "crypto pki trustpoint unifi-" $run] < 0} {
+            log "the certificates that GitHub is signed with go into the configuration (crypto pki trustpoint unifi-...)"
+            write_file ${FLASH}unifi2960x.ca $ROOTS
+            show? "copy flash:unifi2960x.ca running-config"
+        }
+        if {[string equal $host raw.githubusercontent.com] && [string first "ip host $host " $run] < 0 && [regexp {Name servers are 255\.255\.255\.255|static mappings} [show? "show hosts"]]} {
+            type [list "ip host $host 185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133"]
+        }
+        if {[catch {exec "copy $base$path flash:$to"} out]} { set out "$out" }
+        if {![regexp {[0-9]+ bytes copied} $out]} {
+            set why ""
+            foreach l [split $out "\n"] { if {[regexp {^\s*%\s?(\S.*)$} $l x l]} { set why [string trim $l] } }
+            if {[regexp -nocase {no such file|not found|404} $out]} { error "there is no list of versions at that address (yet)" }
+            error "the switch could not fetch it. IOS says: [expr {[string length $why] ? $why : [string range [string trim $out] 0 150]}]"
+        }
+    } e]
+    type [list "file prompt $asks"]
+    if {$bad} { error $e }
+}
+proc md5_of {name} { set m ""; regexp {= *([0-9a-fA-F]{32})} [show? "verify /md5 flash:$name"] x m; return [string tolower $m] }
+proc alone {what} {
+    global UPD
+    load_upd
+    set ago [expr {[clock seconds] - $UPD(busy)}]
+    if {$ago >= 0 && $ago < 280} { error "it is busy with that already" }
+    set UPD(busy) [clock seconds]; save_upd
+    set bad [catch $what e]
+    set UPD(busy) 0; save_upd
+    if {$bad} { error $e }
+    return $e
+}
+proc update_look {} {
+    global UPD VERSION DEVICE FLASH
+    set was $UPD(version)
+    if {[catch {
+        fetch dist/versions.txt unifi2960x.lst
+        set t [read_file ${FLASH}unifi2960x.lst]
+        if {![regexp {(^|\n)end\n*$} $t]} { error "the list of versions is not complete" }
+        set got 0
+        foreach l [split $t "\n"] {
+            if {![regexp {^(\S+) ([0-9]+(\.[0-9]+)+) \S+ ([0-9]+) \S+ ([0-9a-f]+) (\S+) \|(.*)$} $l x name v x2 size md5 file news] || [string length $md5] != 32} continue
+            if {[string equal $name $DEVICE]} { incr got; set UPD(version) $v; set UPD(size) $size; set UPD(md5) $md5; set UPD(news) [string trim $news] }
+            if {[string equal $name $DEVICE-page]} { incr got; set UPD(pagemd5) $md5 }
+        }
+        if {$got != 2} { error "this switch is not in the list of versions" }
+        set UPD(error) ""; set UPD(fails) 0
+        if {![string equal $was $UPD(version)] && [newer $UPD(version) $VERSION]} { log "there is a new version of the agent: $UPD(version) (this is $VERSION). $UPD(news)" }
+    } e]} { set UPD(error) $e; incr UPD(fails); log "update: $e" }
+    set UPD(checked) [clock seconds]
+    return $UPD(error)
+}
+proc update_install {} {
+    global UPD VERSION FLASH
+    if {[string length [set e [update_look]]]} { error $e }
+    if {![newer $UPD(version) $VERSION]} { return "This is the newest version." }
+    if {[catch {
+        if {![string length [read_file ${FLASH}unifi2960x.try]]} { error "this needs the newest install.tcl once: copy it to the switch and run it" }
+        log "fetching version $UPD(version)"
+        fetch dist/2960x/unifi2960x.tcl unifi2960x.new
+        set page [expr {![string equal [md5_of home.html] $UPD(pagemd5)]}]
+        if {$page} { fetch dist/2960x/home.html home.new }
+        if {![string equal [md5_of unifi2960x.new] $UPD(md5)] || $page && ![string equal [md5_of home.new] $UPD(pagemd5)]} { error "the files do not match the list of versions yet; try again in some minutes" }
+        set new [read_file ${FLASH}unifi2960x.new]
+        if {![string match "*\nset VERSION $UPD(version)\n*" $new] || [string first "proc console" $new] < 0 || ![info complete $new]} { error "the file is not the agent" }
+        if {$page} { set html [read_file ${FLASH}home.new]; if {[string first "</html>" $html] < 0} { error "the file is not the page" } }
+        write_file ${FLASH}unifi2960x.old [read_file ${FLASH}unifi2960x.tcl]
+        write_file ${FLASH}unifi2960x.try "0 $UPD(version)"
+        write_file ${FLASH}unifi2960x.tcl $new
+        if {$page} { write_file ${FLASH}home.html $html }
+    } e]} { set UPD(error) $e; log "update: $e"; error $e }
+    log "version $UPD(version) is in place; it starts within some minutes"
+    return "Version $UPD(version) is in place. It starts within some minutes."
+}
+proc replaced {} { global VERSION; return [expr {[regexp {^[0-9]+ (\S+)$} [tried] x v] && ![string equal $v $VERSION]}] }
+proc update_round {} {
+    global UPD SET VERSION NIGHT PROVEN
+    if {![info exists PROVEN]} {
+        global FLASH; set PROVEN 1
+        set t [tried]
+        if {[regexp {^[0-9]+ } $t]} { write_file ${FLASH}unifi2960x.try "ok\n"; log "version $VERSION works" }
+        if {[regexp {^bad (\S+)$} $t x v] && [string equal $v $UPD(version)] && ![string match "version $v did*" $UPD(error)]} { set UPD(error) "version $v did not work on this switch, so version $VERSION was put back"; save_upd; log "update: $UPD(error)" }
+    }
+    if {[string equal $SET(update) off]} return
+    set ago [expr {[clock seconds] - $UPD(checked)}]
+    if {$ago < 0 || $ago > ($UPD(fails) && $UPD(fails) < 6 ? 7200 : 86400)} { catch {alone update_look}; return }
+    if {![string equal $SET(update) auto] || ![string length [offered]] || [string equal [tried] "bad $UPD(version)"] || [clock seconds] - $UPD(night) < 72000} return
+    if {[info exists NIGHT] && [clock seconds] - $NIGHT < 600} return
+    set NIGHT [clock seconds]
+    if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
+}
+set VERSION 2.4.0
+set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
 if {[info exists env(ROUND)]} { set ROUND $env(ROUND) }
@@ -256,7 +495,7 @@ proc write_file {name text} { set f [open $name w]; puts -nonewline $f $text; cl
 proc load_set {} {
     global SET FLASH
     catch {unset SET}
-    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0 pace fast}
+    array set SET {apply off uplink "" inform "" reset 0 restart off retry 0 auto 0 pace fast update offer}
     foreach l [split [read_file ${FLASH}unifi2960x.set] "\n"] { if {[regexp {^([a-z]+)=(.*)$} $l x k v]} { set SET($k) $v } }
 }
 proc save_set {} {
@@ -267,7 +506,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 fw "" ctl "" ctlurl "" found "" nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -1681,7 +1920,7 @@ proc payload {{full 1}} {
     set ip 192.0.2.[expr {$tail % 254 + 1}]
     if {$ST(adopted) && [ip? $SW(ip)]} { set ip $SW(ip) }
     set up [expr {$SW(up) + $now - $START}]
-    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"[expr {[string equal $ST(fw) ""] ? $FIRMWARE : $ST(fw)}]\",\"required_version\":\"4.3.22\",\"manufacturer_id\":61,\"board_rev\":20"
+    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"$FIRMWARE\",\"required_version\":\"[expr {[string length [offered]] ? "4.3.22" : "99.99.99"}]\",\"manufacturer_id\":61,\"board_rev\":20"
     append b ",\"hostname\":[js $SW(host)],\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"inform_url\":[js [inform_url]],\"default\":[jb [expr {!$ST(adopted)}]],\"state\":[expr {$ST(adopted) ? 2 : 1}]"
     append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"inform_min_interval\":90,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
     if {![string equal $HW(temp) ""]} { append b ",\"general_temperature\":$HW(temp)" }
@@ -1762,13 +2001,9 @@ proc inform {{full 1}} {
         reboot { global SET
             if {[string equal $SET(restart) on]} { reload "UniFi" } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
         upgrade {
-            set v ""
-            if {[info exists R(version)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?} $R(version) v }
-            if {[string equal $v ""] && [info exists R(url)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+} $R(url) v }
-            if {[string equal $v ""]} { log "update from UniFi ignored: it names no version" } else {
-                set ST(fw) $v; save_state; log "UniFi sees version $v from now on; nothing was installed"
-                return 2
-            }
+            log "update asked for in UniFi"
+            if {[catch {alone update_install} e]} { log "no update: $e" } elseif {[replaced]} { return 0 }
+            return 2
         }
     }
     return 10
@@ -1778,7 +2013,7 @@ proc reload {who} {
     type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
     show? "event manager run unifi-reload"
 }
-proc forget {} { global ST; foreach {k v} [list url [expr {[auto?] ? $ST(url) : ""}] found $ST(found) vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto) fw $ST(fw)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
+proc forget {} { global ST; foreach {k v} [list url [expr {[auto?] ? $ST(url) : ""}] found $ST(found) vlans $ST(vlans) channels $ST(channels) sessions $ST(sessions) drops $ST(drops) routing $ST(routing) retry $ST(retry) nr $ST(nr) reset $ST(reset) auto $ST(auto)] { set keep($k) $v }; fresh; array set ST [array get keep]; save_state }
 proc flip {idx key value} {
     global SW POE UPLINK OLD FLIPPED
     set p [lindex $SW(ports) [expr {$idx - 1}]]
@@ -1893,6 +2128,7 @@ proc start {} {
     set TAKEN ""; set DIFF ""; set UPLINK {}; set LEFT ""; set CONTACT ""; set BAD 0; set NONCE 0; set LOCATE 0; set SAID ""; set SW(rtmac) ""; set HEARD [clock seconds]; set ASKED 0
     expr {srand([clock seconds] % 100000 * 7 + 1)}
     load_set; load_state
+    load_upd
     read_version; read_template; read_poe; read_macs; read_slow; find_uplink
 }
 proc pause {secs} {
@@ -1905,15 +2141,17 @@ proc pause {secs} {
     return 0
 }
 proc run {} {
-    global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK
+    global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK AGAIN
+    global PROVEN; catch {unset PROVEN}
     set START [clock seconds]
     crypto_init
     start
     set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
+        if {[replaced]} { set AGAIN 1; return }
         set how [catch {
-            load_set
+            load_set; load_upd
             if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
@@ -1930,6 +2168,7 @@ proc run {} {
             set full [expr {![string equal $now $clients] || $began - $told >= 45}]
             set wait [inform $full]
             remember; moved
+            if {$first != 1} { update_round }
             if {$full} { set clients $now; set told $began }
             set first [expr {$first == 1 && [applying] ? 2 : 0}]
         } e]
@@ -1947,6 +2186,7 @@ proc run {} {
         if {$wait > $left} { set wait [expr {$left > 0 ? $left : 0}] }
         if {[pause $wait] && $hot < $began + 60} { set hot [expr {$began + 60}] }
     }
+    if {[replaced]} { set AGAIN 1 }
 }
 proc say {text} { global OUT; if {[info exists OUT]} { append OUT "$text\n" } else { puts $text } }
 proc usage {} {
@@ -1961,6 +2201,8 @@ proc usage {} {
     say "unifi forget         be adopted again (after removing the switch in UniFi)"
     say "unifi restart on|off let UniFi restart the switch"
     say "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
+    say "unifi update         look for a new version of this agent; unifi update install puts it in place"
+    say "unifi update offer|auto|off   show new versions in UniFi, install them at night, or never look"
     say "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
@@ -1978,7 +2220,7 @@ proc show_plan {} {
 proc console {words} {
     global SET ST SW UPLINK VERSION OUT
     set a [lindex $words 1]
-    if {[catch {start} e]} { say "Problem: $e"; return }
+    if {[string equal [lindex $words 0] update]} { load_set; load_upd } elseif {[catch {start} e]} { say "Problem: $e"; return }
     switch -exact -- [lindex $words 0] {
         status {
             say "$SW(model), IOS $SW(ios), agent $VERSION"
@@ -2030,6 +2272,16 @@ proc console {words} {
         forget { set SET(reset) [expr {$SET(reset) + 1}]; set SET(apply) off; save_set; say "Done. Within five minutes the switch asks to be adopted again." }
         pace { if {[lsearch {fast calm} $a] < 0} { usage; return }; set SET(pace) $a; save_set; say "Done." }
         restart { if {[lsearch {on off} $a] < 0} { usage; return }; set SET(restart) $a; save_set; say "Done." }
+        update {
+            if {[lsearch {offer auto off} $a] >= 0} { set SET(update) $a; save_set; say "Done."; return }
+            if {[lsearch {"" look install} $a] < 0} { usage; return }
+            if {[catch {alone [expr {[string equal $a install] ? "update_install" : "update_look"}]} e]} { say "Not done: $e"; return }
+            global UPD
+            if {[string equal $a install]} { say $e
+            } elseif {[string length $e]} { say "Not done: $e"
+            } elseif {[newer $UPD(version) $VERSION]} { say "Version $UPD(version) is available. $UPD(news)"
+            } else { say "This is the newest version." }
+        }
         test { crypto_init; set t [clock seconds]; gcm_key 00112233445566778899aabbccddeeff
             set k [clock seconds]; read_ports; set r [clock seconds]
             set text [payload]; set small [snappy $text]; nonce; gcm_seal 00112233445566778899aabbccddeeff 0123456789abcdef x $small
@@ -2064,7 +2316,7 @@ proc web {id what a b} {
             say "Done."
         } elseif {[string equal $what reload]} { reload "the page of the switch"
         } elseif {[string equal $what test]} { say "Done."
-        } elseif {[lsearch {plan backup apply uplink controller forget pace restart} $what] >= 0} {
+        } elseif {[lsearch {plan backup apply uplink controller forget pace restart update} $what] >= 0} {
             regsub -all -- - $a / a
             console [list $what $a]
         } else { error "unknown request" }

@@ -37,6 +37,11 @@ def main():
         print("already running")
         https()
         return
+    import update
+    if update.count_start():
+        print("the new version did not work; the old one is back")
+        lock.close()
+        os.execv(sys.executable, [sys.executable, os.path.join(HERE, "boot.py")] + sys.argv[1:])
     https()
     if "-f" not in sys.argv:
         if os.path.exists(LOG) and os.path.getsize(LOG) > 500000:

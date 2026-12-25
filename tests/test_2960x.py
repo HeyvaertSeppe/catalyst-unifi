@@ -1,5 +1,6 @@
 """The 2960-X agent under a real tclsh, against a pretend IOS and a pretend controller.
 TCLSH=<path> picks the interpreter; IOS has Tcl 8.3.4, so run it with that one as well (see README)."""
+import hashlib
 import json
 import os
 import re
@@ -71,7 +72,7 @@ class Agent2960(unittest.TestCase):
     def setUp(self):
         self.old, inform.encode, inform.decode = (inform.encode, inform.decode), plain, unpack
         self.c, self.f, self.d = controller.Controller(), fake2960.Fake2960(), tempfile.mkdtemp()
-        self.port = fake2960.serve(self.f)
+        self.port, self.f.flash = fake2960.serve(self.f), self.d
         self.c.adopt = True
         self.set("on")
 
@@ -84,10 +85,10 @@ class Agent2960(unittest.TestCase):
 
     def set(self, apply, **kw):
         with open(self.d + "/unifi2960x.set", "w") as f:
-            f.write("inform=%s\napply=%s\n" % (self.c.url, apply) + "".join("%s=%s\n" % x for x in kw.items()))
+            f.write("inform=%s\napply=%s\n%s" % (self.c.url, apply, "" if "update" in kw else "update=off\n") + "".join("%s=%s\n" % x for x in kw.items()))
 
-    def run_agent(self, secs=4, words=("run",), typed=""):
-        r = subprocess.run([TCLSH, ROOT + "/tests/shim2960.tcl", ROOT + "/dist/2960x/unifi2960x.tcl", str(self.port), self.d] + list(words),
+    def run_agent(self, secs=4, words=("run",), typed="", script=ROOT + "/dist/2960x/unifi2960x.tcl"):
+        r = subprocess.run([TCLSH, ROOT + "/tests/shim2960.tcl", script, str(self.port), self.d] + list(words),
                            env=dict(os.environ, ROUND=str(secs)), input=typed, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stderr, "")
         return r.stdout
@@ -107,7 +108,7 @@ class Agent2960(unittest.TestCase):
         """One round of an agent that has no address of a controller; hosts: {address: port on this computer}."""
         if not os.path.exists(self.d + "/unifi2960x.set"):
             with open(self.d + "/unifi2960x.set", "w") as f:
-                f.write("apply=off\ninform=\nuplink=\nreset=0\n")
+                f.write("apply=off\ninform=\nuplink=\nreset=0\nupdate=off\n")
         os.environ["HOSTS"] = " ".join("%s %d" % x for x in hosts.items())
         try:
             self.run_agent(secs)
@@ -146,10 +147,10 @@ class Agent2960(unittest.TestCase):
 
     def test_finds_it_in_a_larger_network(self):
         os.remove(self.d + "/unifi2960x.set")
-        self.f.net, self.f.controller, self.f.hosts = "10.1.1.51/22", "10.1.1.1", ["10.1.2.219"]
-        s = self.seek({"10.1.2.219": self.port_of(self.c)}, 12)
-        self.assertEqual((s["url"], s["adopted"]), ("http://10.1.2.219:8080/inform", "1"), self.f.logged)
-        self.assertEqual({p.rsplit(".", 1)[0] for p in self.f.pings if p[0] == "1"}, {"10.1.%d" % n for n in range(4)})
+        self.f.net, self.f.controller, self.f.hosts = "10.20.1.51/22", "10.20.1.1", ["10.20.2.219"]
+        s = self.seek({"10.20.2.219": self.port_of(self.c)}, 12)
+        self.assertEqual((s["url"], s["adopted"]), ("http://10.20.2.219:8080/inform", "1"), self.f.logged)
+        self.assertEqual({p.rsplit(".", 1)[0] for p in self.f.pings if p[0] == "1"}, {"10.20.%d" % n for n in range(4)})
 
     def test_several_controllers(self):
         """Each of them lists the switch, and a person adopts it in one."""
@@ -578,11 +579,11 @@ class Agent2960(unittest.TestCase):
         return mine, cfg
 
     def test_takes_over_a_configuration(self):
-        mine, cfg = self.take_over("2960x-48lps.cfg", {1: "default", 2: "thuis", 10: "VLAN0010"}, "unifi-48lps.cfg")
+        mine, cfg = self.take_over("2960x-48lps.cfg", {1: "default", 2: "home", 10: "VLAN0010"}, "unifi-48lps.cfg")
         self.assertEqual([(g["ports"], g["native"], g.get("tagged"), g.get("edge"), g.get("guard")) for g in mine["groups"]], [
             ("1-5,7-23", 2, None, 1, 1), ("6", 10, None, 1, 1), ("24-47", 1, None, None, 1), ("48", 1, "1-2,10", None, None), ("49-52", 1, None, None, None)])
-        self.assertEqual((mine["host"], mine["uplink"], mine["vlans"]), ("c2960x", 48, {"1": "default", "2": "thuis", "10": "VLAN0010"}))
-        for l in ("ip routing", "ip route 0.0.0.0 0.0.0.0 192.168.2.1", "ip route 0.0.0.0 0.0.0.0 10.1.1.1"):
+        self.assertEqual((mine["host"], mine["uplink"], mine["vlans"]), ("office-sw", 48, {"1": "default", "2": "home", "10": "VLAN0010"}))
+        for l in ("ip routing", "ip route 0.0.0.0 0.0.0.0 192.168.2.1", "ip route 0.0.0.0 0.0.0.0 10.20.1.1"):
             self.assertIn(l, self.f.top)
         # from here on it is UniFi's: a change arrives, at that port only
         rows = dict(re.findall(r"switch\.vlan\.(\d+)\.id=(\d+)", cfg))
@@ -647,7 +648,7 @@ class Agent2960(unittest.TestCase):
         self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
 
     def test_own_address_pace_and_version(self):
-        self.f.arps = [("10.1.2.3", "0011.2233.4488", 10)]
+        self.f.arps = [("10.20.2.3", "0011.2233.4488", 10)]
         self.run_agent()
         first, last = self.c.seen[0], self.c.seen[-1]
         self.assertEqual(first["ip"][:8], "192.0.2.")     # not yet adopted: UniFi must not try SSH
@@ -655,20 +656,130 @@ class Agent2960(unittest.TestCase):
         self.assertEqual(last["inform_min_interval"], 90)
         self.assertGreater([int(x) for x in last["version"].split(".")], [20])
 
-    def test_an_update_is_only_pretended(self):
+    # --- updates of the agent ---
+    def put(self, name, text):
+        with open(os.path.join(self.d, name), "w") as f:
+            f.write(text)
+
+    def installed(self, **kw):
+        """The switch after install.tcl: the loader of install.tcl, the agent and its page on the flash."""
+        with open(ROOT + "/dist/2960x/install.tcl") as f:
+            loader = re.search(r"(?s)unifi2960x-run\.tcl w\]\n    puts \$f \{(.*?\n\})\}\n    close", f.read()).group(1)
+        self.put("run.tcl", loader.replace("flash:", self.d + "/"))
+        with open(ROOT + "/dist/2960x/unifi2960x.tcl") as f:
+            self.now = f.read()
+        self.own = re.search(r"(?m)^set VERSION (\S+)$", self.now).group(1)
+        self.put("unifi2960x.tcl", self.now)
+        self.put("unifi2960x.try", "ok\n")
+        self.put("home.html", "<html>1</html>")
+        self.set("off", **dict({"update": "offer"}, **kw))
         self.config("")
-        self.run_agent()
-        for ask, seen in (({"version": "7.2.123.16565", "url": "https://x/y.bin"}, "7.2.123.16565"),
-                          ({"url": "https://x/unifi-firmware/ab-US48PRO-7.3.4.17000-cd.bin"}, "7.3.4.17000"),
-                          ({"version": "\",\"x", "url": "https://x/y.bin"}, "7.3.4.17000")):
-            self.c.once = [dict(ask, _type="upgrade")]
-            self.f.sent[:] = []
-            self.run_agent()
-            self.assertEqual(self.c.seen[-1]["version"], seen)
-            self.assertEqual(self.f.sent, [])
-        # and it stays so in the next round
-        self.run_agent()
-        self.assertEqual(self.c.seen[-1]["version"], "7.3.4.17000")
+
+    def release(self, version, change=lambda t: t, news="Better"):
+        a = change(self.now.replace("set VERSION " + self.own, "set VERSION " + version)).encode()
+        page, md5 = b"<html>2</html>", lambda b: hashlib.md5(b).hexdigest()
+        self.f.files = {"dist/2960x/unifi2960x.tcl": a, "dist/2960x/home.html": page, "dist/versions.txt": (
+            "# x\ncatalyst-3650 9.9.9 d 1 s %s dist/x | no\ncatalyst-2960x %s 2026-12-25 %d %s %s dist/2960x/unifi2960x.tcl | %s\n"
+            "catalyst-2960x-page %s 2026-12-25 %d %s %s dist/2960x/home.html |\nend\n" % ("0" * 32, version, len(a), "a" * 64, md5(a), news, version, len(page), "b" * 64, md5(page))).encode()}
+
+    def load(self, secs=4):
+        self.run_agent(secs, script=self.d + "/run.tcl")
+
+    def seen(self):
+        return [self.c.seen[-1][k] for k in ("version", "required_version")]
+
+    def test_update_from_unifi(self):
+        self.installed()
+        self.load()      # nothing published yet
+        self.assertEqual(self.seen(), ["99." + self.own, "99.99.99"])
+        self.assertIn("error=there is no list of versions", self.read("unifi2960x.upd"))
+        self.assertEqual([l for l in self.f.top if "file prompt" in l], [])     # as it was
+        self.release("9.0.0", news="Faster ports")
+        self.assertEqual(self.web("update", "look", "x"), "Version 9.0.0 is available. Faster ports")
+        self.load()
+        self.assertEqual(self.seen(), ["99." + self.own, "4.3.22"])      # so UniFi shows its button
+        self.c.once = [{"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"}]
+        self.load(8)
+        self.assertEqual(self.seen(), ["99.9.0.0", "99.99.99"])
+        self.assertEqual((self.read("unifi2960x.try"), self.read("home.html"), self.read("unifi2960x.old")), ("ok\n", "<html>2</html>", self.now))
+        self.assertEqual({u.split("/main/")[1] for u in self.f.fetched}, set(self.f.files))
+        self.assertTrue(self.c.seen[-1]["state"] == 2 and self.c.seen[-1]["port_table"])
+
+    def test_certificates_as_ios_writes_them(self):
+        import ssl
+        self.installed()
+        self.f.nameserver = "255.255.255.255"
+        self.release("9.0.0")
+        self.web("update", "look", "x")
+        self.assertIn("ip host raw.githubusercontent.com 185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133", self.f.sent)
+        got = re.findall(r"certificate ca (\w+)\n((?:  [0-9A-F ]+\n)+)  quit", self.f.pasted)
+        self.assertEqual(len(got), 3)
+        with open(ROOT + "/agent/roots.pem") as f:
+            roots = f.read()
+        for serial, text in got:
+            der = bytes.fromhex(re.sub(r"\s", "", text))
+            self.assertIn(ssl.DER_cert_to_PEM_cert(der).strip(), roots)
+            self.assertIn(bytes.fromhex(serial), der[:40])
+        self.web("update", "look", "x")
+        self.assertEqual(len([l for l in self.f.top if l.startswith("crypto pki")]), 3)     # once
+
+    def test_update_refused(self):
+        self.installed()
+        for change, why in ((lambda t: t[:-3000], "is not the agent"), (lambda t: t + "\nset x {", "is not the agent"), (lambda t: "x", "is not the agent")):
+            self.release("9.0.0", change)
+            self.assertIn(why, self.web("update", "install", "x"))
+        self.release("9.0.0")
+        self.f.files["dist/2960x/unifi2960x.tcl"] += b"#"
+        self.assertIn("do not match the list", self.web("update", "install", "x"))
+        self.f.files["dist/versions.txt"] = self.f.files["dist/versions.txt"][:-4]
+        self.assertIn("not complete", self.web("update", "install", "x"))
+        self.f.refuse = "Permission denied"
+        self.assertIn("could not fetch it. IOS says: Error opening", self.web("update", "install", "x"))
+        self.f.refuse = ""
+        self.release(self.own)
+        self.assertIn("This is the newest version", self.web("update", "install", "x"))
+        self.release("9.0.0")
+        os.remove(self.d + "/unifi2960x.try")       # an installation of before there were updates
+        self.assertIn("install.tcl once", self.web("update", "install", "x"))
+        self.assertEqual(self.read("unifi2960x.tcl"), self.now)
+
+    def test_version_that_stops_at_once_is_taken_back(self):
+        self.taken_back(lambda t: t.replace("\nset ROUND 288", "\nnonsense\nset ROUND 288"))
+
+    def test_version_that_never_gets_through_is_taken_back(self):
+        self.taken_back(lambda t: t.replace("\nproc run {} {", "\nproc run {} {\n    error broken"))
+
+    def taken_back(self, change):
+        self.installed(update="auto")
+        self.f.clock = "*14:03:04.123 CET Fri Dec 25 2026"
+        self.release("9.0.0", change)
+        self.assertIn("is in place", self.web("update", "install", "x"))
+        for n in range(3):
+            self.load()
+            self.assertEqual(self.read("unifi2960x.try"), "%d 9.0.0" % (n + 1))
+        self.f.clock = "*03:33:04.123 CET Fri Dec 25 2026"
+        self.load()
+        self.assertEqual((self.read("unifi2960x.tcl"), self.read("unifi2960x.try")), (self.now, "bad 9.0.0"))
+        self.assertIn("version 9.0.0 did not work on this switch", self.read("unifi2960x.upd"))
+        self.load()
+        self.assertEqual(self.read("unifi2960x.tcl"), self.now)     # not again by itself, but a newer one is
+        self.release("9.0.1")
+        self.web("update", "look", "x")
+        self.load(8)
+        self.assertEqual((self.read("unifi2960x.try"), self.seen()[0]), ("ok\n", "99.9.0.1"))
+
+    def test_update_choices(self):
+        self.installed(update="off")
+        self.release("9.0.0")
+        self.load()
+        self.assertEqual((self.f.fetched, self.seen()[1]), ([], "99.99.99"))
+        self.assertEqual(self.web("update", "auto", "x"), "Done.")
+        self.assertIn("update=auto", self.read("unifi2960x.set"))
+        self.load(12)
+        self.assertEqual(self.seen(), ["99." + self.own, "4.3.22"])      # by day it only tells
+        self.f.clock = "*03:33:04.123 CET Fri Dec 25 2026"
+        self.load(8)
+        self.assertEqual(self.seen()[0], "99.9.0.0")
 
     def answers(self, *replies):
         """Hands these out one by one, and notes when, what was typed and what was reported."""

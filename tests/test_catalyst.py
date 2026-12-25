@@ -1,12 +1,16 @@
 """Run with the Python the switch has and with a current one:  python2.7 tests/test_catalyst.py ; python3 tests/test_catalyst.py"""
 import binascii
+import hashlib
 import json
 import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import unittest
 
@@ -21,6 +25,7 @@ import inform   # noqa: E402
 import ios   # noqa: E402
 import ports as extra   # noqa: E402
 import translate   # noqa: E402
+import update   # noqa: E402
 import web   # noqa: E402
 from fakeios import FakeIos   # noqa: E402
 
@@ -180,8 +185,8 @@ class Auto(Base):
         """Always in the network that follows from the address and mask of the moment, the nearest first."""
         n = find.hosts("192.168.1.2", 24)
         self.assertEqual((n[0], n[-1], len(n), "192.168.1.200" in n, "192.168.1.2" in n), ("192.168.1.1", "192.168.1.254", 253, True, False))
-        n = find.hosts("10.1.1.51", 22)
-        self.assertEqual((n[0], len(n), "10.1.2.219" in n), ("10.1.1.0", 1021, True))
+        n = find.hosts("10.20.1.51", 22)
+        self.assertEqual((n[0], len(n), "10.20.2.219" in n), ("10.20.1.0", 1021, True))
         n = find.hosts("10.200.7.9", 8)
         self.assertEqual((n[0], len(n), "10.200.255.254" in n), ("10.200.7.0", 65533, True))
         self.assertEqual((len(find.hosts("172.16.5.5", 30)), find.hosts("172.16.5.5", 31), find.hosts("172.16.5.5", 32)), (1, [], []))
@@ -189,16 +194,16 @@ class Auto(Base):
         self.assertEqual(self.a.networks()[0], ("192.168.1.2", 24))
 
     def test_search(self):
-        there = {"10.1.2.219": "id-1", "10.1.1.9": "id-2", "10.1.1.8": "id-2"}
+        there = {"10.20.2.219": "id-1", "10.20.1.9": "id-2", "10.20.1.8": "id-2"}
         old, find.who = find.who, lambda host, timeout=2: there.get(host)
         name, find.socket.gethostbyname = find.socket.gethostbyname, lambda h: "10.9.9.9"
         try:
             u = find.url
-            self.assertEqual(find.controllers([("10.1.1.51", 22)]), [(u("10.1.1.8"), "id-2"), (u("10.1.2.219"), "id-1")])
-            self.assertEqual(find.controllers([("10.1.1.51", 22)], "id-1"), [(u("10.1.2.219"), "id-1")])
-            self.assertEqual(find.controllers([("10.1.1.51", 24)], "id-1"), [])
+            self.assertEqual(find.controllers([("10.20.1.51", 22)]), [(u("10.20.1.8"), "id-2"), (u("10.20.2.219"), "id-1")])
+            self.assertEqual(find.controllers([("10.20.1.51", 22)], "id-1"), [(u("10.20.2.219"), "id-1")])
+            self.assertEqual(find.controllers([("10.20.1.51", 24)], "id-1"), [])
             there["10.9.9.9"] = "id-3"          # the network says it by name
-            self.assertEqual(find.controllers([("10.1.1.51", 22)]), [(u("10.9.9.9"), "id-3")])
+            self.assertEqual(find.controllers([("10.20.1.51", 22)]), [(u("10.9.9.9"), "id-3")])
         finally:
             find.who, find.socket.gethostbyname = old, name
 
@@ -656,6 +661,225 @@ class Dashboard(Base):
 
     def test_too_many_wrong_passwords(self):
         self.assertEqual([self.call("/api/login", {"password": "x"})[0] for _ in range(11)][-1], 429)
+
+
+class Updates(unittest.TestCase):
+    """The whole way, with real processes: a stand-in for GitHub, a copy of the agent, and a fake `cli` for its switch."""
+
+    def setUp(self):
+        try:
+            import front
+            import ssl
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        self.dir = tempfile.mkdtemp()
+        self.home, self.files, self.asked = os.path.join(self.dir, "unifi3650"), {}, []
+        os.makedirs(os.path.join(self.home, "state"))
+        with open(os.path.join(self.dir, "cli.py"), "w") as f:
+            f.write("import sys\nsys.path.insert(0, %r)\nimport fakeios\nsw = fakeios.FakeIos()\nexecute, configure = sw.execute, sw.configure\n" % HERE)
+        os.mkdir(os.path.join(self.dir, "off"))
+        self.put(os.path.join(self.home, "agent"), agent.VERSION)
+        with open(os.path.join(self.dir, "ca.pem"), "w") as f:
+            f.write(front.certificate("localhost"))
+        test = self
+
+        class Files(web.BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = test.files.get(self.path)
+                test.asked.append(self.path)
+                self.send_response(404 if b is None else 200)
+                self.send_header("Content-Length", str(len(b or b"")))
+                self.end_headers()
+                self.wfile.write(b or b"")
+
+            def log_message(self, *a):
+                pass
+        self.server = web.Server(("127.0.0.1", 0), Files)
+        self.server.handle_error = lambda *a: None
+        c = ssl.SSLContext(getattr(ssl, "PROTOCOL_TLS_SERVER", ssl.PROTOCOL_SSLv23))
+        c.load_cert_chain(os.path.join(self.dir, "ca.pem"))
+        self.server.socket = c.wrap_socket(self.server.socket, server_side=True)
+        t = threading.Thread(target=self.server.serve_forever, args=(0.05,))
+        t.daemon = True
+        t.start()
+        shutil.copy(os.path.join(self.dir, "ca.pem"), os.path.join(self.home, "agent", "roots.pem"))
+        self.url = "https://localhost:%d/" % self.server.server_address[1]
+        self.roots, update.ROOTS = update.ROOTS, os.path.join(self.dir, "ca.pem")
+        self.a = agent.Agent(ios.Ios(FakeIos()), os.path.join(self.home, "state"), sleep=lambda s: None)
+        self.a.cfg.update(update_url=self.url, web_port=0)
+        self.a.save()
+        self.u = self.a.updater = update.Updater(self.a, agent.VERSION, self.home)
+
+    def tearDown(self):
+        subprocess.call([sys.executable, os.path.join(self.home, "agent", "ctl.py"), "stop"], env=self.env(), stdout=subprocess.PIPE)
+        update.ROOTS = self.roots
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.dir)
+
+    def env(self):
+        return dict(os.environ, PYTHONPATH=self.dir, PYTHONDONTWRITEBYTECODE="1")
+
+    def put(self, folder, version, broken="", early=""):
+        """The agent as version `version`, with its lock and page out of the way of a real one."""
+        os.makedirs(folder)
+        source = os.path.join(os.path.dirname(HERE), "agent")
+        for n in os.listdir(source):
+            if not n.startswith("__"):
+                with open(os.path.join(source, n)) as f:
+                    text = f.read()
+                text = text.replace('VERSION = "%s"' % agent.VERSION, 'VERSION = "%s"' % version).replace("/tmp/unifi3650", self.dir + "/run")
+                if n == "front.py":
+                    text = re.sub(r"(?m)^(PEM, .*|OFF = .*)$", lambda m: m.group(0).replace("/flash/unifi3650", self.home), text) + "\n\ndef start(*a):\n    return ''\n"
+                if n == "agent.py":
+                    text = text.replace("    def poll(self):\n", "    def poll(self):\n        " + (broken or "pass") + "\n")
+                    text = early + text
+                with open(os.path.join(folder, n), "w") as f:
+                    f.write(text)
+
+    def release(self, version, news="Better", listed=None, **how):
+        d = os.path.join(self.dir, "release", "agent")
+        shutil.rmtree(d, True)
+        self.put(d, version, **how)
+        shutil.copy(os.path.join(self.dir, "ca.pem"), os.path.join(d, "roots.pem"))
+        path = os.path.join(self.dir, "r.tar")
+        with tarfile.open(path, "w") as tar:
+            tar.add(d, "agent")
+            tar.add(os.path.join(HERE, "run.sh"), "../../evil.sh")
+        with open(path, "rb") as f:
+            b = f.read()
+        self.files["/dist/unifi3650.tar"] = b
+        self.files["/dist/versions.txt"] = ("# x\ncatalyst-3650 %s 2026-12-25 %d %s md5 dist/unifi3650.tar | %s\nend\n" % (
+            listed or version, len(b), hashlib.sha256(b).hexdigest(), news)).encode()
+
+    def install(self):
+        self.u.start("install")
+        self.u.thread.join()
+
+    def version(self):
+        with open(os.path.join(self.home, "agent", "agent.py")) as f:
+            return re.search(r'VERSION = "([\d.]+)"', f.read()).group(1)
+
+    def boot(self):
+        subprocess.check_call([sys.executable, os.path.join(self.home, "agent", "boot.py")], env=self.env(), stdout=subprocess.PIPE)
+
+    def until(self, what, secs=20):
+        end = time.time() + secs
+        while time.time() < end:
+            if what():
+                return True
+            time.sleep(0.1)
+        with open(self.dir + "/run.log") as f:
+            self.fail(f.read()[-1500:])
+
+    def test_numbers(self):
+        for a, b, want in (("1.10.0", "1.9.9", True), ("1.0.0", "1.0.0", False), ("1.0", "1.0.0", False), ("0.9.9", "1.0.0", False)):
+            self.assertEqual(update.newer(a, b), want)
+        good = "catalyst-3650 1.1.0 2026-12-25 9 %s m dist/a.tar | x | y\n" % ("a" * 64)
+        self.assertEqual(update.parse(good + "end\n")["news"], "x | y")
+        for bad in (good, "end", "<html>", good.replace("dist/a", "dist/../a") + "end", good.replace(" 9 ", " 99999999 ") + "end",
+                    good.replace("1.1.0", "1;x") + "end", good.replace("a" * 64, "x") + "end"):
+            self.assertRaises(update.Problem, update.parse, bad)
+
+    def test_offer(self):
+        u = self.u
+        u.start("look")
+        u.thread.join()
+        self.assertIn("no list of versions", u.error)       # the repository is still private
+        self.assertEqual(self.a.updater.offered(), None)
+        self.release("9.0.0", "Faster")
+        u.start("look")
+        u.thread.join()
+        self.assertEqual((u.error, u.status()["new"]), ("", {"version": "9.0.0", "news": "Faster"}))
+        self.a.cfg["inform_url"] = "http://127.0.0.1:9/inform"
+        self.a.poll()
+        self.assertEqual([self.a.payload()[k] for k in ("version", "required_version")], ["99." + agent.VERSION, "4.3.22"])
+        self.a.cfg["update"] = "off"
+        self.assertEqual(self.a.payload()["required_version"], "99.99.99")
+        del self.asked[:]
+        u.next = 0
+        u.tick()
+        self.assertEqual(self.asked, [])
+        # by itself: only at night
+        self.a.cfg["update"], shown = "auto", ["*14:03:04.5 CET Fri Dec 25 2026"]
+        self.a.ios.show, u.next, started = lambda c: shown[0], time.time() + 999, []
+        u.start = started.append
+        u.tick()
+        shown[0], u.night_t = "*03:33:04.5 CET Fri Dec 25 2026", 0
+        u.tick()
+        u.night_t = 0
+        u.tick()
+        self.assertEqual(started, ["install"])
+
+    def test_certificate(self):
+        self.release("9.0.0")
+        update.ROOTS = self.roots
+        self.install()
+        self.assertIn("certificate", self.u.error)
+        self.assertEqual((self.asked, self.version()), ([], agent.VERSION))
+        self.a.cfg["update_url"] = "http://localhost/"
+        self.install()
+        self.assertIn("https://", self.u.error)
+
+    def test_bad_files(self):
+        self.release("9.0.0")
+        b = self.files["/dist/unifi3650.tar"]
+        self.files["/dist/unifi3650.tar"] = b[:-1] + b"x"
+        self.install()
+        self.assertIn("does not match", self.u.error)
+        self.release("9.0.0", early="this is not Python\n")
+        self.install()
+        self.assertIn("does not start", self.u.error)
+        self.release("8.0.0", listed="9.0.0")
+        self.install()
+        self.assertIn("does not start", self.u.error)
+        self.assertEqual((self.version(), update.trial(self.home), len(self.a.jobs)), (agent.VERSION, None, 0))
+
+    def test_update_and_back(self):
+        self.boot()
+
+        def log(text):
+            return subprocess.call(["grep", "-qF", text, self.dir + "/run.log"], stderr=subprocess.PIPE) == 0
+        self.until(lambda: log("page on port"))
+        # the running agent updates itself, asked by its page or by UniFi
+        self.release("9.0.0")
+        self.install()
+        self.assertEqual(self.u.error, "")
+        self.assertEqual((self.version(), [j[0] for j in self.a.jobs]), ("9.0.0", ["relaunch"]))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "evil.sh")))
+        # what job_relaunch does, without ending this test
+        subprocess.check_call(["sh", "-c", '"$0" "$1/ctl.py" stop; exec "$0" "$1/boot.py"', sys.executable, os.path.join(self.home, "agent")], env=self.env(), stdout=subprocess.PIPE)
+        self.until(lambda: log("version 9.0.0 works"))
+        self.assertEqual(update.trial(self.home), None)
+        # one that starts and then never reads the switch: after three starts the one before is back, and it is not tried again
+        subprocess.check_call([sys.executable, os.path.join(self.home, "agent", "ctl.py"), "stop"], env=self.env(), stdout=subprocess.PIPE)
+        self.u.version = "9.0.0"
+        self.release("9.1.0", broken="os._exit(3)")
+        self.install()
+        self.assertEqual((self.u.error, self.version()), ("", "9.1.0"))
+        for i in range(4):
+            self.boot()
+            time.sleep(1.2)
+        self.assertEqual(self.version(), "9.0.0")
+        self.until(lambda: update.trial(self.home)["bad"])
+        # from the command line of the switch
+        self.release("9.2.0", "Fixed")
+
+        def ctl(*words):
+            return subprocess.check_output([sys.executable, os.path.join(self.home, "agent", "ctl.py")] + list(words), env=self.env()).decode()
+        self.assertIn("there is a new version of the agent: 9.2.0", ctl("update"))
+        u = update.Updater(self.a, "9.0.0", self.home)
+        self.assertIn("within two minutes", ctl("update", "install"))
+        self.assertEqual(self.version(), "9.2.0")
+        self.boot()
+        self.until(lambda: log("version 9.2.0 works"))
+        self.assertIn("This is the newest version", ctl("update"))
+        self.assertIn("9.1.0 did not work", u.error)
+        self.a.cfg["update"], u.new, u.next = "auto", {"version": "9.1.0", "news": ""}, time.time() + 999
+        self.a.ios.show, started = lambda c: "*03:33:04.5 CET Fri Dec 25 2026", []
+        u.start = started.append
+        u.tick()
+        self.assertEqual(started, [])
 
 
 if __name__ == "__main__":

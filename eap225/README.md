@@ -41,7 +41,7 @@ access point [dead](https://forum.openwrt.org/t/eap225-v3-no-dhcp-after-openwrt-
    It has found your controller by itself, whatever addresses your network uses.
 
 Then open `http://<address>` once, user **admin**, password **admin**, and choose a password of your own. On this page you also set
-the controller by hand, install a new build, or go back to TP-Link.
+the controller by hand, choose how it gets updates, or go back to TP-Link's firmware with one button.
 
 ## More
 
@@ -49,8 +49,9 @@ As in the guide for the EAP245:
 
 - [The controller is in another network](../eap245/README.md#how-it-finds-the-controller)
 - [The web page](../eap245/README.md#the-web-page) and [SSH](../eap245/README.md#ssh), with *REMOTE HOST IDENTIFICATION HAS CHANGED*
-- [**Back to TP-Link's firmware**](../eap245/README.md#back-to-tp-links-firmware): version 5.2.2 for exactly your hardware version, on the web page under *Firmware*
+- [**Updates**](../eap245/README.md#updates): on its web page, or with UniFi's *Update* button
+- [**Back to TP-Link's firmware**](../eap245/README.md#back-to-tp-links-firmware): one button on the web page, under *Firmware*
 - [What works](../eap245/README.md#what-to-expect), [the light](../eap245/README.md#the-light), [no address](../eap245/README.md#no-address),
   [the rescue mode](../eap245/README.md#it-starts-but-cannot-be-reached)
 
-**Update**: on the web page, *Firmware*, the `-update.bin` for your version. The EAP225 has one network socket.
+The EAP225 has one network socket. What is in the images, and its source: [SOURCES.md](../SOURCES.md).

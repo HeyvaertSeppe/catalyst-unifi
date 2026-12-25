@@ -9,8 +9,8 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
 > networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
 > configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
 > The switch in those tests was **simulated**. On a real 2960X-48LPS-L (IOS 15.2(7)E13) the installer, the backup, adoption, clients, PoE
-> watts, the pretended update and taking over the settings have worked. **New in version 2.3 and not yet tried on a real switch**: finding the
-> controller, and the web page. The faster reports of version 2.2 have been measured with a simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
+> watts and taking over the settings have worked. **New since version 2.3 and not yet tried on a real switch**: finding the
+> controller, the web page, and updates from here. The faster reports of version 2.2 have been measured with a simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
 
 ## What you need
 
@@ -65,7 +65,7 @@ By itself, whatever your network is called. The switch starts from its own addre
 It looks at the devices it knows first, then at the rest of its own network, and in larger networks at the likely part. When the controller moves to
 another address, the switch finds it again, and only that same controller. A switch that was adopted already stays with its controller.
 
-Is the controller in **another network**? Give its address on the switch's page, or type `unifi controller 10.1.2.219`; or let the DNS name `unifi`
+Is the controller in **another network**? Give its address on the switch's page, or type `unifi controller 192.168.20.10`; or let the DNS name `unifi`
 point to it. `unifi controller auto` goes back to finding it.
 
 ## The page of the switch
@@ -78,7 +78,7 @@ port 80. Cisco's page is no longer served; IOS itself stays, because the switch 
 - **Overview**: all ports as on the front of the switch, adopted or not, PoE, temperature, clients.
 - **Ports**: power cycle, PoE off or on, port off or on. Once UniFi configures the switch, you do that in UniFi. The uplink cannot be turned off.
 - **UniFi**: the controller, what UniFi would change, and letting UniFi configure the switch.
-- **Settings**: save the configuration, backup, restart. **Log**: the messages of the agent and the switch.
+- **Settings**: save the configuration, backup, restart, [updates](#updates). **Log**: the messages of the agent and the switch.
 
 The first page takes some seconds, a button up to half a minute: the switch has a slow processor, and it also talks to UniFi.
 To sign out, close the browser. To change the password: `configure terminal`, `username <name> privilege 15 secret <new password>`.
@@ -132,6 +132,8 @@ Good to know:
 | `unifi forget` | after you removed the switch in UniFi: be adopted again |
 | `unifi restart on` | let UniFi restart the switch |
 | `unifi pace fast` / `calm` | how often it reports to UniFi: as often as it can, or with less work for the switch |
+| `unifi update` | is there a new version of the agent? `unifi update install` puts it in place |
+| `unifi update offer` / `auto` / `off` | show new versions in UniFi, install them at night, or never look |
 | `unifi test` | how long a report takes on this switch |
 
 If your IOS does not pass on the words after `unifi`, it shows this list and asks for them.
@@ -159,11 +161,8 @@ What IOS can do only in part:
 | Fixed DHCP addresses | for devices that send a client identifier. The others get an address from the range |
 | 802.1X | needs one step by hand, [below](#8021x) |
 
-**Not possible**: real firmware updates from UniFi, HTTPS inform addresses. In a stack only the first member
+**Not possible**: updates of IOS itself from UniFi, HTTPS inform addresses. In a stack only the first member
 is shown.
-
-**Updates.** UniFi may offer an update for this switch. Press *Update*: the agent only pretends. Nothing is downloaded or installed, UniFi sees the version that
-it asked for, and the notice is gone until Ubiquiti brings out the next one. Updates of IOS itself are up to you.
 
 **Address.** UniFi shows `192.0.2.x` until the switch is adopted, so that it does not try to sign in to IOS by SSH, and the real address after that. UniFi does not need
 SSH for this switch at any time.
@@ -245,9 +244,20 @@ Measured with a simulated switch at the speed of a real 2960X-48LPS-L, against a
 UniFi sends all settings of all ports at each change, some 20 KB, and decrypting that takes this switch most of 20 seconds. PoE and
 port changes are therefore made while the rest is still being decrypted.
 
-## Update
+## Updates
 
-Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. The adoption and settings stay.
+By themselves. When there is a new version of the agent here, the switch's page says so, and UniFi shows its *Update* button for the switch. Press either
+one: IOS fetches the new version from this repository, the agent checks it, and starts it within some minutes. The network goes on working, and the adoption and settings
+stay. When a new version does not get going on your switch, the old one comes back by itself. IOS itself is never updated.
+
+On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or never look. UniFi's dialog names a version of Ubiquiti;
+what is installed is always the agent from here. [How it works, and what it sends](../UPDATES.md).
+
+For this the switch itself has to reach the internet, and its clock must be right (`ntp server pool.ntp.org`). The first time, the agent adds the three certificates that
+GitHub is signed with to the configuration (`crypto pki trustpoint unifi-...`), and GitHub's published addresses (`ip host raw.githubusercontent.com ...`) if the
+switch has no name server. During a download it sets `file prompt quiet`, and puts it back.
+
+**By hand**: copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. **From version 2.3 or older** you do that once.
 
 ## Problems
 
@@ -261,6 +271,8 @@ Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in 
 - **The page keeps asking for the password.** The user needs privilege 15: `show running-config | include username`.
 - **The page shows everything, but its buttons do nothing.** Run the installer again and read what step 7 and 8 say.
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running.
+- **It does not find updates.** `unifi update` says why, in the words of IOS. *clock*? Set the time. *Permission denied* or *I/O error*? The switch does not reach
+  GitHub, or its IOS cannot agree on encryption with it (`debug ip http client all` shows more). Update by hand then; everything else goes on working.
 - **You use TACACS or `aaa authorization`.** The event manager needs a user name then: `event manager session cli username <name>`.
 - **Slow switch.** `unifi test` shows the time a report takes. `unifi pace calm` lets the agent work about a quarter of
   the time; otherwise it is about half, and more in the minutes after a change.
@@ -274,6 +286,10 @@ Copy the new files to the switch and run `tclsh flash:install.tcl` again, as in 
      no event manager applet unifi-web
      no alias exec unifi
      no ip http path
+     no ip host raw.githubusercontent.com
+     no crypto pki trustpoint unifi-isrg-root-x1
+     no crypto pki trustpoint unifi-digicert-global-root-g2
+     no crypto pki trustpoint unifi-usertrust-rsa-certificat
      end
     delete /force flash:unifi2960x*
     delete /force flash:home.html
@@ -291,7 +307,9 @@ traffic with the controller is encrypted with it (AES-GCM), and forged or repeat
 
 Whoever signs in to the page can do everything on the switch, as with Cisco's page. IOS's web server cannot tell a click on this page from one that another website
 makes your browser send while you are signed in. So close the browser when you are done, and let only your own computers in, for example:
-`access-list 23 permit 10.1.1.0 0.0.0.255` and `ip http access-class 23`.
+`access-list 23 permit 192.168.1.0 0.0.0.255` and `ip http access-class 23`.
+New versions come from this repository; whoever can write here can change your switch. IOS checks the certificate of GitHub, but it is not known whether old versions
+also compare the name in it. Turn updates off if you do not want that.
 With 802.1X on, those files and the running configuration also hold the secret of your RADIUS server.
 
 ## Development

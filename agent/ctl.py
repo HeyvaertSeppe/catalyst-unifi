@@ -11,6 +11,9 @@
     protect <port,port|none>   ports UniFi may never change, like Gi1/0/48
     plan                       the IOS lines UniFi's settings would type now
     apply on|off               let UniFi configure the switch, or stop that; read the plan first
+    update                     look for a new version of this agent
+    update install             and put it in place
+    update offer|auto|off      show new versions in UniFi, install them at night, or never look
     stop                       end the agent
 The agent is ended by every change; the EEM applet starts it again, with the change, within two minutes.
 """
@@ -130,6 +133,22 @@ def plan():
     print("! %d things to change" % len(a.steps))
 
 
+def renew(install):
+    u = agent.Agent(ios.Ios(), os.path.join(os.path.dirname(HERE), "state")).updater
+    try:
+        (u.install if install else u.look)()
+    except u.Problem as exc:
+        sys.exit("That did not work: %s" % exc)
+    if not u.offered(True):
+        print("This is the newest version")
+    elif install:
+        stop()
+        unweb(False)
+        print("The EEM applet starts the new version within two minutes")
+    else:
+        print("To install it: ctl.py update install")
+
+
 def main():
     os.umask(0o077)
     store = agent.Store(os.path.join(os.path.dirname(HERE), "state"))
@@ -150,6 +169,10 @@ def main():
         change(store, auto=False, protected=[] if sys.argv[2] == "none" else ios.expand_ports(sys.argv[2]))
     elif what == "apply" and sys.argv[2:] in (["on"], ["off"]):
         change(store, apply=sys.argv[2] == "on")
+    elif what == "update" and sys.argv[2:] in (["offer"], ["auto"], ["off"]):
+        change(store, update=sys.argv[2])
+    elif what == "update" and sys.argv[2:] in ([], ["install"]):
+        renew(len(sys.argv) > 2)
     elif what == "plan":
         plan()
     elif what == "check":

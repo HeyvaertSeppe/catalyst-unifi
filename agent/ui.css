@@ -116,3 +116,10 @@ main{padding:12px 12px 48px}
 .two{grid-template-columns:1fr}
 .hero{gap:16px;align-items:flex-start}.hero .pic{width:96px}
 }
+.offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
+.offer button{flex:none}
+#umode{margin-top:18px;border-top:1px solid var(--line);padding-top:4px}
+#unews{margin-top:8px}
+#uhand{margin-top:16px}
+#uhand p{margin-top:8px;max-width:64ch}
+a{color:var(--blue)}

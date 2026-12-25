@@ -53,10 +53,20 @@ index 0000000..8269387
 +	}
 +}
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..62e75bf 100644
+index 48a25e6..df5d0c0 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
-@@ -52,6 +52,7 @@ import (
+@@ -10,7 +10,8 @@
+ // Safety:
+ //   - every apply is checked and rolled back automatically if the Wi-Fi does
+ //     not come up or the daemon cannot confirm it;
+-//   - Ubiquiti firmware upgrades are answered but never downloaded or applied;
++//   - Ubiquiti firmware upgrades are answered but never downloaded or applied
++//     (in a build of the repository the button installs its newest release);
+ //   - a made-up device uses only a locally administered MAC (02:...);
+ //   - optional read-only UniFi health check (GET) every -health-every;
+ //   - bad answers: keep informing, up to a minute apart (-max-errors N
+@@ -52,6 +53,7 @@ import (
  	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
  	"github.com/antoniocosta/unifi-openwrt/internal/translate"
  	"github.com/antoniocosta/unifi-openwrt/internal/unifiapi"
@@ -64,7 +74,7 @@ index 48a25e6..62e75bf 100644
  )
  
  func main() {
-@@ -61,7 +62,7 @@ func main() {
+@@ -61,7 +63,7 @@ func main() {
  	if os.Getenv("GOGC") == "" {
  		debug.SetGCPercent(25)
  	}
@@ -73,7 +83,7 @@ index 48a25e6..62e75bf 100644
  	console := flag.String("console", "192.168.1.1", "console host for read-only health checks")
  	macStr := flag.String("mac", "02:6f:77:72:74:01", "device MAC: made-up (02:...) without -ap; with -ap it must equal the AP's br-lan MAC")
  	apAddr := flag.String("ap", "", "real OpenWrt AP to report (ssh host:port); empty = made-up device")
-@@ -74,6 +75,7 @@ func main() {
+@@ -74,6 +76,7 @@ func main() {
  	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
  	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
  	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
@@ -81,7 +91,7 @@ index 48a25e6..62e75bf 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -92,6 +94,7 @@ func main() {
+@@ -92,6 +95,7 @@ func main() {
  	dump := flag.String("dump", "", "write what the daemon reads from the AP to this file, with MAC and IP addresses, SSIDs and names replaced, and exit (to attach to a bug report; \"-\" = standard output)")
  	ftOn := flag.Bool("ft-relay", true, "relay 802.11r key exchange and roam announcements between this AP and UniFi APs (daemon on the AP, kernel veth driver)")
  	ftVerbose := flag.Bool("ft-verbose", false, "log every relayed 802.11r frame and roam announcement")
@@ -89,7 +99,7 @@ index 48a25e6..62e75bf 100644
  	maxErrors := flag.Int("max-errors", 0, "stop after this many bad answers in a row (0 = never: keep trying, up to a minute apart)")
  	flag.Parse()
  	if h, _, err := net.SplitHostPort(*apAddr); err == nil {
-@@ -99,6 +102,10 @@ func main() {
+@@ -99,6 +103,10 @@ func main() {
  	}
  	uplinkPort = *uplinkName
  	log.SetFlags(log.Ldate | log.Ltime)
@@ -100,7 +110,7 @@ index 48a25e6..62e75bf 100644
  	if *listModels {
  		for _, m := range models.All() {
  			fmt.Println(m)
-@@ -194,18 +201,32 @@ func main() {
+@@ -194,18 +202,32 @@ func main() {
  		log.Fatal(err)
  	}
  	if !found {
@@ -137,7 +147,22 @@ index 48a25e6..62e75bf 100644
  	}
  	x := &device.Session{
  		S: st, Boot: time.Now(), StateDir: *stateDir,
-@@ -408,9 +429,11 @@ func main() {
+@@ -224,6 +246,14 @@ func main() {
+ 			log.Fatal(err)
+ 		}
+ 	}
++	if *apAddr == "local" && *firmware == "" { // a release of the repository: UniFi's Update button installs the newest
++		if own := webui.New(*stateDir); own.Version() != "" {
++			releases = own
++			x.Release = ownRelease(own)
++			go own.KeepUpdated()
++			log.Printf("version %s, updates: %s", own.Version(), own.Mode())
++		}
++	}
+ 	if *apAddr == "local" { // the daemon runs on the AP: logread is ours
+ 		go syslogForwarder(x, *stateDir)
+ 	}
+@@ -408,9 +438,11 @@ func main() {
  	lastFT := time.Now()
  	for {
  		cfgBefore := x.S.CfgVersion
@@ -149,7 +174,7 @@ index 48a25e6..62e75bf 100644
  		if ap != nil && time.Since(lastFT) >= 15*time.Second {
  			lastFT = time.Now()
  			if updateFTPeers(scans.siblingFT()) {
-@@ -458,10 +481,11 @@ func main() {
+@@ -458,10 +490,11 @@ func main() {
  			return
  		}
  		switch {
@@ -162,7 +187,7 @@ index 48a25e6..62e75bf 100644
  			if *maxErrors > 0 && errs >= *maxErrors {
  				log.Printf("STOP: %d bad answers in a row", errs)
  				return
-@@ -547,6 +571,12 @@ func main() {
+@@ -547,6 +580,12 @@ func main() {
  				log.Printf("saving state: %v", err)
  			}
  			time.Sleep(time.Second) // let the console finish its SSH job first
@@ -175,7 +200,7 @@ index 48a25e6..62e75bf 100644
  		case <-time.After(wait):
  		}
  	}
-@@ -580,6 +610,9 @@ func checkClock(ap *openwrt.Client, g *openwrt.ClockGuard, server time.Time) {
+@@ -580,6 +619,9 @@ func checkClock(ap *openwrt.Client, g *openwrt.ClockGuard, server time.Time) {
  // informOnce sends one inform and handles the answer. ok=false counts
  // toward the error limit.
  func informOnce(x *device.Session, c *http.Client, statePath string) (device.Outcome, bool) {
@@ -185,7 +210,7 @@ index 48a25e6..62e75bf 100644
  	js, err := x.Payload(time.Now())
  	if err != nil {
  		log.Printf("payload: %v", err)
-@@ -610,6 +643,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
+@@ -610,6 +652,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
  		return device.Outcome{}, false
  	default:
  		log.Printf("HTTP %d (%d bytes)", resp.StatusCode, len(body))
@@ -197,18 +222,25 @@ index 48a25e6..62e75bf 100644
  		return device.Outcome{}, false
  	}
  
-@@ -977,6 +1015,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+@@ -977,6 +1024,17 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
  		return
  	}
  	switch a {
 +	case "upgrade":
-+		// the LED of a UniFi AP that updates; nothing is installed
++		// the LED of a UniFi AP that updates; without releases nothing is installed
 +		ledBusy = time.Now().Add(20 * time.Second)
 +		ledUpdate(ap, x)
++		if releases != nil {
++			go func() {
++				if err := releases.Update(context.Background()); err != nil {
++					log.Printf("UPDATE: asked for in UniFi, not installed: %v", err)
++				}
++			}()
++		}
  	case "scan", "spectrum-scan":
  		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
  		scans.start(ap, true, a == "spectrum-scan")
-@@ -1310,6 +1352,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1310,6 +1368,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
  		}
  	}
@@ -225,7 +257,7 @@ index 48a25e6..62e75bf 100644
  	radio := ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
  		u := translate.ParseUCI(string(out))
-@@ -1324,7 +1376,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1324,7 +1392,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
  	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
  	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
@@ -234,7 +266,7 @@ index 48a25e6..62e75bf 100644
  		log.Printf("MESH FAILED: %v", err)
  		return
  	}
-@@ -1333,7 +1385,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1333,7 +1401,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
  		}
@@ -243,7 +275,7 @@ index 48a25e6..62e75bf 100644
  	}
  }
  
-@@ -1498,15 +1550,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1498,15 +1566,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  var (
  	ledStarted bool              // the controller has answered once
  	ledShown   *openwrt.LEDState // what the LEDs show now
@@ -273,7 +305,7 @@ index 48a25e6..62e75bf 100644
  		s := openwrt.LEDWhite
  		s.Blink = openwrt.Flash
  		return s
-@@ -1540,6 +1604,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1540,6 +1620,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  
@@ -287,6 +319,44 @@ index 48a25e6..62e75bf 100644
  // ledIdle: -led-idle; ledRainbow: the running idle effect.
  var (
  	ledIdle    string
+diff --git a/cmd/uow/release.go b/cmd/uow/release.go
+new file mode 100644
+index 0000000..55dbde5
+--- /dev/null
++++ b/cmd/uow/release.go
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"sync"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/update"
++	"github.com/antoniocosta/unifi-openwrt/internal/webui"
++)
++
++// releases, when set, installs the newest release of this software; nil in a
++// build that is not one of the repository.
++var releases *webui.Server
++
++// ownRelease tells UniFi the version, and whether there is a newer one. It is
++// asked at every inform, up to once a second, so the setting is read less.
++func ownRelease(s *webui.Server) func() (string, bool) {
++	var mu sync.Mutex
++	var at time.Time
++	version, newer := s.Version(), false
++	return func() (string, bool) {
++		mu.Lock()
++		defer mu.Unlock()
++		if time.Since(at) > 10*time.Second {
++			at = time.Now()
++			newer = s.Newer() != nil && s.Mode() != update.Off
++		}
++		return version, newer
++	}
++}
 diff --git a/cmd/uow/seek.go b/cmd/uow/seek.go
 new file mode 100644
 index 0000000..f0d7074
@@ -505,7 +575,7 @@ index 0000000..f0d7074
 +}
 diff --git a/cmd/uow/seek_test.go b/cmd/uow/seek_test.go
 new file mode 100644
-index 0000000..32572b1
+index 0000000..901ba34
 --- /dev/null
 +++ b/cmd/uow/seek_test.go
 @@ -0,0 +1,187 @@
@@ -636,8 +706,8 @@ index 0000000..32572b1
 +}
 +
 +func TestSeekTurns(t *testing.T) {
-+	w := newSeekWorld(t, "10.1.1.51/22")
-+	w.net["10.1.1.51/22"] = []find.Controller{{IP: "10.1.1.9", ID: "old"}, {IP: "10.1.2.219", ID: "new"}}
++	w := newSeekWorld(t, "10.20.1.51/22")
++	w.net["10.20.1.51/22"] = []find.Controller{{IP: "10.20.1.9", ID: "old"}, {IP: "10.20.2.219", ID: "new"}}
 +	w.round(true)
 +	got := map[string]int{}
 +	for range 10 {
@@ -645,13 +715,13 @@ index 0000000..32572b1
 +		u := w.x.S.InformURL
 +		got[u]++
 +		// each keeps the cipher that it accepts
-+		if want := u == inf("10.1.2.219"); got[u] > 1 && w.x.S.GCM != want {
++		if want := u == inf("10.20.2.219"); got[u] > 1 && w.x.S.GCM != want {
 +			t.Fatalf("%s: GCM %v", u, w.x.S.GCM)
 +		}
-+		w.x.S.GCM = u == inf("10.1.2.219")
++		w.x.S.GCM = u == inf("10.20.2.219")
 +		w.k.after(w.x, true)
 +	}
-+	if got[inf("10.1.1.9")] != 5 || got[inf("10.1.2.219")] != 5 {
++	if got[inf("10.20.1.9")] != 5 || got[inf("10.20.2.219")] != 5 {
 +		t.Fatalf("turns: %v", got)
 +	}
 +	// adopted by one of them: no more turns
@@ -736,10 +806,20 @@ index 0000000..ef187ca
 +	}
 +}
 diff --git a/internal/device/session.go b/internal/device/session.go
-index 9917543..0844440 100644
+index 9917543..7e6ffbd 100644
 --- a/internal/device/session.go
 +++ b/internal/device/session.go
-@@ -46,6 +46,32 @@ type State struct {
+@@ -2,7 +2,8 @@
+ 
+ // Package device is the device side of the inform protocol: the state a
+ // UniFi AP keeps (key, cipher, cfgversion, adopted), the payload it sends,
+-// and what it does with each controller reply. It never applies firmware.
++// and what it does with each controller reply. It never applies Ubiquiti's
++// firmware.
+ //
+ // Reply handling: docs/internals.md (open-unifi docs/PROTOCOL-mgmt.md
+ // §6, unifi-emu inform/session.go).
+@@ -46,6 +47,32 @@ type State struct {
  	// InformAddr: the controller's IPv4 per inform host name, learned when
  	// the inform URL moved to that name; used while the AP cannot resolve it.
  	InformAddr map[string]string `json:"inform_addr,omitempty"`
@@ -772,7 +852,61 @@ index 9917543..0844440 100644
  }
  
  func NewState(informURL string) State {
-@@ -481,6 +507,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
+@@ -108,8 +135,26 @@ type Session struct {
+ 	// HWCaps: hardware bits (2 = LED bar colour, 16384 = LED brightness):
+ 	// the controller offers LED colour/brightness only when they are set.
+ 	HWCaps int
++	// Release, when set, makes UniFi's Update button that of this software:
++	// it gives our own version, and whether there is a newer one. UniFi then
++	// asks for an update, and which file it means does not matter: the action
++	// "upgrade" installs ours. (nil = an update is only acknowledged.)
++	Release func() (version string, newer bool)
+ }
+ 
++// UniFi's rule for the button (com.ubnt.data, UniFi Network 10.6): it is there
++// when the version it knows differs from the one reported, unless it is older
++// than required_version. A device of Ubiquiti reports there what it needs at
++// least; with a number that no version reaches nothing is offered.
++const (
++	requiresAny  = "2.4.9.2939"
++	requiresNone = "99.99.99"
++	ownPrefix    = "99." // before our version, so that it is not taken for one of Ubiquiti's
++)
++
++// Reported is our version as UniFi gets it.
++func Reported(version string) string { return ownPrefix + version }
++
+ func (x *Session) Cipher() inform.Cipher {
+ 	if x.S.GCM {
+ 		return inform.GCM
+@@ -132,6 +177,14 @@ func (x *Session) Payload(now time.Time) ([]byte, error) {
+ 			m[k] = v
+ 		}
+ 	}
++	if x.Release != nil {
++		own, newer := x.Release()
++		x.S.Version = Reported(own)
++		m["required_version"] = requiresNone
++		if newer {
++			m["required_version"] = requiresAny
++		}
++	}
+ 	m["version"] = x.S.Version
+ 	m["cfgversion"] = x.S.CfgVersion
+ 	m["x_authkey"] = x.S.Key
+@@ -467,6 +520,11 @@ func urlHost(u string) string {
+ }
+ 
+ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
++	if x.Release != nil {
++		o.Events = append(o.Events, "UPGRADE requested: the newest version of this software (not Ubiquiti's "+version+")")
++		o.Actions = append(o.Actions, "upgrade")
++		return
++	}
+ 	// Never download or apply anything. Report the target version and fake
+ 	// a reboot so the controller does not loop on the upgrade.
+ 	host := url
+@@ -481,6 +539,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
  	}
  	x.Boot = now
  	o.Immediate = true
@@ -780,7 +914,7 @@ index 9917543..0844440 100644
  }
  
  func (x *Session) setdefault(o *Outcome) {
-@@ -489,6 +516,7 @@ func (x *Session) setdefault(o *Outcome) {
+@@ -489,6 +548,7 @@ func (x *Session) setdefault(o *Outcome) {
  	x.S.Adopted = false
  	x.S.CfgVersion = "0"
  	x.S.MgmtCfg = ""
@@ -788,6 +922,37 @@ index 9917543..0844440 100644
  	o.Changed = true
  	o.Immediate = true
  	o.Reset = true
+diff --git a/internal/device/session_test.go b/internal/device/session_test.go
+index b311d0f..49aa7ad 100644
+--- a/internal/device/session_test.go
++++ b/internal/device/session_test.go
+@@ -132,6 +132,26 @@ func TestUpgradeIsNeverApplied(t *testing.T) {
+ 	}
+ }
+ 
++// With a version of our own the button in UniFi is ours.
++func TestOwnRelease(t *testing.T) {
++	x := newSession(t)
++	newer := false
++	x.Release = func() (string, bool) { return "1.2.0", newer }
++	for _, want := range []string{"99.99.99", "2.4.9.2939"} {
++		b, err := x.Payload(time.Now())
++		var m map[string]any
++		if err != nil || json.Unmarshal(b, &m) != nil || m["version"] != "99.1.2.0" || m["required_version"] != want {
++			t.Fatalf("newer %v: version %v, required_version %v, %v", newer, m["version"], m["required_version"], err)
++		}
++		newer = true
++	}
++	before := x.Boot
++	o := handle(t, x, `{"_type":"upgrade","version":"6.8.2.15592","url":"https://fw-download.ubnt.com/x.bin"}`)
++	if len(o.Actions) != 1 || o.Actions[0] != "upgrade" || x.S.Version != "99.1.2.0" || x.Boot != before {
++		t.Fatalf("%+v, version %s", o, x.S.Version)
++	}
++}
++
+ func TestSetdefaultAndCmds(t *testing.T) {
+ 	x := newSession(t)
+ 	handle(t, x, `{"_type":"setparam","mgmt_cfg":"authkey=`+newKey+`\nuse_aes_gcm=true\n"}`)
 diff --git a/internal/find/find.go b/internal/find/find.go
 new file mode 100644
 index 0000000..9cbebf0
@@ -997,7 +1162,7 @@ index 0000000..9cbebf0
 +}
 diff --git a/internal/find/find_test.go b/internal/find/find_test.go
 new file mode 100644
-index 0000000..8a67a91
+index 0000000..562d79f
 --- /dev/null
 +++ b/internal/find/find_test.go
 @@ -0,0 +1,154 @@
@@ -1033,7 +1198,7 @@ index 0000000..8a67a91
 +		outside       string
 +	}{
 +		{"192.168.1.2/24", 253, "192.168.1.1", "192.168.1.200", "192.168.2.1"},
-+		{"10.1.1.51/22", 1021, "10.1.1.0", "10.1.2.219", "10.1.4.1"},
++		{"10.20.1.51/22", 1021, "10.20.1.0", "10.20.2.219", "10.20.4.1"},
 +		{"172.16.5.9/28", 13, "172.16.5.1", "172.16.5.14", "172.16.5.15"},
 +		{"10.200.3.4/8", 65533, "10.200.3.0", "10.200.255.254", "10.201.0.1"},
 +		{"192.168.1.5/31", 0, "", "", "192.168.1.4"},
@@ -1061,7 +1226,7 @@ index 0000000..8a67a91
 +	for in, want := range map[string][]string{
 +		"0104c0a801c8":             {"192.168.1.200"},
 +		"0104C0A801C8\n":           {"192.168.1.200"},
-+		"0108c0a801c80a0102db":     {"192.168.1.200", "10.1.2.219"},
++		"0108c0a801c80a1402db":     {"192.168.1.200", "10.20.2.219"},
 +		"0201aa0104c0a801c8":       {"192.168.1.200"},
 +		"f104c0a801c8":             nil, // another maker's
 +		"0104c0a801":               nil,
@@ -1740,6 +1905,41 @@ index 0000000..2be1579
 +	if run("admin:$6$new\n"); line("root") != "root:$1$own$pw:1:0:99999:7:::" || !strings.HasPrefix(line("admin"), "admin:$6$new:") {
 +		t.Fatalf("%s | %s", line("root"), line("admin"))
 +	}
++}
+diff --git a/internal/tplink/stock.go b/internal/tplink/stock.go
+new file mode 100644
+index 0000000..2a129bb
+--- /dev/null
++++ b/internal/tplink/stock.go
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package tplink
++
++// Original says how to go back to TP-Link's firmware: the last version of each
++// model that is not encrypted, on TP-Link's own server. The file itself is
++// TP-Link's and is not in this software; the access point fetches it from
++// there and checks that it is this one.
++type Original struct {
++	Product string `json:"product"`
++	Hard    string `json:"hardware"`
++	Version string `json:"version"`
++	URL     string `json:"url"`  // a zip with the file
++	Page    string `json:"page"` // of TP-Link, with newer ones
++	Size    int64  `json:"size"` // of the .bin file in the zip
++	SHA256  string `json:"sha256"`
++}
++
++// Originals by OpenWrt's name of the board.
++var Originals = map[string]Original{
++	"tplink,eap245-v3": {"EAP245", "3", "5.3.2", "https://static.tp-link.com/upload/firmware/2026/202605/20260521/EAP245%203.0_5.3.2%20Build%2020250627.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v3/",
++		9675414, "c105e6839e7f84bbe3f8e5b3aa101d6de4cbc0dbc09c474dd5bf824182800317"},
++	"tplink,eap245-v1": {"EAP245", "1", "1.4.0", "https://static.tp-link.com/2018/201804/20180413/EAP245(EU)_V1_1.4.0%20Build%20180323.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v1/",
++		8018343, "8378a666a307b57cc6dca395e0383af8b0c41e7cd2c37ee70af71fa1bdd6d0a7"},
++	"tplink,eap225-v3": {"EAP225", "3", "5.2.2", "https://static.tp-link.com/upload/firmware/2026/202606/20260603/EAP225(EU)_V3_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v3/",
++		9619282, "9a8b5b708d293ad7e04cfd5bc8594d348fdf6db8b13b2026c27ad5a99c4b3897"},
++	"tplink,eap225-v4": {"EAP225", "4", "5.2.2", "https://static.tp-link.com/upload/firmware/2025/202508/20250813/EAP225%204.0_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v4/",
++		9619282, "9a8b5b708d293ad7e04cfd5bc8594d348fdf6db8b13b2026c27ad5a99c4b3897"},
 +}
 diff --git a/internal/tplink/tplink.go b/internal/tplink/tplink.go
 new file mode 100644
@@ -2522,6 +2722,414 @@ index 793674f..899fec4 100644
  			if !hasOtherBV && !hasOtherBrLan && !want["network.uowbv"+id] {
  				r.Notes = append(r.Notes, fmt.Sprintf("vlan %s: bridge-vlan active but uplink port is not known: not set up", id))
  				continue
+diff --git a/internal/update/update.go b/internal/update/update.go
+new file mode 100644
+index 0000000..8c7491e
+--- /dev/null
++++ b/internal/update/update.go
+@@ -0,0 +1,307 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package update looks in the git repository of this firmware whether there is
++// a newer one, and fetches it.
++//
++// The repository has one small text file with the newest release of every
++// device, dist/versions.txt. A line of it:
++//
++//	eap245-v3 1.1.0 2026-12-25 10617105 <sha256> <md5> dist/eap245/eap245v3-update.bin | what is new
++//
++// It is read over HTTPS, and the certificate of the server is checked; so
++// whoever may write in the repository decides what is installed, and nobody
++// else. A file is only used when its size and sha256 are those of that line.
++package update
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"crypto/tls"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"net/url"
++	"os"
++	"regexp"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// Repo is where the releases are; the setting unifi-openwrt.main.update_url
++// comes before it, for who has a copy of the repository.
++const Repo = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/"
++
++// Mode says what to do about updates.
++type Mode string
++
++const (
++	Offer Mode = "offer" // look, and offer them here and in UniFi
++	Auto  Mode = "auto"  // look, and install them at night
++	Off   Mode = "off"   // never look
++)
++
++// ParseMode reads the setting; anything unknown means Offer, as it comes.
++func ParseMode(s string) Mode {
++	if m := Mode(strings.TrimSpace(s)); m == Auto || m == Off {
++		return m
++	}
++	return Offer
++}
++
++// Release is one line of versions.txt.
++type Release struct {
++	Version string `json:"version"`
++	Date    string `json:"date"`
++	Size    int64  `json:"size"`
++	SHA256  string `json:"sha256"`
++	File    string `json:"file"`
++	News    string `json:"news"`
++}
++
++// State is what is known about updates. The agent and the page are two
++// programs; they share it through a file in memory.
++type State struct {
++	Checked time.Time `json:"checked"`         // the last time that the list was read
++	Tried   time.Time `json:"tried"`           // the last time that this was tried
++	Error   string    `json:"error,omitempty"` // why it failed then
++	New     *Release  `json:"new,omitempty"`   // the newest one
++}
++
++var (
++	// ErrNotYet: the list is not there (the repository is private, or moved).
++	ErrNotYet = errors.New("there is no list of versions at that address (yet)")
++	// ErrChanged: the file is not the one of the list. GitHub keeps copies for
++	// some minutes, so just after a release the two may not belong together.
++	ErrChanged = errors.New("the file on GitHub does not match the list of versions yet; try again in some minutes")
++
++	number  = regexp.MustCompile(`^[0-9]{1,5}(\.[0-9]{1,5}){1,3}$`)
++	sum     = regexp.MustCompile(`^[0-9a-f]{64}$`)
++	place   = regexp.MustCompile(`^dist/[A-Za-z0-9_./-]+$`)
++	maxSize = int64(24 << 20)
++)
++
++// Newer tells whether version a is newer than b.
++func Newer(a, b string) bool {
++	x, y := strings.Split(a, "."), strings.Split(b, ".")
++	for i := 0; i < len(x) || i < len(y); i++ {
++		var m, n int
++		if i < len(x) {
++			m, _ = strconv.Atoi(x[i])
++		}
++		if i < len(y) {
++			n, _ = strconv.Atoi(y[i])
++		}
++		if m != n {
++			return m > n
++		}
++	}
++	return false
++}
++
++// Parse finds the line of a device. The list ends with "end", so half a list
++// is not taken for a whole one.
++func Parse(list []byte, device string) (*Release, error) {
++	var r *Release
++	end := false
++	sc := bufio.NewScanner(bytes.NewReader(list))
++	for sc.Scan() {
++		head, news, _ := strings.Cut(sc.Text(), "|")
++		f := strings.Fields(head)
++		if len(f) == 1 && f[0] == "end" {
++			end = true
++		}
++		if len(f) != 7 || f[0] != device {
++			continue
++		}
++		size, err := strconv.ParseInt(f[3], 10, 64)
++		if err != nil || size <= 0 || size > maxSize || !number.MatchString(f[1]) || !sum.MatchString(f[4]) || !place.MatchString(f[6]) || strings.Contains(f[6], "..") {
++			return nil, fmt.Errorf("the line of %s in the list of versions is not right", device)
++		}
++		r = &Release{Version: f[1], Date: f[2], Size: size, SHA256: f[4], File: f[6], News: strings.TrimSpace(news)}
++	}
++	switch {
++	case !end:
++		return nil, errors.New("the list of versions is not complete")
++	case r == nil:
++		return nil, fmt.Errorf("this device (%s) is not in the list of versions", device)
++	}
++	return r, nil
++}
++
++// Source reads from the repository.
++type Source struct {
++	Base   string // with a / at the end
++	Client *http.Client
++}
++
++// NewSource gives the source at an address, or the one of this firmware.
++func NewSource(base string) *Source {
++	if base == "" {
++		base = Repo
++	}
++	if !strings.HasSuffix(base, "/") {
++		base += "/"
++	}
++	t := http.DefaultTransport.(*http.Transport).Clone()
++	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
++	t.DisableKeepAlives = true
++	return &Source{Base: base, Client: &http.Client{Transport: t, CheckRedirect: func(r *http.Request, via []*http.Request) error {
++		if len(via) > 4 || r.URL.Scheme != "https" {
++			return errors.New("sent on to an address that is not safe")
++		}
++		return nil
++	}}}
++}
++
++func (s *Source) get(ctx context.Context, address string) (*http.Response, error) {
++	u, err := url.Parse(address)
++	if err != nil || u.Scheme != "https" {
++		return nil, errors.New("the address must begin with https://")
++	}
++	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
++	if err != nil {
++		return nil, err
++	}
++	r.Header.Set("User-Agent", "firmware-update")
++	a, err := s.Client.Do(r)
++	if err != nil {
++		return nil, short(err)
++	}
++	if a.StatusCode != http.StatusOK {
++		a.Body.Close()
++		if a.StatusCode == http.StatusNotFound {
++			return nil, ErrNotYet
++		}
++		return nil, fmt.Errorf("the server answered %s", a.Status)
++	}
++	return a, nil
++}
++
++// short is an error without the address, which is long.
++func short(err error) error {
++	var e *url.Error
++	if errors.As(err, &e) {
++		return e.Err
++	}
++	return err
++}
++
++// Newest reads the list and gives the release of a device.
++func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
++	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
++	defer cancel()
++	a, err := s.get(ctx, s.Base+"dist/versions.txt")
++	if err != nil {
++		return nil, err
++	}
++	defer a.Body.Close()
++	b, err := io.ReadAll(io.LimitReader(a.Body, 64<<10))
++	if err != nil {
++		return nil, err
++	}
++	return Parse(b, device)
++}
++
++// Fetch writes the file of a release to path, or an error and nothing. so far
++// (may be nil) hears how much there is.
++func (s *Source) Fetch(ctx context.Context, r *Release, path string, sofar func(n int64)) (err error) {
++	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
++	defer cancel()
++	a, err := s.get(ctx, s.Base+r.File)
++	if err != nil {
++		return err
++	}
++	defer a.Body.Close()
++	return Save(Count(a.Body, sofar), r.Size, r.SHA256, path)
++}
++
++// Download writes any other file to path; what it is has to be checked after.
++func (s *Source) Download(ctx context.Context, address string, limit int64, path string, sofar func(n int64)) (err error) {
++	a, err := s.get(ctx, address)
++	if err != nil {
++		return err
++	}
++	defer a.Body.Close()
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	n, err := io.Copy(f, io.LimitReader(Count(a.Body, sofar), limit+1))
++	if err = errors.Join(err, f.Close()); err == nil && n > limit {
++		err = errors.New("the file is too large")
++	}
++	if err != nil {
++		os.Remove(path)
++	}
++	return err
++}
++
++type counter struct {
++	io.Reader
++	n     int64
++	sofar func(int64)
++}
++
++func (c *counter) Read(b []byte) (int, error) {
++	n, err := c.Reader.Read(b)
++	c.n += int64(n)
++	c.sofar(c.n)
++	return n, err
++}
++
++// Count tells how much of a reader was read.
++func Count(r io.Reader, sofar func(int64)) io.Reader {
++	if sofar == nil {
++		return r
++	}
++	return &counter{r, 0, sofar}
++}
++
++// Save writes what comes to a file, when it is exactly what was expected.
++func Save(from io.Reader, size int64, sha string, path string) (err error) {
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	defer func() {
++		if err = errors.Join(err, f.Close()); err != nil {
++			os.Remove(path)
++		}
++	}()
++	h := sha256.New()
++	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(from, size+1))
++	if err != nil {
++		return err
++	}
++	if n != size || hex.EncodeToString(h.Sum(nil)) != sha {
++		return ErrChanged
++	}
++	return nil
++}
++
++// Load reads the state; nothing known is an empty one.
++func Load(path string) (st State) {
++	if b, err := os.ReadFile(path); err == nil {
++		json.Unmarshal(b, &st)
++	}
++	return st
++}
++
++// Store writes it, for the other program.
++func (st State) Store(path string) error {
++	b, err := json.Marshal(st)
++	if err != nil {
++		return err
++	}
++	tmp := fmt.Sprintf("%s.%d", path, os.Getpid())
++	if err := os.WriteFile(tmp, b, 0o600); err != nil {
++		return err
++	}
++	return os.Rename(tmp, path)
++}
+diff --git a/internal/update/update_test.go b/internal/update/update_test.go
+new file mode 100644
+index 0000000..ca7a095
+--- /dev/null
++++ b/internal/update/update_test.go
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package update
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestNewer(t *testing.T) {
++	for _, c := range []struct {
++		a, b string
++		want bool
++	}{{"1.1.0", "1.0.9", true}, {"1.10.0", "1.9.0", true}, {"1.1", "1.1.0", false}, {"1.1.0", "1.1", false}, {"1.0.9", "1.1.0", false}, {"2", "1.9", true}, {"1.1.0", "", true}} {
++		if Newer(c.a, c.b) != c.want {
++			t.Errorf("%s newer than %s: not %v", c.a, c.b, c.want)
++		}
++	}
++}
++
++const good = "eap245-v3 1.1.0 2026-12-25 100 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef m dist/eap245/a.bin | It finds | it\n"
++
++func TestParse(t *testing.T) {
++	r, err := Parse([]byte("# text\n\n"+good+"end\n"), "eap245-v3")
++	if err != nil || r.Version != "1.1.0" || r.Size != 100 || r.File != "dist/eap245/a.bin" || r.News != "It finds | it" {
++		t.Fatal(r, err)
++	}
++	for what, c := range map[string]string{
++		"half a list": good, "nothing": "", "another device": "end\n", "a page": "<html>\n",
++		"up":      strings.Replace(good, "dist/eap245", "dist/../..", 1) + "end\n",
++		"address": strings.Replace(good, "dist/eap245/a.bin", "https://x/a.bin", 1) + "end\n",
++		"size":    strings.Replace(good, " 100 ", " -1 ", 1) + "end\n",
++		"large":   strings.Replace(good, " 100 ", " 99000000 ", 1) + "end\n",
++		"sum":     strings.Replace(good, " 0123", " x123", 1) + "end\n",
++		"version": strings.Replace(good, "1.1.0", "$(id)", 1) + "end\n",
++	} {
++		if r, err := Parse([]byte(c), "eap245-v3"); err == nil {
++			t.Errorf("%s: %+v", what, r)
++		}
++	}
++}
++
++func TestOnlyHTTPS(t *testing.T) {
++	asked := false
++	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
++	defer plain.Close()
++	if _, err := NewSource(plain.URL).Newest(context.Background(), "x"); err == nil || asked {
++		t.Error("read without TLS")
++	}
++	// an unknown certificate
++	safe := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		asked = true
++		http.Redirect(w, r, plain.URL, http.StatusFound)
++	}))
++	defer safe.Close()
++	s := NewSource(safe.URL)
++	if _, err := s.Newest(context.Background(), "x"); err == nil || asked || !strings.Contains(err.Error(), "certificate") {
++		t.Error(err)
++	}
++	// a known one that sends to a place without TLS
++	c := safe.Client()
++	c.CheckRedirect = s.Client.CheckRedirect
++	s.Client = c
++	if _, err := s.Newest(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "not safe") {
++		t.Error(err)
++	}
++}
++
++func TestSave(t *testing.T) {
++	p := filepath.Join(t.TempDir(), "f")
++	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
++	if err := Save(strings.NewReader("abc"), 3, sum, p); err != nil {
++		t.Fatal(err)
++	}
++	for _, b := range []string{"ab", "abcd", "abd", ""} {
++		if err := Save(strings.NewReader(b), 3, sum, p); !errors.Is(err, ErrChanged) {
++			t.Errorf("%q: %v", b, err)
++		}
++		if _, err := os.Stat(p); err == nil {
++			t.Errorf("%q stays", b)
++		}
++	}
++}
 diff --git a/internal/webui/crypt.go b/internal/webui/crypt.go
 new file mode 100644
 index 0000000..3238715
@@ -2780,10 +3388,10 @@ index 0000000..3cdcae3
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..a18d0e8
+index 0000000..9ca1b22
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,454 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -2887,6 +3495,12 @@ index 0000000..a18d0e8
 +.line button{flex:none}
 +pre{margin:0;font:12px/1.6 ui-monospace,Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto}
 +.narrow{max-width:360px}
++.offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
++.offer button{flex:none}
++.modes{margin-top:18px;border-top:1px solid var(--line);padding-top:4px}
++details{margin-top:16px}
++summary{cursor:pointer;color:var(--blue);font-weight:600}
++details p{margin-top:8px;max-width:64ch}
 +.wait{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;text-align:center;padding:24px;z-index:5}
 +.wait .disc{width:120px;display:block;margin:0 auto 20px}
 +.wait p{max-width:46ch;margin:8px auto 0}
@@ -2944,6 +3558,7 @@ index 0000000..a18d0e8
 +  </nav>
 +  <main>
 +   <section id="overview" hidden>
++    <div class="card offer" id="offer" hidden><div><b id="oname"></b><p class="soft" id="onews"></p></div><button id="oshow">Show update</button></div>
 +    <div class="card hero">
 +     <svg class="disc" id="disc" aria-hidden="true"><use href="#ap"/></svg>
 +     <div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading</span></div><h1 class="product"></h1><p class="soft" id="about"></p></div>
@@ -2957,9 +3572,23 @@ index 0000000..a18d0e8
 +
 +   <section id="firmware" hidden>
 +    <h1>Firmware</h1>
++    <div class="card" id="updates" hidden>
++     <h2 id="uname"></h2>
++     <p class="soft" id="uabout"></p>
++     <p id="unews" hidden></p>
++     <div id="udo" hidden><div class="bar"><i></i></div><p class="soft" style="margin-top:8px" id="udotext" aria-live="polite"></p></div>
++     <p class="note bad" id="uerr" role="alert" hidden></p>
++     <div class="row" id="ubuttons"><button id="uinstall" hidden>Update</button><button class="quiet" id="ulook">Check now</button></div>
++     <form id="umode" class="modes">
++      <label class="check"><input type="radio" name="m" value="offer"><span>Tell me here and in UniFi<br><span class="soft">UniFi then shows its Update button for this access point.</span></span></label>
++      <label class="check"><input type="radio" name="m" value="auto"><span>Install new versions by itself<br><span class="soft">Between 3 and 5 at night. The Wi-Fi is gone for about 4 minutes.</span></span></label>
++      <label class="check"><input type="radio" name="m" value="off"><span>Never look for new versions</span></label>
++      <p class="err" role="alert"></p>
++     </form>
++    </div>
 +    <div class="card">
-+     <h2>Update</h2>
-+     <p class="soft">Now: <span id="build"></span>. Choose a new build (<code id="own"></code>) or TP-Link's own firmware. The file is checked first; nothing is installed until you press the button.</p>
++     <h2>Install a file</h2>
++     <p class="soft">Now: <span id="build"></span>. Choose a build of this software (<code id="own"></code>) or TP-Link's own firmware. The file is checked first; nothing is installed until you press the button.</p>
 +     <label class="drop" id="drop"><input type="file" id="file" accept=".bin,.zip"><b>Choose a file</b> or drop it here<br><span class="soft">.bin or .zip</span></label>
 +     <div id="up" hidden><div class="bar"><i></i></div><p class="soft" style="margin-top:8px" id="uptext" aria-live="polite"></p></div>
 +     <p class="note bad" id="upbad" role="alert" hidden></p>
@@ -2971,11 +3600,11 @@ index 0000000..a18d0e8
 +    </div>
 +    <div class="card" id="back" hidden>
 +     <h2>Back to TP-Link's firmware</h2>
-+     <ol>
-+      <li>Download <a id="surl" rel="noreferrer noopener" target="_blank"></a> from TP-Link. Newer versions are encrypted, so that only TP-Link's own firmware can read them.</li>
-+      <li>Choose that file above, and press Install.</li>
-+      <li>After about 5 minutes TP-Link's page is on the address that your router gives it, with admin / admin. Install the newest version from <a id="spage" rel="noreferrer noopener" target="_blank">TP-Link's list</a> there.</li>
-+     </ol>
++     <p class="soft">The access point downloads TP-Link's original firmware for this model, version <span id="sver"></span>, from TP-Link's own server, checks it and puts it back. This software and its settings go, and it leaves UniFi. It takes about 6 minutes and needs the internet.</p>
++     <div id="sdo" hidden><div class="bar"><i></i></div><p class="soft" style="margin-top:8px" id="sdotext" aria-live="polite"></p></div>
++     <p class="note bad" id="serr" role="alert" hidden></p>
++     <div class="row"><button class="danger" id="sgo">Restore TP-Link's firmware</button></div>
++     <details><summary>No internet, or another version</summary><p class="soft">Download <a id="surl" rel="noreferrer noopener" target="_blank"></a> on your computer and choose it above, under Install a file. Newer versions of TP-Link are encrypted, so that only TP-Link's own firmware can read them. Install those afterwards, on TP-Link's page, from <a id="spage" rel="noreferrer noopener" target="_blank">TP-Link's list</a>.</p></details>
 +    </div>
 +   </section>
 +
@@ -3010,6 +3639,7 @@ index 0000000..a18d0e8
 +     <div class="line"><div><b>Forget the controller</b><br><span class="soft">Then another one can adopt it. Remove it in the old UniFi too.</span></div><button class="danger" id="forget">Forget</button></div>
 +     <div class="line"><div><b>Factory reset</b><br><span class="soft">Everything goes: the password, the adoption and the Wi-Fi settings. This software stays.</span></div><button class="danger" id="reset">Reset</button></div>
 +    </div>
++    <p class="soft">Free software under the GPL and other licences, without any warranty: OpenWrt and unifi-openwrt. Not made or supported by Ubiquiti or TP-Link. <a href="https://github.com/HeyvaertSeppe/catalyst-unifi" target="_blank" rel="noreferrer noopener">Source, licences and help</a></p>
 +   </section>
 +
 +   <section id="log" hidden><h1>Log</h1><div class="card"><pre id="logtext" tabindex="0"></pre></div></section>
@@ -3100,7 +3730,8 @@ index 0000000..a18d0e8
 + $('#own').textContent=b+'-update.bin'
 + const k=s.stock||{}
 + $('#back').hidden=!k.url
-+ if(k.url){$('#surl').textContent='version '+k.version;$('#surl').href=k.url;$('#spage').href=k.page}
++ if(k.url){$('#sver').textContent=k.version;$('#surl').textContent='version '+k.version;$('#surl').href=k.url;$('#spage').href=k.page}
++ updates()
 + $('#cnow').textContent=c.address?(c.adopted?'Adopted by the controller on '+c.address+'.':'Found on '+c.address+', not adopted yet.'):'None found yet.'
 + if(!ctouched){$('#cform').c.value=c.auto?'auto':'ip';if(!c.auto)$('#caddr').value=c.address||''}
 +}
@@ -3118,6 +3749,44 @@ index 0000000..a18d0e8
 +act('#reboot','Restart the access point?',async()=>{await api('reboot',{});wait('Restarting','This page comes back by itself.',120)})
 +act('#forget','Forget the controller? The access point then looks for one again.',async()=>{await api('controller',{address:'',forget:true});ctouched=false;show('overview')})
 +act('#reset','Reset everything? You sign in with admin / admin afterwards.',async()=>{await api('reset',{});wait('Resetting','This page comes back by itself. Its address can change.',180)})
++
++// updates: what is going on may have been started in UniFi or by the clock
++let fast=0
++const day=t=>new Date(t).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})
++async function updates(u){
++ try{u=u||await api('update')}catch(e){return}
++ const n=u.new,d=u.doing,known=!!u.version
++ $('#updates').hidden=!known
++ $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
++ $('#uname').textContent=n?'Version '+n.version+' is available':'Software updates'
++ $('#uabout').textContent=n?'This is version '+u.version+'. The settings and the adoption stay. It takes about 4 minutes, without Wi-Fi.':
++  'This is version '+u.version+'. '+(u.mode=='off'&&!u.checked.startsWith('2')?'It does not look for newer ones.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
++ $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
++ if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
++ for(const [box,text,err,mine] of [['#udo','#udotext','#uerr',!d.tplink],['#sdo','#sdotext','#serr',d.tplink]]){
++  $(box).hidden=!(mine&&d.what);$(box+' i').style.width=d.percent+'%';$(text).textContent=(d.what||'')+(d.what=='Downloading'?' '+d.percent+'%':'')
++  $(err).hidden=!(mine&&d.error);$(err).textContent=d.error||''
++ }
++ $('#uinstall').hidden=!n;$('#uinstall').textContent=n?'Update to '+n.version:'Update'
++ $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
++ clearTimeout(fast)
++ if(d.what=='Installing')return installing(d.tplink)
++ if(d.what)fast=setTimeout(updates,1200)
++}
++$('#oshow').onclick=()=>show('firmware')
++const uact=(id,f)=>$(id).onclick=async()=>{const b=$(id);b.disabled=true;$('#uerr').hidden=true;try{updates(await f())}catch(e){b.disabled=false;$('#uerr').textContent=e.message;$('#uerr').hidden=false}}
++uact('#ulook',()=>api('update',{do:'look'}))
++uact('#uinstall',()=>api('update',{do:'install'}))
++$('#umode').addEventListener('change',async e=>{
++ const err=$('#umode .err');err.textContent=''
++ try{const u=await api('update',{do:'mode',mode:e.target.value});e.target.blur();updates(u)}catch(x){err.textContent=x.message}
++})
++$('#sgo').onclick=async()=>{
++ if(!confirm("Put TP-Link's original firmware back? This software, its settings and the adoption in UniFi go."))return
++ $('#serr').hidden=true;$('#sgo').disabled=true
++ try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
++}
++const installing=tp=>tp?wait("Installing TP-Link's firmware","Do not unplug it. After about 5 minutes open TP-Link's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
 +
 +// firmware
 +const drop=$('#drop')
@@ -3153,7 +3822,7 @@ index 0000000..a18d0e8
 + $('#install').disabled=true
 + try{
 +  await api('install',{sha256:sum,keep:$('#keep').checked})
-+  tp?wait("Installing TP-Link's firmware","Do not unplug it. After about 5 minutes open TP-Link's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
++  installing(tp)
 + }catch(e){bad(e.message)}
 + $('#install').disabled=false
 +}
@@ -3177,12 +3846,372 @@ index 0000000..a18d0e8
 +</script>
 +</body>
 +</html>
+diff --git a/internal/webui/update.go b/internal/webui/update.go
+new file mode 100644
+index 0000000..8fe4290
+--- /dev/null
++++ b/internal/webui/update.go
+@@ -0,0 +1,354 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"archive/zip"
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log"
++	"math/rand"
++	"net/http"
++	"os"
++	"runtime/debug"
++	"strings"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++	"github.com/antoniocosta/unifi-openwrt/internal/update"
++)
++
++// Updates, and back to TP-Link's firmware. The agent (KeepUpdated, and the
++// Update button of UniFi) and the page are two programs: what they know and
++// what is going on is in two small files in memory.
++
++const (
++	stateFile = "/tmp/update.json"
++	doingFile = "/tmp/update-doing.json"
++)
++
++// doing is what is going on, for the page.
++type doing struct {
++	What    string    `json:"what,omitempty"` // "Downloading", ...; "" = nothing
++	Percent int       `json:"percent"`
++	Error   string    `json:"error,omitempty"` // how the last one ended
++	TPLink  bool      `json:"tplink,omitempty"`
++	At      time.Time `json:"at"`
++}
++
++func (s *Server) tell(d doing) {
++	d.At = time.Now()
++	b, _ := json.Marshal(d)
++	tmp := fmt.Sprintf("%s.%d", s.path(doingFile), os.Getpid())
++	if os.WriteFile(tmp, b, 0o600) == nil {
++		os.Rename(tmp, s.path(doingFile))
++	}
++}
++
++func (s *Server) doing() (d doing) {
++	if b, err := os.ReadFile(s.path(doingFile)); err == nil {
++		json.Unmarshal(b, &d)
++	}
++	if d.What != "" && time.Since(d.At) > 4*time.Minute { // the program that did it is gone
++		d = doing{TPLink: d.TPLink, Error: "It stopped halfway. Try again."}
++	}
++	return d
++}
++
++// Version is the one of this build; "" when it is not one of the repository.
++func (s *Server) Version() string { return s.read("/etc/ap-version") }
++
++func (s *Server) build() string {
++	if v := s.Version(); v != "" {
++		return v + ", " + s.read("/etc/ap-build")
++	}
++	return s.read("/etc/ap-build")
++}
++
++func (s *Server) board() string { return s.read("/tmp/sysinfo/board_name") }
++
++func (s *Server) source() *update.Source {
++	if s.Source != nil {
++		return s.Source
++	}
++	return update.NewSource(s.uci("unifi-openwrt.main.update_url"))
++}
++
++// Mode is the setting.
++func (s *Server) Mode() update.Mode { return update.ParseMode(s.uci("unifi-openwrt.main.update")) }
++
++// Newer gives the release that is newer than this build, as far as known.
++func (s *Server) Newer() *update.Release {
++	if st := update.Load(s.path(stateFile)); st.New != nil && update.Newer(st.New.Version, s.Version()) {
++		return st.New
++	}
++	return nil
++}
++
++// Look reads the list of versions in the repository.
++func (s *Server) Look(ctx context.Context) error {
++	st := update.Load(s.path(stateFile))
++	_, device, _ := strings.Cut(s.board(), ",")
++	r, err := s.source().Newest(ctx, device)
++	st.Tried, st.Error = time.Now(), ""
++	switch {
++	case err != nil:
++		st.Error = err.Error()
++	default:
++		if update.Newer(r.Version, s.Version()) && (st.New == nil || st.New.Version != r.Version) {
++			log.Printf("UPDATE: there is a new version, %s (this is %s): %s", r.Version, s.Version(), r.News)
++		}
++		st.New, st.Checked = r, st.Tried
++	}
++	if e := st.Store(s.path(stateFile)); e != nil {
++		return e
++	}
++	return err
++}
++
++var (
++	errBusy = errors.New("another file is being uploaded or installed")
++	errNone = errors.New("this is the newest version")
++)
++
++// Update installs the newest release, with the settings kept.
++func (s *Server) Update(ctx context.Context) (err error) {
++	if !s.take() {
++		return errBusy
++	}
++	defer s.release()
++	defer func() { s.ended(err, false) }()
++	s.tell(doing{What: "Looking for the newest version"})
++	if err := s.Look(ctx); err != nil {
++		return err
++	}
++	r := s.Newer()
++	if r == nil {
++		return errNone
++	}
++	if !s.room(int(r.Size)) {
++		return errors.New(noRoom)
++	}
++	log.Printf("UPDATE: fetching version %s", r.Version)
++	file := s.path("/tmp/firmware.bin")
++	os.Remove(s.path("/tmp/firmware-tplink.bin"))
++	if err := s.source().Fetch(ctx, r, file, s.progress(r.Size, false)); err != nil {
++		return err
++	}
++	s.tell(doing{What: "Checking", Percent: 100})
++	if why := s.inspectBuild(&upload{}, file); why != "" {
++		os.Remove(file)
++		return errors.New(why)
++	}
++	s.tell(doing{What: "Installing", Percent: 100})
++	return s.flash(file)
++}
++
++// Original puts TP-Link's own firmware back: fetched from TP-Link, checked to
++// be the known one, and made into what OpenWrt can write.
++func (s *Server) Original(ctx context.Context) (err error) {
++	o, ok := s.originals()[s.board()]
++	if !ok {
++		return errors.New("the original firmware of this model is not known")
++	}
++	if !s.take() {
++		return errBusy
++	}
++	defer s.release()
++	defer func() { s.ended(err, true) }()
++	if !s.room(int(o.Size) * 2) {
++		return errors.New(noRoom)
++	}
++	log.Printf("ORIGINAL: fetching TP-Link's version %s", o.Version)
++	s.tell(doing{What: "Downloading", TPLink: true})
++	file, conv, packed := s.path("/tmp/firmware.bin"), s.path("/tmp/firmware-tplink.bin"), s.path("/tmp/original.zip")
++	os.Remove(file)
++	defer os.Remove(packed)
++	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
++	defer cancel()
++	if err := s.source().Download(ctx, o.URL, maxUpload, packed, s.progress(o.Size, true)); err != nil {
++		return fmt.Errorf("TP-Link's server does not give the file (%w); you can also download it yourself and choose it above", err)
++	}
++	s.tell(doing{What: "Checking", Percent: 100, TPLink: true})
++	b, err := unpack(packed, o)
++	if err != nil {
++		return err
++	}
++	os.Remove(packed)
++	u := &upload{}
++	why := s.inspect(b, u, file, conv)
++	b = nil
++	debug.FreeOSMemory()
++	if why == "" && u.Kind != "tplink" {
++		why = "This is not TP-Link's firmware."
++	}
++	if why != "" {
++		os.Remove(conv)
++		return errors.New(why)
++	}
++	s.tell(doing{What: "Installing", Percent: 100, TPLink: true})
++	return s.flash("-F", "-n", u.path)
++}
++
++// unpack gives the firmware in TP-Link's zip, when it is the known one.
++func unpack(packed string, o tplink.Original) ([]byte, error) {
++	z, err := zip.OpenReader(packed)
++	if err != nil {
++		return nil, errors.New("the file of TP-Link's server is damaged")
++	}
++	defer z.Close()
++	b := binIn(&z.Reader)
++	sum := sha256.Sum256(b)
++	if int64(len(b)) != o.Size || hex.EncodeToString(sum[:]) != o.SHA256 {
++		return nil, errors.New("the file of TP-Link's server is not the known version " + o.Version + ", so it is not installed")
++	}
++	return b, nil
++}
++
++func (s *Server) originals() map[string]tplink.Original {
++	if s.Known != nil {
++		return s.Known
++	}
++	return tplink.Originals
++}
++
++func (s *Server) progress(size int64, tp bool) func(int64) {
++	last, then := -1, time.Time{}
++	return func(n int64) {
++		if p := int(min(100*n/size, 100)); p != last && time.Since(then) > time.Second {
++			last, then = p, time.Now()
++			s.tell(doing{What: "Downloading", Percent: p, TPLink: tp})
++		}
++	}
++}
++
++// ended keeps why it did not work; when it did, the installation goes on.
++func (s *Server) ended(err error, tp bool) {
++	switch {
++	case errors.Is(err, errNone):
++		s.tell(doing{TPLink: tp})
++	case err != nil:
++		log.Printf("FIRMWARE: %v", err)
++		s.tell(doing{TPLink: tp, Error: sentence(err)})
++	}
++}
++
++func sentence(err error) string {
++	t := err.Error()
++	if t == "" {
++		return t
++	}
++	return strings.ToUpper(t[:1]) + strings.TrimSuffix(t[1:], ".") + "."
++}
++
++// KeepUpdated looks for a new version some minutes after the start and then
++// about every 6 hours, and with the setting "auto" installs it at night.
++func (s *Server) KeepUpdated() {
++	if s.Version() == "" {
++		return
++	}
++	next := time.Now().Add(time.Minute + time.Duration(rand.Int63n(int64(2*time.Minute))))
++	var tried time.Time
++	for {
++		time.Sleep(time.Duration(20+rand.Intn(20)) * time.Second)
++		mode := s.Mode()
++		if mode == update.Off {
++			continue
++		}
++		if time.Now().After(next) {
++			if err := s.Look(context.Background()); err != nil {
++				log.Printf("UPDATE: %v", err)
++				next = time.Now().Add(time.Hour)
++			} else {
++				next = time.Now().Add(6*time.Hour + time.Duration(rand.Int63n(int64(time.Hour))))
++			}
++		}
++		if mode == update.Auto && s.Newer() != nil && time.Since(tried) > 20*time.Hour && s.night() {
++			tried = time.Now()
++			if err := s.Update(context.Background()); err != nil {
++				log.Printf("UPDATE: not installed: %v", err)
++			}
++		}
++	}
++}
++
++// night: from 3 to 5, by the time zone that UniFi sets.
++func (s *Server) night() bool {
++	b, err := s.Run("date", "+%Y %H")
++	f := strings.Fields(string(b))
++	return err == nil && len(f) == 2 && f[0] >= "2025" && (f[1] == "03" || f[1] == "04")
++}
++
++func (s *Server) updateState(w http.ResponseWriter, r *http.Request) {
++	st := update.Load(s.path(stateFile))
++	out := map[string]any{"version": s.Version(), "build": s.build(), "mode": s.Mode(), "checked": st.Checked, "error": st.Error, "doing": s.doing()}
++	if n := s.Newer(); n != nil {
++		out["new"] = n
++	}
++	answer(w, out)
++}
++
++func (s *Server) updateDo(w http.ResponseWriter, r *http.Request) {
++	var in struct {
++		Do   string // "look", "install" or "mode"
++		Mode string
++	}
++	if !body(w, r, &in) {
++		return
++	}
++	if s.Version() == "" {
++		fail(w, http.StatusConflict, "This build is not one of the repository, so it does not know what is newer.")
++		return
++	}
++	switch in.Do {
++	case "look":
++		if err := s.Look(r.Context()); err != nil {
++			fail(w, http.StatusBadGateway, sentence(err))
++			return
++		}
++	case "mode":
++		m := update.ParseMode(in.Mode)
++		if string(m) != in.Mode {
++			fail(w, http.StatusBadRequest, "Choose one of the three.")
++			return
++		}
++		if _, err := s.Run("uci", "set", "unifi-openwrt.main.update="+string(m)); err != nil {
++			fail(w, http.StatusInternalServerError, "The setting could not be saved.")
++			return
++		}
++		s.Run("uci", "commit", "unifi-openwrt")
++		log.Printf("WEB: updates: %s", m)
++	case "install":
++		if !s.start(s.Update) {
++			fail(w, http.StatusConflict, sentence(errBusy))
++			return
++		}
++	default:
++		fail(w, http.StatusBadRequest, "The page sent something that is not known here.")
++		return
++	}
++	s.updateState(w, r)
++}
++
++func (s *Server) original(w http.ResponseWriter, r *http.Request) {
++	if !s.start(s.Original) {
++		fail(w, http.StatusConflict, sentence(errBusy))
++		return
++	}
++	answer(w, true)
++}
++
++// start lets it go on after the answer; the page asks how far it is.
++func (s *Server) start(f func(context.Context) error) bool {
++	if !s.take() {
++		return false
++	}
++	s.release()
++	s.tell(doing{What: "Starting"})
++	go f(context.Background())
++	return true
++}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..7c7a10d
+index 0000000..78819df
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,814 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -3224,6 +4253,7 @@ index 0000000..7c7a10d
 +	"github.com/antoniocosta/unifi-openwrt/internal/inform"
 +	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
 +	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++	"github.com/antoniocosta/unifi-openwrt/internal/update"
 +)
 +
 +//go:embed index.html
@@ -3246,12 +4276,14 @@ index 0000000..7c7a10d
 +	Snapshot func() (*openwrt.Snapshot, error)
 +	Run      func(name string, args ...string) ([]byte, error)
 +	Start    func(name string, args ...string) error // outlives this program
++	Source   *update.Source                          // nil: the one of the settings
++	Known    map[string]tplink.Original              // nil: tplink.Originals
 +
 +	mu       sync.Mutex
 +	sessions map[string]*session
 +	wrong    map[string]*wrong
 +	upload   *upload
-+	busy     bool // an upload or an installation is going on
++	lock     *os.File // held during an upload, a download or an installation
 +	flashing bool
 +	snap     *openwrt.Snapshot
 +	snapAt   time.Time
@@ -3314,6 +4346,9 @@ index 0000000..7c7a10d
 +	mux.HandleFunc("POST /api/controller", s.with(false, s.controller))
 +	mux.HandleFunc("POST /api/firmware", s.with(false, s.firmware))
 +	mux.HandleFunc("POST /api/install", s.with(false, s.install))
++	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
++	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
++	mux.HandleFunc("POST /api/original", s.with(false, s.original))
 +	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
 +	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
 +	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3619,8 +4654,8 @@ index 0000000..7c7a10d
 +		Up    bool   `json:"up"`
 +		Speed int    `json:"speed"`
 +	}
-+	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.read("/etc/ap-build"),
-+		"board": s.read("/tmp/sysinfo/board_name"), "stock": stock[s.read("/tmp/sysinfo/board_name")]}
++	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
++		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
 +	if n := s.snapshot(); n != nil {
 +		radios, ports := []radio{}, []port{}
 +		for _, x := range n.Radios {
@@ -3701,23 +4736,6 @@ index 0000000..7c7a10d
 +
 +// --- the firmware ---------------------------------------------------------------
 +
-+// Stock says how to go back to TP-Link's firmware: the last version of each
-+// that is not encrypted.
-+type Stock struct {
-+	Product string `json:"product"`
-+	Hard    string `json:"hardware"`
-+	Version string `json:"version"`
-+	URL     string `json:"url"`
-+	Page    string `json:"page"`
-+}
-+
-+var stock = map[string]Stock{
-+	"tplink,eap245-v3": {"EAP245", "3", "5.3.2", "https://static.tp-link.com/upload/firmware/2026/202605/20260521/EAP245%203.0_5.3.2%20Build%2020250627.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v3/"},
-+	"tplink,eap245-v1": {"EAP245", "1", "1.4.0", "https://static.tp-link.com/2018/201804/20180413/EAP245(EU)_V1_1.4.0%20Build%20180323.zip", "https://support.omadanetworks.com/en/download/firmware/eap245/v1/"},
-+	"tplink,eap225-v3": {"EAP225", "3", "5.2.2", "https://static.tp-link.com/upload/firmware/2026/202606/20260603/EAP225(EU)_V3_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v3/"},
-+	"tplink,eap225-v4": {"EAP225", "4", "5.2.2", "https://static.tp-link.com/upload/firmware/2025/202508/20250813/EAP225%204.0_5.2.2_Build20250709.zip", "https://support.omadanetworks.com/en/download/firmware/eap225/v4/"},
-+}
-+
 +// flashPart gives the place and size of the partition "firmware".
 +func (s *Server) flashPart() (offset, size int, err error) {
 +	for _, l := range strings.Split(s.read("/proc/mtd"), "\n") {
@@ -3746,17 +4764,35 @@ index 0000000..7c7a10d
 +	return kb<<10 > need+reserveRAM
 +}
 +
++// take gives the firmware to one at a time, also between the page and the
++// agent, which are two programs.
 +func (s *Server) take() bool {
 +	s.mu.Lock()
 +	defer s.mu.Unlock()
-+	if s.busy || s.flashing {
++	if s.lock != nil {
 +		return false
 +	}
-+	s.busy = true
++	f, err := os.OpenFile(s.path("/tmp/firmware.lock"), os.O_CREATE|os.O_RDWR, 0o600)
++	if err != nil {
++		return false
++	}
++	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
++		f.Close()
++		return false
++	}
++	s.lock = f
 +	return true
 +}
 +
-+func (s *Server) release() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }
++// release gives it back, but not while the installation is going on.
++func (s *Server) release() {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.flashing && s.lock != nil {
++		s.lock.Close()
++		s.lock = nil
++	}
++}
 +
 +// firmware takes a file and says what it is. Nothing is installed yet.
 +func (s *Server) firmware(w http.ResponseWriter, r *http.Request) {
@@ -3815,6 +4851,10 @@ index 0000000..7c7a10d
 +	if err != nil {
 +		return nil
 +	}
++	return binIn(z)
++}
++
++func binIn(z *zip.Reader) []byte {
 +	var bin *zip.File
 +	for _, f := range z.File {
 +		if strings.HasSuffix(strings.ToLower(f.Name), ".bin") && !strings.HasPrefix(f.Name, "__MACOSX") {
@@ -3841,7 +4881,7 @@ index 0000000..7c7a10d
 +}
 +
 +func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
-+	st := stock[s.read("/tmp/sysinfo/board_name")]
++	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
 +	m, err := tplink.Parse(b)
 +	switch {
 +	case errors.Is(err, tplink.ErrEncrypted):
@@ -3879,8 +4919,13 @@ index 0000000..7c7a10d
 +	if err := os.WriteFile(file, b, 0o600); err != nil {
 +		return noRoom
 +	}
++	return s.inspectBuild(u, file)
++}
++
++// inspectBuild checks a build of this software.
++func (s *Server) inspectBuild(u *upload, file string) (why string) {
 +	// OpenWrt's own check: a build for exactly this hardware, and undamaged
-+	out, err := s.Run("/usr/libexec/validate_firmware_image", file)
++	out, _ := s.Run("/usr/libexec/validate_firmware_image", file)
 +	var v struct {
 +		Valid bool            `json:"valid"`
 +		Tests map[string]bool `json:"tests"`
@@ -3940,12 +4985,19 @@ index 0000000..7c7a10d
 +	case !in.Keep:
 +		args = append(args, "-n")
 +	}
-+	args = append(args, u.path)
-+	log.Printf("WEB: installing %s %s", u.Kind, u.Version)
-+	// after the answer, because it stops the network
-+	if err := s.Start("/bin/sh", append([]string{"-c", `sleep 2; exec /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1`, "sysupgrade"}, args...)...); err != nil {
++	if err := s.flash(append(args, u.path)...); err != nil {
 +		fail(w, http.StatusInternalServerError, "The installation did not start: "+err.Error())
 +		return
++	}
++	answer(w, true)
++}
++
++// flash starts OpenWrt's installation, a moment later because it stops the
++// network and this program.
++func (s *Server) flash(args ...string) error {
++	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))
++	if err := s.Start("/bin/sh", append([]string{"-c", `sleep 2; exec /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1`, "sysupgrade"}, args...)...); err != nil {
++		return err
 +	}
 +	s.mu.Lock()
 +	s.upload, s.flashing = nil, true
@@ -3954,8 +5006,13 @@ index 0000000..7c7a10d
 +		s.mu.Lock()
 +		s.flashing = false
 +		s.mu.Unlock()
++		s.release()
++		if d := s.doing(); d.What != "" {
++			l := strings.Split(s.read("/tmp/sysupgrade.log"), "\n")
++			s.ended(errors.New(strings.TrimSuffix("the installation did not go on: "+l[len(l)-1], ": ")), d.TPLink)
++		}
 +	})
-+	answer(w, true)
++	return nil
 +}
 +
 +func (s *Server) reboot(w http.ResponseWriter, r *http.Request) {
@@ -3971,10 +5028,10 @@ index 0000000..7c7a10d
 +}
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
 new file mode 100644
-index 0000000..e14cd9e
+index 0000000..913cbf6
 --- /dev/null
 +++ b/internal/webui/webui_test.go
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,494 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -3982,7 +5039,11 @@ index 0000000..e14cd9e
 +import (
 +	"archive/zip"
 +	"bytes"
++	"context"
++	"crypto/md5"
++	"crypto/sha256"
 +	"encoding/binary"
++	"encoding/hex"
 +	"encoding/json"
 +	"errors"
 +	"fmt"
@@ -3994,10 +5055,13 @@ index 0000000..e14cd9e
 +	"os"
 +	"path/filepath"
 +	"strings"
++	"sync"
 +	"testing"
 +	"time"
 +
 +	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++	"github.com/antoniocosta/unifi-openwrt/internal/update"
 +)
 +
 +type ap struct {
@@ -4005,6 +5069,7 @@ index 0000000..e14cd9e
 +	s    *Server
 +	srv  *httptest.Server
 +	c    *http.Client
++	mu   sync.Mutex
 +	runs []string
 +	meta string // what OpenWrt's check says of an uploaded file
 +}
@@ -4027,7 +5092,9 @@ index 0000000..e14cd9e
 +		},
 +		Run: func(name string, args ...string) ([]byte, error) {
 +			line := name + " " + strings.Join(args, " ")
++			a.mu.Lock()
 +			a.runs = append(a.runs, line)
++			a.mu.Unlock()
 +			switch {
 +			case strings.Contains(line, "validate_firmware_image"):
 +				return []byte(a.meta), nil
@@ -4039,7 +5106,9 @@ index 0000000..e14cd9e
 +			return nil, nil
 +		},
 +		Start: func(name string, args ...string) error {
++			a.mu.Lock()
 +			a.runs = append(a.runs, "start "+strings.Join(args, " "))
++			a.mu.Unlock()
 +			return nil
 +		}}
 +	a.put("/etc/shadow", "root:::0:99999:7:::\ndaemon:*:0:0:99999:7:::\n")
@@ -4121,10 +5190,10 @@ index 0000000..e14cd9e
 +	a.want(200, "POST", "/api/logout", "")
 +	a.want(401, "GET", "/api/status", "")
 +	// the device login that UniFi set, and nobody else in /etc/shadow
-+	a.put("/etc/shadow", "root:"+newHash("Another one 2")+":1:0:99999:7:::\nseppe:"+newHash("from UniFi")+":1:0:99999:7:::\nsomeone:"+newHash("other")+":1:0:99999:7:::\n")
-+	a.put("/etc/unifi-openwrt/users", "seppe\n")
++	a.put("/etc/shadow", "root:"+newHash("Another one 2")+":1:0:99999:7:::\nanna:"+newHash("from UniFi")+":1:0:99999:7:::\nsomeone:"+newHash("other")+":1:0:99999:7:::\n")
++	a.put("/etc/unifi-openwrt/users", "anna\n")
 +	a.want(401, "POST", "/api/login", `{"user":"someone","password":"other"}`)
-+	a.want(200, "POST", "/api/login", `{"user":"seppe","password":"from UniFi"}`)
++	a.want(200, "POST", "/api/login", `{"user":"anna","password":"from UniFi"}`)
 +}
 +
 +func TestAdoptedMeanwhile(t *testing.T) { // admin/admin does not outlive it
@@ -4161,7 +5230,7 @@ index 0000000..e14cd9e
 +	if resp, _ := a.c.Do(req); resp.StatusCode != 403 {
 +		t.Error("by another name:", resp.StatusCode)
 +	}
-+	for h, want := range map[string]bool{"192.168.1.2": true, "10.1.1.200:80": true, "[fd00::1]:80": true, "eap245": true, "EAP245.lan": true, "eap245.home.arpa": true,
++	for h, want := range map[string]bool{"192.168.1.2": true, "10.20.1.200:80": true, "[fd00::1]:80": true, "eap245": true, "EAP245.lan": true, "eap245.home.arpa": true,
 +		"evil.com": false, "a.evil.lan.com": false, "": false, ".lan": false} {
 +		if localName(h) != want {
 +			t.Errorf("%q: %v", h, !want)
@@ -4272,6 +5341,190 @@ index 0000000..e14cd9e
 +	}
 +	z.Close()
 +	return b.Bytes()
++}
++
++// --- updates and TP-Link's original ---------------------------------------------
++
++// github stands in for the repository and for TP-Link's server.
++type github struct {
++	*httptest.Server
++	files map[string][]byte
++}
++
++func (a *ap) online() *github {
++	g := &github{files: map[string][]byte{}}
++	g.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		b, ok := g.files[r.URL.Path]
++		if !ok {
++			http.NotFound(w, r)
++			return
++		}
++		w.Write(b)
++	}))
++	a.Cleanup(g.Close)
++	src := update.NewSource(g.URL)
++	src.Client = g.Client()
++	a.s.Source = src
++	a.put("/etc/ap-version", "1.1.0\n")
++	return g
++}
++
++func (g *github) release(version string, file []byte) {
++	sum := sha256.Sum256(file)
++	g.files["/dist/eap245/eap245v3-update.bin"] = file
++	g.files["/dist/versions.txt"] = []byte(fmt.Sprintf("# made by release.sh\neap245-v1 9.9.9 2026-12-25 5 %064d x dist/x | no\neap245-v3 %s 2026-12-25 %d %x md5 dist/eap245/eap245v3-update.bin | Quicker <b>\nend\n", 0, version, len(file), sum))
++}
++
++type updates struct {
++	Version, Mode, Error string
++	New                  *update.Release
++	Doing                doing
++}
++
++func (a *ap) updates() (u updates) {
++	a.Helper()
++	json.Unmarshal([]byte(a.want(200, "GET", "/api/update", "")), &u)
++	return u
++}
++
++// done waits for what goes on in the background.
++func (a *ap) done() updates {
++	a.Helper()
++	for i := 0; i < 500; i++ {
++		if u := a.updates(); u.Doing.What == "" || u.Doing.What == "Installing" && a.ran("sysupgrade") {
++			return u
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	a.Fatal("it does not end")
++	return updates{}
++}
++
++func (a *ap) ran(what string) bool {
++	a.mu.Lock()
++	defer a.mu.Unlock()
++	return strings.Contains(strings.Join(a.runs, "\n"), what)
++}
++
++func TestUpdate(t *testing.T) {
++	a := newAP(t)
++	a.want(401, "POST", "/api/update", `{"do":"install"}`)
++	a.want(401, "POST", "/api/original", `{}`)
++	g := a.online()
++	a.in()
++
++	a.want(502, "POST", "/api/update", `{"do":"look"}`) // still private
++	if u := a.updates(); u.New != nil || !strings.Contains(u.Error, "no list of versions") || u.Version != "1.1.0" || u.Mode != "offer" {
++		t.Fatalf("%+v", u)
++	}
++	file := bytes.Repeat([]byte("new build "), 5000)
++	g.release("1.1.0", file)
++	a.want(200, "POST", "/api/update", `{"do":"look"}`)
++	if u := a.updates(); u.New != nil || u.Error != "" || a.s.Newer() != nil {
++		t.Fatalf("the same version is offered: %+v", u)
++	}
++	g.release("1.10.0", file)
++	a.want(200, "POST", "/api/update", `{"do":"look"}`)
++	if u := a.updates(); u.New == nil || u.New.Version != "1.10.0" || u.New.News != "Quicker <b>" {
++		t.Fatalf("%+v", u)
++	}
++
++	// a file that is not the one of the list is not installed
++	g.files["/dist/eap245/eap245v3-update.bin"] = append([]byte("x"), file[1:]...)
++	a.want(200, "POST", "/api/update", `{"do":"install"}`)
++	if u := a.done(); !strings.Contains(u.Doing.Error, "does not match") || a.ran("sysupgrade") {
++		t.Fatalf("%+v %v", u, a.runs)
++	}
++	// nor one that is for something else
++	g.release("1.10.0", file)
++	a.meta = other
++	a.want(200, "POST", "/api/update", `{"do":"install"}`)
++	if u := a.done(); !strings.Contains(u.Doing.Error, "another model") || a.ran("sysupgrade") {
++		t.Fatalf("%+v %v", u, a.runs)
++	}
++	a.meta = valid
++	a.want(200, "POST", "/api/update", `{"do":"install"}`)
++	if u := a.done(); u.Doing.What != "Installing" || !a.ran(`sysupgrade "$@" >/tmp/sysupgrade.log 2>&1 sysupgrade `+a.s.path("/tmp/firmware.bin")) {
++		t.Fatalf("%+v %v", u, a.runs)
++	}
++	if b, _ := os.ReadFile(a.s.path("/tmp/firmware.bin")); !bytes.Equal(b, file) {
++		t.Fatal("another file")
++	}
++	// one at a time, also for the agent, which is another program
++	a.want(409, "POST", "/api/update", `{"do":"install"}`)
++	a.want(409, "POST", "/api/original", `{}`)
++	agent := &Server{Root: a.s.Root, Run: a.s.Run, Start: a.s.Start, Source: a.s.Source}
++	if err := agent.Update(context.Background()); !errors.Is(err, errBusy) {
++		t.Fatal(err)
++	}
++}
++
++func TestUpdateSetting(t *testing.T) {
++	a := newAP(t)
++	a.online()
++	a.in()
++	a.want(400, "POST", "/api/update", `{"do":"mode","mode":"sometimes"}`)
++	a.want(200, "POST", "/api/update", `{"do":"mode","mode":"off"}`)
++	if !a.ran("uci set unifi-openwrt.main.update=off") || !a.ran("uci commit unifi-openwrt") {
++		t.Fatal(a.runs)
++	}
++	a.put("/etc/ap-version", "") // somebody's own build
++	a.want(409, "POST", "/api/update", `{"do":"look"}`)
++}
++
++// original makes a file like TP-Link's (see internal/tplink).
++func original() []byte {
++	pad := func(s string) string { return s + strings.Repeat("\x01", 1<<17) }
++	body, list := "", ""
++	for _, p := range [][2]string{
++		{"partition-table", "\x00\x00\x00\x04partition fs-uboot base 0x40000 size 0x40000\npartition os-image base 0xc0000 size 0x180000\npartition file-system base 0x240000 size 0xc00000\n\x00"},
++		{"support-list", "\x00\x00\x00\x10\x00\x00\x00\x00SupportList:\r\nEAP245(TP-Link|UN|AC1750-D):3.0\r\n"},
++		{"soft-version", "\x00\x00\x00\x10\x00\x00\x00\x00\xff\x05\x03\x02\x20\x25\x06\x27\x00\x00\x00\x01\x00\x00\x00\x01"},
++		{"os-image", pad("\x7fELFkernel")}, {"file-system", pad("hsqsroot")}} {
++		list += fmt.Sprintf("fwup-ptn %s base 0x%05x size 0x%05x\t\r\n", p[0], 0x800+len(body), len(p[1]))
++		body += p[1]
++	}
++	rest := append(make([]byte, 0x1000), list+strings.Repeat("\x00", 0x800-len(list))+body...)
++	sum := md5.Sum(append([]byte("\x7a\x2b\x15\xed\x9b\x98\x59\x6d\xe5\x04\xab\x44\xac\x2a\x9f\x4e"), rest...))
++	return append(append(binary.BigEndian.AppendUint32(nil, uint32(0x14+len(rest))), sum[:]...), rest...)
++}
++
++func TestOriginal(t *testing.T) {
++	a := newAP(t)
++	g := a.online()
++	a.in()
++	bin := original()
++	sum := sha256.Sum256(bin)
++	z := zipped(map[string]string{"EAP245/fw.bin": string(bin)})
++	a.s.Known = map[string]tplink.Original{"tplink,eap245-v3": {Product: "EAP245", Hard: "3", Version: "5.3.2", URL: g.URL + "/o.zip", Size: int64(len(bin)), SHA256: hex.EncodeToString(sum[:])}}
++
++	a.want(200, "POST", "/api/original", `{}`)
++	if u := a.done(); !strings.Contains(u.Doing.Error, "TP-Link's server does not give the file") || !u.Doing.TPLink {
++		t.Fatalf("%+v", u)
++	}
++	g.files["/o.zip"] = z[:len(z)-9]
++	a.want(200, "POST", "/api/original", `{}`)
++	if u := a.done(); !strings.Contains(u.Doing.Error, "damaged") {
++		t.Fatalf("%+v", u)
++	}
++	x := a.s.Known["tplink,eap245-v3"]
++	right := x.SHA256
++	x.SHA256 = strings.Repeat("0", 64)
++	a.s.Known["tplink,eap245-v3"] = x
++	g.files["/o.zip"] = z
++	a.want(200, "POST", "/api/original", `{}`)
++	if u := a.done(); !strings.Contains(u.Doing.Error, "not the known version") || a.ran("sysupgrade") {
++		t.Fatalf("%+v", u)
++	}
++	x.SHA256 = right
++	a.s.Known["tplink,eap245-v3"] = x
++	a.want(200, "POST", "/api/original", `{}`)
++	if u := a.done(); u.Doing.What != "Installing" || !a.ran("sysupgrade -F -n "+a.s.path("/tmp/firmware-tplink.bin")) {
++		t.Fatalf("%+v %v", u, a.runs)
++	}
++	if _, err := os.Stat(a.s.path("/tmp/original.zip")); err == nil {
++		t.Fatal("the zip still takes memory")
++	}
 +}
 diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt
 index 8108696..7490bd6 100644
