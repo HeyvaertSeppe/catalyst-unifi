@@ -4,10 +4,11 @@ An image that turns a TP-Link Omada EAP245 into an access point that UniFi Netwo
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,
 [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) and a few settings; no Ubiquiti software.
 
-> **Status: a first image was started on a v3 and was deaf: no address, no SSH, a blinking light.** The cause is found and solved in the
-> images of 25 December (`eap245v3-install.bin` starts with `6ed3ba47` in `sha256sums.txt`), but these have not been on an access point yet. They fit the flash (10.5 of 14.2 MB on the v3). Tried so far, piece by piece:
-> what a real UniFi Network 10.6 sends for WPA Enterprise and meshing, and that it shows one (pretend) access point meshed to another;
-> that OpenWrt's own programs take the settings; the mesh logic and VLANs over a mesh link in simulations. Radio traffic was not tried.
+> **Status: a first image was deaf on a real v3** (no address, no SSH). The cause is found and solved in these images, but they have not been on
+> an access point yet. The same software ran in a virtual machine with simulated radios, adopted by a real UniFi Network 10.6. That worked: settings,
+> restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA Enterprise with a login server (right password in, wrong one refused), and the
+> rescue mode below up to the last command. Not tried: the EAP245's own radios, lights and switch chip, meshing by radio, and the last command
+> (`sysupgrade`). The images fit the flash (10.6 of 14.9 MB on the v3).
 > Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
@@ -84,7 +85,7 @@ access point: give a computer 192.168.1.100, mask 255.255.255.0, on the same cab
 
 ## Commands
 
-`unifi status`, `unifi log`, `unifi <address>` for another controller.
+`unifi status`, `unifi log`, `unifi <address>` when the controller has another address, and `unifi forget` before another controller adopts it.
 
 ## Back to TP-Link
 
@@ -92,6 +93,16 @@ Download the firmware for exactly your version **before** you install. TP-Link's
 works before the image starts, so also when the image does not. For the v3, over TFTP: a computer with address 192.168.1.100 and
 [Tftpd64](https://pjo2.github.io/tftpd64/), the firmware renamed to `EAP245v3_up.bin`; hold the button while you connect the power, until the transfer
 starts (less than 30 seconds). Do not install a file of TP-Link with `sysupgrade`.
+
+## It starts, but cannot be reached
+
+OpenWrt's rescue mode works also when the settings are wrong. A computer with address 192.168.1.100, mask 255.255.255.0, on the same cable. Power on;
+as soon as the light flashes orange, press the button briefly, several times, until it flashes very fast (not earlier: with the button held at power on,
+TP-Link's recovery starts instead). Then, with the `-update.bin` for your version:
+
+    scp -O eap245v3-update.bin root@192.168.1.1:/tmp/
+    ssh root@192.168.1.1
+    sysupgrade -n /tmp/eap245v3-update.bin
 
 ## Update and build
 

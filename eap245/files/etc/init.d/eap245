@@ -14,7 +14,7 @@ boot() {
 			uci -q get wireless.$r >/dev/null || continue
 			uci -q delete wireless.default_$r
 			uci set wireless.$r.disabled=0
-			uci -q get wireless.$r.country >/dev/null || uci set wireless.$r.country=BE
+			case "$(uci -q get wireless.$r.country)" in ""|00) uci set wireless.$r.country=BE ;; esac
 		done
 		uci commit wireless
 		touch /etc/eap245-radios

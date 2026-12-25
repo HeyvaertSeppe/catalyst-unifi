@@ -1,5 +1,59 @@
+diff --git a/cmd/uow/cipher_test.go b/cmd/uow/cipher_test.go
+new file mode 100644
+index 0000000..8269387
+--- /dev/null
++++ b/cmd/uow/cipher_test.go
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"encoding/binary"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"path/filepath"
++	"testing"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/device"
++	"github.com/antoniocosta/unifi-openwrt/internal/inform"
++)
++
++// A controller that knew this AP before a reset answers 400 to any cipher but
++// the last one it used: the next inform must offer the other one. An adopted
++// AP keeps the cipher it was given.
++func TestRefusedCipher(t *testing.T) {
++	var got []bool
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		b, _ := io.ReadAll(r.Body)
++		gcm := binary.BigEndian.Uint16(b[14:16])&inform.FlagGCM != 0
++		got = append(got, gcm)
++		if gcm {
++			w.WriteHeader(http.StatusNotFound) // pending
++			return
++		}
++		w.WriteHeader(http.StatusBadRequest)
++	}))
++	defer srv.Close()
++	x := &device.Session{S: device.NewState(srv.URL), Dev: inform.Device{Model: "U7PG2", MAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}}}
++	f := filepath.Join(t.TempDir(), "state.json")
++	for i, want := range []bool{false, true, true} {
++		if _, ok := informOnce(x, srv.Client(), f); ok != want {
++			t.Fatalf("inform %d: ok %v, want %v", i, ok, want)
++		}
++	}
++	if len(got) != 3 || got[0] || !got[1] || !got[2] {
++		t.Fatalf("ciphers offered (GCM): %v", got)
++	}
++	x.S.Adopted, x.S.GCM = true, false
++	if informOnce(x, srv.Client(), f); x.S.GCM {
++		t.Fatal("an adopted AP changed its cipher")
++	}
++}
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..4a35096 100644
+index 48a25e6..d88e2ec 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -74,6 +74,7 @@ func main() {
@@ -10,17 +64,34 @@ index 48a25e6..4a35096 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -196,6 +197,9 @@ func main() {
+@@ -196,6 +197,14 @@ func main() {
  	if !found {
  		st = device.NewState(*informURL)
  		st.Version = profile.Version
 +		if *firmware != "" {
 +			st.Version = *firmware
 +		}
++	}
++	if st.Configured(*informURL) {
++		if err := st.Save(statePath); err != nil {
++			log.Fatal(err)
++		}
  	}
  	for h, ip := range st.InformAddr {
  		inform.SetInformAddr(h, ip)
-@@ -977,6 +981,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+@@ -610,6 +619,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
+ 		return device.Outcome{}, false
+ 	default:
+ 		log.Printf("HTTP %d (%d bytes)", resp.StatusCode, len(body))
++		if resp.StatusCode == http.StatusBadRequest && !x.S.Adopted {
++			// The controller still knows this AP from before a reset and refuses
++			// any other cipher than the last one: offer the other one next.
++			x.S.GCM = !x.S.GCM
++		}
+ 		return device.Outcome{}, false
+ 	}
+ 
+@@ -977,6 +991,10 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
  		return
  	}
  	switch a {
@@ -31,7 +102,7 @@ index 48a25e6..4a35096 100644
  	case "scan", "spectrum-scan":
  		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
  		scans.start(ap, true, a == "spectrum-scan")
-@@ -1310,6 +1318,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1310,6 +1328,16 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
  		}
  	}
@@ -48,7 +119,7 @@ index 48a25e6..4a35096 100644
  	radio := ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
  		u := translate.ParseUCI(string(out))
-@@ -1324,7 +1342,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1324,7 +1352,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
  	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
  	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
@@ -57,7 +128,7 @@ index 48a25e6..4a35096 100644
  		log.Printf("MESH FAILED: %v", err)
  		return
  	}
-@@ -1333,7 +1351,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1333,7 +1361,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
  		}
@@ -66,7 +137,7 @@ index 48a25e6..4a35096 100644
  	}
  }
  
-@@ -1498,15 +1516,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1498,15 +1526,27 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  var (
  	ledStarted bool              // the controller has answered once
  	ledShown   *openwrt.LEDState // what the LEDs show now
@@ -96,7 +167,7 @@ index 48a25e6..4a35096 100644
  		s := openwrt.LEDWhite
  		s.Blink = openwrt.Flash
  		return s
-@@ -1540,6 +1570,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1540,6 +1580,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  
@@ -110,11 +181,68 @@ index 48a25e6..4a35096 100644
  // ledIdle: -led-idle; ledRainbow: the running idle effect.
  var (
  	ledIdle    string
+diff --git a/internal/device/configured_test.go b/internal/device/configured_test.go
+new file mode 100644
+index 0000000..43bf058
+--- /dev/null
++++ b/internal/device/configured_test.go
+@@ -0,0 +1,28 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package device
++
++import "testing"
++
++func TestConfigured(t *testing.T) {
++	const old, set, given = "http://192.168.1.1:8080/inform", "http://10.0.0.2:8080/inform", "http://unifi:8080/inform"
++	for _, c := range []struct {
++		name    string
++		s       State
++		url     string
++		want    string
++		changed bool
++	}{
++		{"first start", State{InformURL: old}, old, old, true},
++		{"changed in the settings", State{InformURL: old, ConfigURL: old}, set, set, true},
++		{"state of an earlier version, not adopted", State{InformURL: old}, set, set, true},
++		{"state of an earlier version, adopted", State{InformURL: given, Adopted: true}, old, given, true},
++		{"the controller moved it, settings as before", State{InformURL: given, ConfigURL: old, Adopted: true}, old, given, false},
++		{"adopted, then changed in the settings", State{InformURL: given, ConfigURL: old, Adopted: true, Key: "k"}, set, set, true},
++	} {
++		key := c.s.Key
++		if got := c.s.Configured(c.url); got != c.changed || c.s.InformURL != c.want || c.s.ConfigURL != c.url || c.s.Key != key {
++			t.Errorf("%s: changed %v, %+v", c.name, got, c.s)
++		}
++	}
++}
 diff --git a/internal/device/session.go b/internal/device/session.go
-index 9917543..6b2be26 100644
+index 9917543..c570931 100644
 --- a/internal/device/session.go
 +++ b/internal/device/session.go
-@@ -481,6 +481,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
+@@ -46,6 +46,22 @@ type State struct {
+ 	// InformAddr: the controller's IPv4 per inform host name, learned when
+ 	// the inform URL moved to that name; used while the AP cannot resolve it.
+ 	InformAddr map[string]string `json:"inform_addr,omitempty"`
++	// ConfigURL: the inform URL of the settings (-url) when it was last taken over.
++	ConfigURL string `json:"config_url,omitempty"`
++}
++
++// Configured takes over the inform URL of the settings when it was changed
++// there since the last start; otherwise the one the controller gave stays. The
++// key stays too: it is still right for a controller that only moved.
++func (s *State) Configured(url string) (changed bool) {
++	if s.ConfigURL == url {
++		return false
++	}
++	if s.ConfigURL != "" || !s.Adopted {
++		s.InformURL = url
++	}
++	s.ConfigURL = url
++	return true
+ }
+ 
+ func NewState(informURL string) State {
+@@ -481,6 +497,7 @@ func (x *Session) upgrade(version, url string, now time.Time, o *Outcome) {
  	}
  	x.Boot = now
  	o.Immediate = true
