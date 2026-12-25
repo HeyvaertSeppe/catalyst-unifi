@@ -27,7 +27,14 @@ You need a computer on the same network, and the EAP245 on its power supply or P
 
 1. **Reset it** (hold the button for some 10 seconds), find its address in your router, open `http://<address>`, and set a user name and password.
    Under *System* or *Management*, turn on **SSH**. The firmware of TP-Link must be 2.3.0 or later; update it first if not.
-2. **Allow the image**: `ssh <user>@<address>`, type `cliclientd stopcs` and leave that window open.
+2. **Allow the image**, with the user name from step 1 (not `root`), and leave that window open:
+
+       ssh -o HostKeyAlgorithms=+ssh-rsa <user>@<address>
+       cliclientd stopcs
+
+   TP-Link's firmware has only an old type of key. Without the option, `ssh` says *no matching host key type found. Their offer: ssh-rsa,ssh-dss*.
+   Another message? *no matching key exchange method*: add `-o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1`.
+   *no matching cipher*: add `-o Ciphers=+aes128-cbc,3des-cbc`.
 3. **Install**: on the web page, *System, Firmware Update*, choose the `-install.bin` of your version. Wait five minutes. Do not cut the power.
    Does it say *bad file*? Restart it and repeat step 2, then try at once; keep the short file name.
 4. **Connect it to UniFi**: find its address (it is called `EAP245`, and normally keeps the address it had), then
@@ -35,6 +42,9 @@ You need a computer on the same network, and the EAP245 on its power supply or P
        ssh root@<address>
        passwd                      # it has no password yet: set one now
        unifi 10.1.2.219            # the address of your UniFi controller
+
+   Does `ssh root@<address>` say *Their offer: ssh-rsa,ssh-dss* here? Then TP-Link's firmware is still on it (go back to step 2), or it is the
+   address of another device. The new image does not need the option.
 
    Press **Adopt** in UniFi, *UniFi Devices*. The networks for Wi-Fi come from UniFi from then on.
 

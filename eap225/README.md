@@ -28,13 +28,23 @@ access point [dead](https://forum.openwrt.org/t/eap225-v3-no-dhcp-after-openwrt-
 
 1. **Reset it** (hold the button for some 10 seconds), open `http://<address>`, set a user name and password, and turn on **SSH** under
    *Management*.
-2. **Allow the image**: `ssh <user>@<address>`, type `cliclientd stopcs` and leave that window open.
+2. **Allow the image**, with the user name from step 1 (not `root`), and leave that window open:
+
+       ssh -o HostKeyAlgorithms=+ssh-rsa <user>@<address>
+       cliclientd stopcs
+
+   TP-Link's firmware has only an old type of key. Without the option, `ssh` says *no matching host key type found. Their offer: ssh-rsa,ssh-dss*.
+   Another message? *no matching key exchange method*: add `-o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1`.
+   *no matching cipher*: add `-o Ciphers=+aes128-cbc,3des-cbc`.
 3. **Install**: on the web page, *System, Firmware Update*, choose the file for your version. Wait five minutes. Do not cut the power.
 4. **Connect it to UniFi**: the light is steady orange now. Find its address (it is called `EAP225`), then
 
        ssh root@<address>
        passwd                      # it has no password yet: set one now
        unifi 10.1.2.219            # the address of your UniFi controller
+
+   Does `ssh root@<address>` say *Their offer: ssh-rsa,ssh-dss* here? Then TP-Link's firmware is still on it (go back to step 2), or it is the
+   address of another device. The new image does not need the option.
 
    Press **Adopt** in UniFi, *UniFi Devices*.
 
