@@ -30,7 +30,7 @@ You need a computer on the same network, and the EAP245 on its power supply or P
 2. **Allow the image**: `ssh <user>@<address>`, type `cliclientd stopcs` and leave that window open.
 3. **Install**: on the web page, *System, Firmware Update*, choose the `-install.bin` of your version. Wait five minutes. Do not cut the power.
    Does it say *bad file*? Restart it and repeat step 2, then try at once; keep the short file name.
-4. **Connect it to UniFi**: find its new address (it is called `EAP245`), then
+4. **Connect it to UniFi**: find its address (it is called `EAP245`, and normally keeps the address it had), then
 
        ssh root@<address>
        passwd                      # it has no password yet: set one now
