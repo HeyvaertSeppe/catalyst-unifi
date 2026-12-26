@@ -174,6 +174,8 @@ def handler(a):
                     a.log("new versions: %s", data["mode"])
                 elif data.get("do") not in ("look", "install"):
                     raise ValueError("Unknown request")
+                elif a.cfg["update"] == "off":
+                    raise ValueError(update.OFF[0].upper() + update.OFF[1:])
                 elif not a.updater.start(data["do"]):
                     raise ValueError("It is busy with that already")
             elif self.path in ("/api/sync", "/api/reset", "/api/save", "/api/backup", "/api/reload"):

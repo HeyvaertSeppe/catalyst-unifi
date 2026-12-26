@@ -29,6 +29,7 @@ except ImportError:
 DEVICE = "catalyst-3650"
 REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/"
 MODES = ("offer", "auto", "off")
+OFF = "updates are off, so nothing is looked for or installed"      # whoever asks: the page, UniFi, the clock or ctl.py
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.dirname(HERE)
 ROOTS = os.path.join(HERE, "roots.pem")
@@ -215,9 +216,13 @@ class Updater(object):
     def mode(self):
         return self.a.cfg["update"]
 
-    def offered(self, asked=False):
+    def offered(self):
         """The release to offer, if any."""
-        return self.new if self.new and (asked or self.mode != "off") and newer(self.new["version"], self.version) else None
+        return self.new if self.new and self.mode != "off" and newer(self.new["version"], self.version) else None
+
+    def allowed(self):
+        if self.mode == "off":
+            raise Problem(OFF)
 
     def status(self):
         new = self.offered()
@@ -228,6 +233,7 @@ class Updater(object):
         return self.a.cfg["update_url"] or REPO
 
     def look(self):
+        self.allowed()
         self.next = time.time() + RETRY
         new = parse(get(self.base() + "dist/versions.txt", 65536).decode("utf-8", "replace"))
         if newer(new["version"], self.version) and (self.new or {}).get("version") != new["version"]:
@@ -255,6 +261,7 @@ class Updater(object):
         finally:
             if os.path.exists(path):
                 os.remove(path)
+        self.allowed()          # turned off meanwhile?
         self.tell("Installing")
         set_trial({"from": self.version, "to": new["version"], "starts": 0}, self.home)
         swap(self.home, "agent.new", "agent.old")
@@ -266,6 +273,7 @@ class Updater(object):
 
     def start(self, what):
         """`look` or `install`, unless something goes on already."""
+        self.allowed()
         with self.a.lock:
             if self.thread and self.thread.is_alive():
                 return False

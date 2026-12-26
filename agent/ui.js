@@ -117,11 +117,11 @@ function updates(s) {
   $("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
   if (!u) return;
   const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;
-  $("#uname").textContent = u.new ? "Version " + u.new.version + " is available" : "Updates";
-  $("#uabout").textContent = now + (u.new ? "" : u.mode === "off" ? "" : u.checked ? " That is the newest. Checked " + (ago < 90 ? "just now." : span(ago) + " ago.") : " It has not looked for a newer one yet.");
+  $("#uname").textContent = u.new ? "Version " + u.new.version + " is available" : u.mode === "off" ? "Updates are off" : "Updates";
+  $("#uabout").textContent = now + (u.new ? "" : u.mode === "off" ? " It stays on that version until you turn updates on here, or install another one by hand." : u.checked ? " That is the newest. Checked " + (ago < 90 ? "just now." : span(ago) + " ago.") : " It has not looked for a newer one yet.");
   $("#unews").hidden = !(u.new && u.new.news); $("#unews").textContent = u.new ? u.new.news : "";
   $("#uerr").hidden = !u.error; $("#uerr").textContent = u.error ? "The last attempt failed: " + u.error : "";
-  $("#uinstall").hidden = !u.new; $("#uinstall").disabled = $("#ulook").disabled = busy > 0 || !!u.doing; $("#udoing").textContent = u.doing ? u.doing + "\u2026" : "";
+  $("#uinstall").hidden = !u.new; $("#ulook").hidden = u.mode === "off"; $("#uinstall").disabled = $("#ulook").disabled = busy > 0 || !!u.doing; $("#udoing").textContent = u.doing ? u.doing + "\u2026" : "";
   $("#uhand").hidden = !u.hand; $("#uhand p").textContent = u.hand || "";
   if (!dirty.has("u")) $("#umode").m.value = u.mode;
   if (u.new) { $("#offer b").textContent = "Version " + u.new.version + " is available"; $("#offer p").textContent = u.new.news; }

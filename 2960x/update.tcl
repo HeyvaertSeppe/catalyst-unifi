@@ -59,9 +59,17 @@ proc fetch {path to} {
 }
 proc md5_of {name} { set m ""; regexp {= *([0-9a-fA-F]{32})} [show? "verify /md5 flash:$name"] x m; return [string tolower $m] }
 
+# Updates off: nothing is looked for or installed, whoever asks: the page, UniFi, the clock or the console. The file says it,
+# as the setting may have changed since this program began.
+proc updates_on {} {
+    global FLASH
+    if {[regexp {(^|\n)update=off\s*(\n|$)} [read_file ${FLASH}unifi2960x.set]]} { error "updates are off, so nothing is looked for or installed. To turn them on: unifi update offer" }
+}
+
 # The page and the agent are two programs: one at a time.
 proc alone {what} {
     global UPD
+    updates_on
     load_upd
     set ago [expr {[clock seconds] - $UPD(busy)}]
     if {$ago >= 0 && $ago < 280} { error "it is busy with that already" }
@@ -108,6 +116,7 @@ proc update_install {} {
         set new [read_file ${FLASH}unifi2960x.new]
         if {![string match "*\nset VERSION $UPD(version)\n*" $new] || [string first "proc console" $new] < 0 || ![info complete $new]} { error "the file is not the agent" }
         if {$page} { set html [read_file ${FLASH}home.new]; if {[string first "</html>" $html] < 0} { error "the file is not the page" } }
+        updates_on
         write_file ${FLASH}unifi2960x.old [read_file ${FLASH}unifi2960x.tcl]
         write_file ${FLASH}unifi2960x.try "0 $UPD(version)"
         write_file ${FLASH}unifi2960x.tcl $new

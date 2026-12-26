@@ -67,7 +67,7 @@ Authentication* in the settings of UniFi), next to your own.
 | --- | --- |
 | Overview | adopted or not, address, Wi-Fi networks, channels, clients, cable |
 | Firmware | [new versions](#updates), installing a file by hand (`-update.bin`), and the button [back to TP-Link's firmware](#back-to-tp-links-firmware) |
-| Settings | the controller (found by itself, or an address of your choice), password, restart, back to the first settings |
+| Settings | the controller (found by itself, or an address of your choice), [updates](#updates) on, automatic or off, password, restart, back to the first settings |
 | Log | what it is doing |
 
 It is plain HTTP, like the page of many access points: use it in your own network only. To have none:
@@ -133,7 +133,8 @@ access point: give a computer 192.168.1.100, mask 255.255.255.0, on the same cab
 By themselves. When there is a new version here, the access point's web page says so, and UniFi shows its *Update* button. Press either one: the access point
 downloads the new version from this repository, checks it and installs it. The Wi-Fi is gone for about four minutes; password, adoption and settings stay.
 
-On the page, *Firmware*, you choose: tell me (how it starts), install by itself at night, or never look. UniFi's dialog names a version of Ubiquiti; what is
+On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates: then nothing is looked for or installed, also not when
+UniFi asks. *Firmware* shows the newest version and has the buttons. UniFi's dialog names a version of Ubiquiti; what is
 installed is always the one from here. [How it works, and what it sends](../UPDATES.md).
 
 **By hand**, without internet or from an image that has no *Software updates* on its page: on the web page, *Firmware, Install a file*, choose the new

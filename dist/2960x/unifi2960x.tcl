@@ -379,8 +379,13 @@ proc fetch {path to} {
     if {$bad} { error $e }
 }
 proc md5_of {name} { set m ""; regexp {= *([0-9a-fA-F]{32})} [show? "verify /md5 flash:$name"] x m; return [string tolower $m] }
+proc updates_on {} {
+    global FLASH
+    if {[regexp {(^|\n)update=off\s*(\n|$)} [read_file ${FLASH}unifi2960x.set]]} { error "updates are off, so nothing is looked for or installed. To turn them on: unifi update offer" }
+}
 proc alone {what} {
     global UPD
+    updates_on
     load_upd
     set ago [expr {[clock seconds] - $UPD(busy)}]
     if {$ago >= 0 && $ago < 280} { error "it is busy with that already" }
@@ -424,6 +429,7 @@ proc update_install {} {
         set new [read_file ${FLASH}unifi2960x.new]
         if {![string match "*\nset VERSION $UPD(version)\n*" $new] || [string first "proc console" $new] < 0 || ![info complete $new]} { error "the file is not the agent" }
         if {$page} { set html [read_file ${FLASH}home.new]; if {[string first "</html>" $html] < 0} { error "the file is not the page" } }
+        updates_on
         write_file ${FLASH}unifi2960x.old [read_file ${FLASH}unifi2960x.tcl]
         write_file ${FLASH}unifi2960x.try "0 $UPD(version)"
         write_file ${FLASH}unifi2960x.tcl $new
@@ -449,7 +455,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.4.0
+set VERSION 2.4.1
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -2202,7 +2208,7 @@ proc usage {} {
     say "unifi restart on|off let UniFi restart the switch"
     say "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
     say "unifi update         look for a new version of this agent; unifi update install puts it in place"
-    say "unifi update offer|auto|off   show new versions in UniFi, install them at night, or never look"
+    say "unifi update offer|auto|off   show new versions in UniFi, install them at night, or no updates at all"
     say "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {

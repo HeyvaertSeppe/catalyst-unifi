@@ -1,4 +1,4 @@
-Every package in this image of version 1.0.0: name, version, licence. Where the source is: SOURCES.md
+Every package in this image of version 1.0.1: name, version, licence. Where the source is: SOURCES.md
 
 apk-mbedtls                    3.0.5-r3                                   GPL-2.0-only
 ath10k-board-qca99x0           20261019-r3                                Qualcomm Atheros, see licenses/ath10k-firmware.txt

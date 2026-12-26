@@ -773,6 +773,13 @@ class Agent2960(unittest.TestCase):
         self.release("9.0.0")
         self.load()
         self.assertEqual((self.f.fetched, self.seen()[1]), ([], "99.99.99"))
+        # off is off, whoever asks: UniFi, the page or the console
+        self.c.once = [{"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"}]
+        self.load(8)
+        for what in ("look", "install"):
+            self.assertIn("updates are off", self.web("update", what, "x"))
+        self.assertIn("updates are off", "\n".join(self.f.logged))
+        self.assertEqual((self.f.fetched, self.read("unifi2960x.tcl"), self.read("unifi2960x.try"), self.seen()), ([], self.now, "ok\n", ["99." + self.own, "99.99.99"]))
         self.assertEqual(self.web("update", "auto", "x"), "Done.")
         self.assertIn("update=auto", self.read("unifi2960x.set"))
         self.load(12)

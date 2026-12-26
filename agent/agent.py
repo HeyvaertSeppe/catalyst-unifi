@@ -26,7 +26,7 @@ import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.
@@ -567,8 +567,11 @@ class Agent(object):
             self.restart()
             return 10
         if kind == "upgrade":
-            self.log("update asked for in UniFi: the newest version of the agent, not UniFi's %s", reply.get("version"))
-            self.updater.start("install")
+            try:
+                self.updater.start("install")
+                self.log("update asked for in UniFi: the newest version of the agent, not UniFi's %s", reply.get("version"))
+            except self.updater.Problem as exc:
+                self.log("update asked for in UniFi: %s", exc)
             return 5
         self.log("answer of type %r ignored", kind)
         return 10

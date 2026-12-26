@@ -1,5 +1,7 @@
 # How updates work
 
+*How to use them, automatic, by hand or not at all: see [Updates](README.md#updates) on the front page.*
+
 This repository is all there is: no server, no GitHub Actions, no Releases page. The newest files are in [`dist/`](dist), and
 [`dist/versions.txt`](dist/versions.txt) has one line per device: its version, the size and hashes of the file, and what is new.
 
@@ -10,7 +12,7 @@ This repository is all there is: no server, no GitHub Actions, no Releases page.
 
 | | Where to choose | What happens at an update |
 | --- | --- | --- |
-| Access points | page, *Firmware* | it restarts; Wi-Fi is gone for about four minutes. Password, adoption and settings stay |
+| Access points | page, *Settings* | it restarts; Wi-Fi is gone for about four minutes. Password, adoption and settings stay |
 | Catalyst 3650 | page, *Settings*, or `ctl.py update` | the agent starts again. The network goes on |
 | Catalyst 2960-X | page, *Settings*, or `unifi update` | the same, within about five minutes |
 
@@ -18,7 +20,10 @@ There are three choices, for each device:
 
 - **Tell me here and in UniFi.** How it starts.
 - **Install new versions by itself**, between 3 and 5 at night, by the clock of the device.
-- **Never look.** The device then asks the internet nothing, and UniFi shows no update.
+- **No updates.** The device then asks the internet nothing, and UniFi shows no update. All ways to an update pass the same lock in the device: its page, UniFi's
+  button, UniFi's automatic updates, the night, and the command line. Chosen while a download goes on, that one is not installed either. Only a file that you
+  install by hand gets in, and on an access point the button back to TP-Link's firmware goes on working.
+  (Version 1.0.0, on a 2960-X 2.4.0, still followed a command that UniFi sent without showing its button. From 1.0.1 and 2.4.1 it does not.)
 
 ## Good to know
 
@@ -26,7 +31,7 @@ There are three choices, for each device:
   nothing from Ubiquiti, and installs the version from here.
 - **Versions in UniFi begin with 99**: version 1.0.0 is shown as 99.1.0. No device of Ubiquiti has such a number, so UniFi never thinks that this one is older
   than Ubiquiti's.
-- **UniFi's own automatic updates** (*Settings, Control Plane, Updates*) press the same button. Turn them off if you want to decide.
+- **UniFi's own automatic updates** (*Settings, Control Plane, Updates*) press the same button. Turn them off if you want to decide, or choose *No updates* on the device.
 - **Without internet**, or when the device cannot reach GitHub, everything goes on working. The guide of your device says how to update by hand.
 - **When it goes wrong**: a file that does not match the list is not installed. A switch starts the new agent three times at most; if it never gets as far as reading
   the switch, the version before comes back, and the page says so. An access point has no second place for its image: for that, its guide has the rescue mode.
@@ -35,7 +40,7 @@ There are three choices, for each device:
 - **What is sent**: a plain HTTPS request to `raw.githubusercontent.com`. GitHub sees the internet address of your network, as with any website. No name, number or
   setting of the device goes along.
 - **What it trusts**: the certificate of GitHub, and with that everybody who can write in the repository. The hashes only protect against damaged files. The 2960-X leaves the
-  check of the certificate to IOS; whether old versions of IOS also compare the *name* in it is not known, so on a network that you do not trust, choose *Never look*.
+  check of the certificate to IOS; whether old versions of IOS also compare the *name* in it is not known, so on a network that you do not trust, choose *No updates*.
 
 ## From a copy of your own
 

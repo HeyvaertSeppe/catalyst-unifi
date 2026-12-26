@@ -133,7 +133,7 @@ Good to know:
 | `unifi restart on` | let UniFi restart the switch |
 | `unifi pace fast` / `calm` | how often it reports to UniFi: as often as it can, or with less work for the switch |
 | `unifi update` | is there a new version of the agent? `unifi update install` puts it in place |
-| `unifi update offer` / `auto` / `off` | show new versions in UniFi, install them at night, or never look |
+| `unifi update offer` / `auto` / `off` | show new versions in UniFi, install them at night, or no updates at all |
 | `unifi test` | how long a report takes on this switch |
 
 If your IOS does not pass on the words after `unifi`, it shows this list and asks for them.
@@ -250,7 +250,8 @@ By themselves. When there is a new version of the agent here, the switch's page 
 one: IOS fetches the new version from this repository, the agent checks it, and starts it within some minutes. The network goes on working, and the adoption and settings
 stay. When a new version does not get going on your switch, the old one comes back by itself. IOS itself is never updated.
 
-On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or never look. UniFi's dialog names a version of Ubiquiti;
+On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates: then nothing is looked
+for or installed, also not when UniFi asks. UniFi's dialog names a version of Ubiquiti;
 what is installed is always the agent from here. [How it works, and what it sends](../UPDATES.md).
 
 For this the switch itself has to reach the internet, and its clock must be right (`ntp server pool.ntp.org`). The first time, the agent adds the three certificates that

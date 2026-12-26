@@ -53,7 +53,8 @@ By themselves. When there is a new version here, the switch's page says so, and 
 agent fetches the new version from this repository, checks it and starts it. The network goes on working. When a new version does not
 get going on your switch, the old one comes back by itself.
 
-On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or never look. On the switch itself:
+On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates: then nothing is
+looked for or installed, also not when UniFi asks. On the switch itself:
 
     guestshell run python /flash/unifi3650/agent/ctl.py update              is there a new one?
     guestshell run python /flash/unifi3650/agent/ctl.py update install      put it in place

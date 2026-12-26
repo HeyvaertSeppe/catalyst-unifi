@@ -23,9 +23,55 @@ Open the guide of your device; it takes three or four steps. The files are in [`
 
 ## Updates
 
-When there is a new version here, the web page of your device says so, and UniFi shows its **Update** button. Press either one, and the device fetches the new
-version from this repository and installs it. On the page of each device you can turn that off, or let it install new versions by itself at night.
-See [UPDATES.md](UPDATES.md).
+Every device can update itself from this repository. **You choose how**, for each device, on its own web page under **Settings, Updates**:
+
+| Choice | What it does | Who starts an update |
+| --- | --- | --- |
+| **Tell me here and in UniFi** (how it starts) | looks for a new version a few times a day; shows it on its web page, and as UniFi's **Update** button | you, with one of those two buttons |
+| **Install new versions by itself** | the same, and installs it between 3 and 5 at night | the device |
+| **No updates** | looks for nothing, downloads nothing, installs nothing. UniFi shows no update, and when UniFi asks for one anyway, the device refuses | nobody |
+
+During an update a switch goes on working; an access point restarts, and its Wi-Fi is gone for about four minutes. Settings and adoption stay.
+
+### With the button
+
+- **On the web page:** *Settings* on a switch, *Firmware* on an access point. **Check now** looks at once, **Update** installs.
+- **In UniFi:** *UniFi Devices*, click *Update Available* at the device. UniFi names a version of Ubiquiti there; what is installed is always the one from here.
+
+### Automatic
+
+Choose **Install new versions by itself**. The device uses its own clock, so the time and the time zone must be right.
+
+*Devices also update by themselves with the first choice, if you turned on automatic updates in UniFi:* then UniFi presses the button. To decide yourself, turn that off in UniFi
+(*Settings, Control Plane, Updates*), or choose **No updates**.
+
+### By hand, without internet
+
+This always works, also with **No updates**. Take the new files from [`dist/`](dist):
+
+| Device | What to do |
+| --- | --- |
+| Access point | web page, *Firmware, Install a file*: choose the `-update.bin` for your model |
+| Catalyst 3650 | put `unifi3650.tar` and `install.tcl` on the USB stick, and type `tclsh usbflash0:install.tcl` |
+| Catalyst 2960-X | copy `install.tcl` and `unifi2960x.tcl` to the switch, and type `tclsh flash:install.tcl` |
+
+### With commands
+
+| | Is there a new one? | Install it | Choose |
+| --- | --- | --- | --- |
+| Catalyst 2960-X | `unifi update` | `unifi update install` | `unifi update offer`, `auto` or `off` |
+| Catalyst 3650, after `guestshell run python /flash/unifi3650/agent/` | `ctl.py update` | `ctl.py update install` | `ctl.py update offer`, `auto` or `off` |
+| Access point, by SSH | on the web page | on the web page | `uci set unifi-openwrt.main.update=off; uci commit unifi-openwrt` (or `offer`, `auto`) |
+
+### It does not work?
+
+- **No update is shown:** your device has the newest version ([the list](dist/versions.txt)), or updates are off. *Check now* on its page tells you which.
+- **It cannot reach GitHub:** the device itself needs the internet and the right time. On a 2960-X, `unifi update` shows what IOS says about it. Update by hand meanwhile.
+- **The file "does not match the list of versions yet":** there was a new version minutes ago. Try again a little later.
+- **The first time:** a device with an older version than 1.0.0 (2960-X: 2.4.0) cannot update itself yet. Install the newest one by hand, once.
+- **The new version does not work:** a switch puts the one before back by itself. For an access point, see the rescue mode in [its guide](eap245/README.md).
+
+[UPDATES.md](UPDATES.md) has the rest: how it works inside, what is sent, taking updates from a copy of your own, and how to make a new version.
 
 ## Good to know
 

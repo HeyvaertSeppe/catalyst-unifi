@@ -800,6 +800,29 @@ class Updates(unittest.TestCase):
         u.next = 0
         u.tick()
         self.assertEqual(self.asked, [])
+        # off is off, whoever asks: UniFi, the page or ctl.py
+        self.a.handle({"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"})
+        self.assertIn("updates are off", self.a.log_lines[-1][1])
+        for what in (u.look, u.install):
+            self.assertRaises(update.Problem, what)
+        self.assertRaises(update.Problem, u.start, "install")
+        self.a.save()
+        for words in ([], ["install"]):
+            p = subprocess.Popen([sys.executable, os.path.join(self.home, "agent", "ctl.py"), "update"] + words, env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertIn("Updates are off", p.communicate()[1].decode())
+        self.assertEqual((self.asked, self.version(), u.status()["new"], u.error), ([], agent.VERSION, None, ""))
+        # and turned off while it downloads
+        self.a.cfg["update"], allowed, asked = "offer", u.allowed, []
+
+        def later():
+            asked.append(1)
+            if len(asked) == 3:       # start, look, and before it is put in place
+                self.a.cfg["update"] = "off"
+            allowed()
+        u.allowed = later
+        self.install()
+        u.allowed = allowed
+        self.assertEqual((len(asked), self.version(), update.trial(self.home), u.offered()), (3, agent.VERSION, None, None))
         # by itself: only at night
         self.a.cfg["update"], shown = "auto", ["*14:03:04.5 CET Fri Dec 25 2026"]
         self.a.ios.show, u.next, started = lambda c: shown[0], time.time() + 999, []

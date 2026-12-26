@@ -1,10 +1,10 @@
 # The newest version for every device. The devices read this file themselves; ./release.sh writes it.
 # device version date size sha256 md5 file | what is new
-eap245-v3 1.0.0 2026-12-25 10682641 62d1df93784627f5ba2f940a8c41527071ab658e07c9e83d15fd943e999c6359 721607041a6f40b33e9b207d53870b79 dist/eap245/eap245v3-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
-eap245-v1 1.0.0 2026-12-25 10420497 f85e128dbf4d5bcd6537b1b14947f37ffbf805cf5270936598250163e026101a 7a5de8c2919dc8ab6565a65782d19d77 dist/eap245/eap245v1-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
-eap225-v4 1.0.0 2026-12-25 10682641 d9511334080320c88524dfed33481641f74424276104befcef76d2ca4217fcd6 e86416ae55b749be021c7e682b24055a dist/eap225/eap225v4-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
-eap225-v3 1.0.0 2026-12-25 10682641 4e7906ea2d04b36189aad17825cc84de2a9d2606a94bb08c6d8d151131ed03b6 591fc4c87978ef50e4be3747993b4175 dist/eap225/eap225v3-update.bin | First numbered version: finds its own updates, and one button puts TP-Link's firmware back
-catalyst-3650 1.0.0 2026-12-25 276480 33170fa6b50f27c5043487139394731ccc331273ab92687014b7e4003d1f4f20 1315fea4a8a32dc0702934dd8b75d8cf dist/unifi3650.tar | First numbered version: finds its own updates
-catalyst-2960x 2.4.0 2026-12-25 147060 d581cd97d40127ccc0cdb09211d3213ccaacbbe73da900275df0fffc1466c8ea 4fc920ffb01699aacd18fed064d76854 dist/2960x/unifi2960x.tcl | Finds its own updates
-catalyst-2960x-page 2.4.0 2026-12-25 47315 e0cd11baf8599791451200f29dcd55d29c424cd11eb35f831425109090334682 fa543bab2de4e808aab067ac86e600d3 dist/2960x/home.html | Finds its own updates
+eap245-v3 1.0.1 2026-12-26 10682641 dad3dde38b03f36fe78b34704cf4234ec4caac6009fb129a3ac143094819bc87 30cecb41fc490cfc4511bc0245a2cd6d dist/eap245/eap245v3-update.bin | Updates can be turned off completely, in Settings; then UniFi cannot start one either
+eap245-v1 1.0.1 2026-12-26 10420497 55cee2a4ef687cc1b812170f4a1266fd4c6a8e1b11a3b7498eab46cdd1fde28d 7d9c1de89141b71baf0ee64e1617a46f dist/eap245/eap245v1-update.bin | Updates can be turned off completely, in Settings; then UniFi cannot start one either
+eap225-v4 1.0.1 2026-12-26 10682641 2a87c79bb4335d3f7a5b15d1f4106a51d053e0320cca3b319dac027737ca4e2c d8a00f54411341897801237c352e1177 dist/eap225/eap225v4-update.bin | Updates can be turned off completely, in Settings; then UniFi cannot start one either
+eap225-v3 1.0.1 2026-12-26 10682641 530916260a2d08403947d8f96aee9668c031ee2aa3a95c0966d891d3b176aa7b b66c522f4e40a1f371566282e66ca326 dist/eap225/eap225v3-update.bin | Updates can be turned off completely, in Settings; then UniFi cannot start one either
+catalyst-3650 1.0.1 2026-12-26 276480 092d026285a641b52265afb1121399a68b87c49fdf3172a86bfedc4d2508aa1d df3a97b62d0fd3e7bbec1ea57bcfae74 dist/unifi3650.tar | Updates can be turned off completely; then UniFi cannot start one either
+catalyst-2960x 2.4.1 2026-12-26 147326 7eed57fbbe559bbf6f11d657fd16a0cf403cc030234c162795ff1aa1207ce8a3 13195b65ea87640c360b5ab466ac541f dist/2960x/unifi2960x.tcl | Updates can be turned off completely; then UniFi cannot start one either
+catalyst-2960x-page 2.4.1 2026-12-26 47619 28aa21cb9d3ae581543de970a05847abd41590627567c16ccf86fd3492d23865 a2e4020da42dd7d01fd8ecb7e2630e13 dist/2960x/home.html | Updates can be turned off completely; then UniFi cannot start one either
 end

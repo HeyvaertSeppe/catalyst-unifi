@@ -321,10 +321,10 @@ index 48a25e6..df5d0c0 100644
  	ledIdle    string
 diff --git a/cmd/uow/release.go b/cmd/uow/release.go
 new file mode 100644
-index 0000000..55dbde5
+index 0000000..7f2cc9f
 --- /dev/null
 +++ b/cmd/uow/release.go
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,31 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package main
@@ -333,7 +333,6 @@ index 0000000..55dbde5
 +	"sync"
 +	"time"
 +
-+	"github.com/antoniocosta/unifi-openwrt/internal/update"
 +	"github.com/antoniocosta/unifi-openwrt/internal/webui"
 +)
 +
@@ -352,7 +351,7 @@ index 0000000..55dbde5
 +		defer mu.Unlock()
 +		if time.Since(at) > 10*time.Second {
 +			at = time.Now()
-+			newer = s.Newer() != nil && s.Mode() != update.Off
++			newer = s.Newer() != nil
 +		}
 +		return version, newer
 +	}
@@ -2724,7 +2723,7 @@ index 793674f..899fec4 100644
  				continue
 diff --git a/internal/update/update.go b/internal/update/update.go
 new file mode 100644
-index 0000000..8c7491e
+index 0000000..a8842f0
 --- /dev/null
 +++ b/internal/update/update.go
 @@ -0,0 +1,307 @@
@@ -2773,7 +2772,7 @@ index 0000000..8c7491e
 +const (
 +	Offer Mode = "offer" // look, and offer them here and in UniFi
 +	Auto  Mode = "auto"  // look, and install them at night
-+	Off   Mode = "off"   // never look
++	Off   Mode = "off"   // no updates: nothing is looked for or installed, whoever asks
 +)
 +
 +// ParseMode reads the setting; anything unknown means Offer, as it comes.
@@ -3388,10 +3387,10 @@ index 0000000..3cdcae3
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..9ca1b22
+index 0000000..28f6bba
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,457 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -3497,7 +3496,6 @@ index 0000000..9ca1b22
 +.narrow{max-width:360px}
 +.offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
 +.offer button{flex:none}
-+.modes{margin-top:18px;border-top:1px solid var(--line);padding-top:4px}
 +details{margin-top:16px}
 +summary{cursor:pointer;color:var(--blue);font-weight:600}
 +details p{margin-top:8px;max-width:64ch}
@@ -3578,13 +3576,7 @@ index 0000000..9ca1b22
 +     <p id="unews" hidden></p>
 +     <div id="udo" hidden><div class="bar"><i></i></div><p class="soft" style="margin-top:8px" id="udotext" aria-live="polite"></p></div>
 +     <p class="note bad" id="uerr" role="alert" hidden></p>
-+     <div class="row" id="ubuttons"><button id="uinstall" hidden>Update</button><button class="quiet" id="ulook">Check now</button></div>
-+     <form id="umode" class="modes">
-+      <label class="check"><input type="radio" name="m" value="offer"><span>Tell me here and in UniFi<br><span class="soft">UniFi then shows its Update button for this access point.</span></span></label>
-+      <label class="check"><input type="radio" name="m" value="auto"><span>Install new versions by itself<br><span class="soft">Between 3 and 5 at night. The Wi-Fi is gone for about 4 minutes.</span></span></label>
-+      <label class="check"><input type="radio" name="m" value="off"><span>Never look for new versions</span></label>
-+      <p class="err" role="alert"></p>
-+     </form>
++     <div class="row" id="ubuttons"><button id="uinstall" hidden>Update</button><button class="quiet" id="ulook">Check now</button><button class="quiet" id="uset">Update settings</button></div>
 +    </div>
 +    <div class="card">
 +     <h2>Install a file</h2>
@@ -3619,6 +3611,15 @@ index 0000000..9ca1b22
 +      <input type="text" id="caddr" inputmode="decimal" placeholder="192.168.1.10" aria-label="Address of the controller" autocomplete="off">
 +      <p class="err" role="alert"></p>
 +      <div class="row"><button>Save</button></div>
++     </form>
++    </div>
++    <div class="card" id="ucard" hidden>
++     <h2>Updates</h2>
++     <form id="umode">
++      <label class="check"><input type="radio" name="m" value="offer"><span>Tell me here and in UniFi<br><span class="soft">UniFi then shows its Update button for this access point. It is installed when that is pressed, here or in UniFi.</span></span></label>
++      <label class="check"><input type="radio" name="m" value="auto"><span>Install new versions by itself<br><span class="soft">Between 3 and 5 at night. The Wi-Fi is gone for about 4 minutes.</span></span></label>
++      <label class="check"><input type="radio" name="m" value="off"><span>No updates<br><span class="soft">Nothing is looked for or installed, also not when UniFi asks for it.</span></span></label>
++      <p class="err" role="alert"></p>
 +     </form>
 +    </div>
 +    <div class="card">
@@ -3756,24 +3757,25 @@ index 0000000..9ca1b22
 +async function updates(u){
 + try{u=u||await api('update')}catch(e){return}
 + const n=u.new,d=u.doing,known=!!u.version
-+ $('#updates').hidden=!known
++ $('#updates').hidden=$('#ucard').hidden=!known
 + $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
-+ $('#uname').textContent=n?'Version '+n.version+' is available':'Software updates'
++ $('#uname').textContent=n?'Version '+n.version+' is available':u.mode=='off'?'Updates are off':'Software updates'
 + $('#uabout').textContent=n?'This is version '+u.version+'. The settings and the adoption stay. It takes about 4 minutes, without Wi-Fi.':
-+  'This is version '+u.version+'. '+(u.mode=='off'&&!u.checked.startsWith('2')?'It does not look for newer ones.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
++  'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
 + $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
 + if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
 + for(const [box,text,err,mine] of [['#udo','#udotext','#uerr',!d.tplink],['#sdo','#sdotext','#serr',d.tplink]]){
 +  $(box).hidden=!(mine&&d.what);$(box+' i').style.width=d.percent+'%';$(text).textContent=(d.what||'')+(d.what=='Downloading'?' '+d.percent+'%':'')
 +  $(err).hidden=!(mine&&d.error);$(err).textContent=d.error||''
 + }
-+ $('#uinstall').hidden=!n;$('#uinstall').textContent=n?'Update to '+n.version:'Update'
++ $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
 + $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
 + clearTimeout(fast)
 + if(d.what=='Installing')return installing(d.tplink)
 + if(d.what)fast=setTimeout(updates,1200)
 +}
 +$('#oshow').onclick=()=>show('firmware')
++$('#uset').onclick=()=>show('settings')
 +const uact=(id,f)=>$(id).onclick=async()=>{const b=$(id);b.disabled=true;$('#uerr').hidden=true;try{updates(await f())}catch(e){b.disabled=false;$('#uerr').textContent=e.message;$('#uerr').hidden=false}}
 +uact('#ulook',()=>api('update',{do:'look'}))
 +uact('#uinstall',()=>api('update',{do:'install'}))
@@ -3848,10 +3850,10 @@ index 0000000..9ca1b22
 +</html>
 diff --git a/internal/webui/update.go b/internal/webui/update.go
 new file mode 100644
-index 0000000..8fe4290
+index 0000000..1a2950e
 --- /dev/null
 +++ b/internal/webui/update.go
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,374 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -3935,8 +3937,12 @@ index 0000000..8fe4290
 +// Mode is the setting.
 +func (s *Server) Mode() update.Mode { return update.ParseMode(s.uci("unifi-openwrt.main.update")) }
 +
-+// Newer gives the release that is newer than this build, as far as known.
++// Newer gives the release that is newer than this build, as far as known;
++// none when updates are off.
 +func (s *Server) Newer() *update.Release {
++	if s.Mode() == update.Off {
++		return nil
++	}
 +	if st := update.Load(s.path(stateFile)); st.New != nil && update.Newer(st.New.Version, s.Version()) {
 +		return st.New
 +	}
@@ -3945,6 +3951,9 @@ index 0000000..8fe4290
 +
 +// Look reads the list of versions in the repository.
 +func (s *Server) Look(ctx context.Context) error {
++	if s.Mode() == update.Off {
++		return errOff
++	}
 +	st := update.Load(s.path(stateFile))
 +	_, device, _ := strings.Cut(s.board(), ",")
 +	r, err := s.source().Newest(ctx, device)
@@ -3967,9 +3976,11 @@ index 0000000..8fe4290
 +var (
 +	errBusy = errors.New("another file is being uploaded or installed")
 +	errNone = errors.New("this is the newest version")
++	errOff  = errors.New("updates are off, so nothing is looked for or installed")
 +)
 +
-+// Update installs the newest release, with the settings kept.
++// Update installs the newest release, with the settings kept. The page, UniFi
++// and the clock all come here, so with updates off none of them installs any.
 +func (s *Server) Update(ctx context.Context) (err error) {
 +	if !s.take() {
 +		return errBusy
@@ -3981,6 +3992,9 @@ index 0000000..8fe4290
 +		return err
 +	}
 +	r := s.Newer()
++	if s.Mode() == update.Off { // turned off meanwhile; asked again below, as the download takes long
++		return errOff
++	}
 +	if r == nil {
 +		return errNone
 +	}
@@ -3997,6 +4011,10 @@ index 0000000..8fe4290
 +	if why := s.inspectBuild(&upload{}, file); why != "" {
 +		os.Remove(file)
 +		return errors.New(why)
++	}
++	if s.Mode() == update.Off {
++		os.Remove(file)
++		return errOff
 +	}
 +	s.tell(doing{What: "Installing", Percent: 100})
 +	return s.flash(file)
@@ -4083,7 +4101,7 @@ index 0000000..8fe4290
 +// ended keeps why it did not work; when it did, the installation goes on.
 +func (s *Server) ended(err error, tp bool) {
 +	switch {
-+	case errors.Is(err, errNone):
++	case errors.Is(err, errNone), errors.Is(err, errOff):
 +		s.tell(doing{TPLink: tp})
 +	case err != nil:
 +		log.Printf("FIRMWARE: %v", err)
@@ -4156,6 +4174,10 @@ index 0000000..8fe4290
 +	}
 +	if s.Version() == "" {
 +		fail(w, http.StatusConflict, "This build is not one of the repository, so it does not know what is newer.")
++		return
++	}
++	if in.Do != "mode" && s.Mode() == update.Off {
++		fail(w, http.StatusConflict, sentence(errOff))
 +		return
 +	}
 +	switch in.Do {
@@ -5028,10 +5050,10 @@ index 0000000..78819df
 +}
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
 new file mode 100644
-index 0000000..913cbf6
+index 0000000..88f4513
 --- /dev/null
 +++ b/internal/webui/webui_test.go
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,539 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -5065,6 +5087,7 @@ index 0000000..913cbf6
 +)
 +
 +type ap struct {
++	mode string // the setting unifi-openwrt.main.update
 +	*testing.T
 +	s    *Server
 +	srv  *httptest.Server
@@ -5098,6 +5121,14 @@ index 0000000..913cbf6
 +			switch {
 +			case strings.Contains(line, "validate_firmware_image"):
 +				return []byte(a.meta), nil
++			case strings.HasPrefix(line, "uci set unifi-openwrt.main.update="):
++				a.mu.Lock()
++				a.mode = line[len("uci set unifi-openwrt.main.update="):]
++				a.mu.Unlock()
++			case strings.HasPrefix(line, "uci ") && strings.HasSuffix(line, "get unifi-openwrt.main.update"):
++				a.mu.Lock()
++				defer a.mu.Unlock()
++				return []byte(a.mode + "\n"), nil
 +			case strings.HasPrefix(line, "fwtool -q -i -"):
 +				return []byte(`{ "version": { "dist": "OpenWrt", "version": "25.12.7" } }`), nil
 +			case strings.HasPrefix(line, "fwtool") && a.meta == invalid:
@@ -5349,11 +5380,18 @@ index 0000000..913cbf6
 +type github struct {
 +	*httptest.Server
 +	files map[string][]byte
++	asked int
++	then  func() // once, before an answer
 +}
 +
 +func (a *ap) online() *github {
 +	g := &github{files: map[string][]byte{}}
 +	g.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		g.asked++
++		if f := g.then; f != nil {
++			g.then = nil
++			f()
++		}
 +		b, ok := g.files[r.URL.Path]
 +		if !ok {
 +			http.NotFound(w, r)
@@ -5461,12 +5499,41 @@ index 0000000..913cbf6
 +
 +func TestUpdateSetting(t *testing.T) {
 +	a := newAP(t)
-+	a.online()
++	g := a.online()
 +	a.in()
++	a.meta = valid
++	g.release("1.10.0", bytes.Repeat([]byte("new build "), 5000))
++	a.want(200, "POST", "/api/update", `{"do":"look"}`)
++	if a.s.Newer() == nil {
++		t.Fatal("not offered")
++	}
++	asked := g.asked
 +	a.want(400, "POST", "/api/update", `{"do":"mode","mode":"sometimes"}`)
 +	a.want(200, "POST", "/api/update", `{"do":"mode","mode":"off"}`)
 +	if !a.ran("uci set unifi-openwrt.main.update=off") || !a.ran("uci commit unifi-openwrt") {
 +		t.Fatal(a.runs)
++	}
++	// off is off, whoever asks: the page, UniFi or the clock (all of them end in Look and Update)
++	a.want(409, "POST", "/api/update", `{"do":"look"}`)
++	a.want(409, "POST", "/api/update", `{"do":"install"}`)
++	if a.s.Newer() != nil || !errors.Is(a.s.Look(context.Background()), errOff) || !errors.Is(a.s.Update(context.Background()), errOff) {
++		t.Fatal("it looks")
++	}
++	if u := a.updates(); u.New != nil || u.Doing.Error != "" || g.asked != asked || a.ran("sysupgrade") {
++		t.Fatalf("%+v, asked %d times, %v", u, g.asked-asked, a.runs)
++	}
++	a.want(200, "POST", "/api/update", `{"do":"mode","mode":"offer"}`)
++	if u := a.updates(); u.New == nil {
++		t.Fatal("not offered again")
++	}
++	// turned off while it looks, or while it downloads
++	off := func() { a.want(200, "POST", "/api/update", `{"do":"mode","mode":"off"}`) }
++	for _, then := range []func(){off, func() { g.then = off }} {
++		a.want(200, "POST", "/api/update", `{"do":"mode","mode":"offer"}`)
++		g.then = then
++		if err := a.s.Update(context.Background()); !errors.Is(err, errOff) || a.ran("sysupgrade") {
++			t.Fatal(err, a.runs)
++		}
 +	}
 +	a.put("/etc/ap-version", "") // somebody's own build
 +	a.want(409, "POST", "/api/update", `{"do":"look"}`)

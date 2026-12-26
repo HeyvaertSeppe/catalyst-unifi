@@ -13,7 +13,7 @@
     apply on|off               let UniFi configure the switch, or stop that; read the plan first
     update                     look for a new version of this agent
     update install             and put it in place
-    update offer|auto|off      show new versions in UniFi, install them at night, or never look
+    update offer|auto|off      show new versions in UniFi, install them at night, or no updates at all
     stop                       end the agent
 The agent is ended by every change; the EEM applet starts it again, with the change, within two minutes.
 """
@@ -138,8 +138,8 @@ def renew(install):
     try:
         (u.install if install else u.look)()
     except u.Problem as exc:
-        sys.exit("That did not work: %s" % exc)
-    if not u.offered(True):
+        sys.exit("Updates are off. To turn them on: ctl.py update offer" if u.mode == "off" else "That did not work: %s" % exc)
+    if not u.offered():
         print("This is the newest version")
     elif install:
         stop()
