@@ -17,6 +17,7 @@ for rc in "$out"/*.rc; do
   if [ "$(cat "$rc")" = 0 ]; then echo "ok   $(basename "$f") $(grep '^Ran' "$f")"; else bad=1; echo "FAIL $(basename "$f")"; cat "$f"; fi
 done
 if python3 -B tests/models.py | cmp -s - MODELS.md; then echo "ok   MODELS.md"; else bad=1; echo "FAIL MODELS.md is old: python3 tests/models.py > MODELS.md"; fi
+if out2=$(python3 -B tests/links.py); then echo "ok   $out2"; else bad=1; echo "FAIL links: $out2"; fi
 if command -v node > /dev/null; then
   if node tests/fronts.js | cmp -s - docs/fronts.svg; then echo "ok   docs/fronts.svg"; else bad=1; echo "FAIL docs/fronts.svg is old: node tests/fronts.js > docs/fronts.svg"; fi
 fi

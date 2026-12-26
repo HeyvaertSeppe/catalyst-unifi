@@ -13,12 +13,12 @@ same family of processor, Wi-Fi 5, two radios. Everything runs on the access poi
 
 ## Which one do you have?
 
-Look at the label on the back.
+Look at the label on the back, and press the name of the file to download it.
 
 | | |
 | --- | --- |
-| **v3** | `eap245v3-install.bin` (tested) |
-| **v1** | `eap245v1-install.bin` (not tested) |
+| **v3** | [`eap245v3-install.bin`][eap245v3-install.bin] (tested) |
+| **v1** | [`eap245v1-install.bin`][eap245v1-install.bin] (not tested) |
 | **v4**, or anything else | **do not install**: other hardware, OpenWrt does not support it |
 
 ## Install
@@ -35,7 +35,7 @@ You need a computer on the same network, and the EAP245 on its power supply or P
    TP-Link's firmware has only an old type of key. Without the option, `ssh` says *no matching host key type found. Their offer: ssh-rsa,ssh-dss*.
    Another message? *no matching key exchange method*: add `-o KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1`.
    *no matching cipher*: add `-o Ciphers=+aes128-cbc,3des-cbc`.
-3. **Install**: on the web page, *System, Firmware Update*, choose the `-install.bin` of your version. Wait five minutes. Do not cut the power.
+3. **Install**: on the web page, *System, Firmware Update*, choose the file for your version: [v3][eap245v3-install.bin] or [v1][eap245v1-install.bin]. Wait five minutes. Do not cut the power.
    Does it say *bad file*? Restart it and repeat step 2, then try at once; keep the short file name.
 4. **Adopt it.** Within some two minutes the light is steady orange, and the access point is in UniFi under *UniFi Devices*: press **Adopt**.
    It has found your controller by itself. The Wi-Fi networks come from UniFi from then on.
@@ -65,7 +65,7 @@ Authentication* in the settings of UniFi), next to your own.
 | | |
 | --- | --- |
 | Overview | adopted or not, address, Wi-Fi networks, channels, clients, cable |
-| Firmware | [new versions](#updates), installing a file by hand (`-update.bin`), and the button [back to TP-Link's firmware](#back-to-tp-links-firmware) |
+| Firmware | [new versions](#updates), [installing a file by hand](#update-by-hand), and the button [back to TP-Link's firmware](#back-to-tp-links-firmware) |
 | Settings | the controller (found by itself, or an address of your choice), [updates](#updates) on, automatic or off, password, restart, back to the first settings |
 | Log | what it is doing |
 
@@ -136,8 +136,23 @@ On the page, *Settings*, you choose: tell me (how it starts), install by itself 
 UniFi asks. *Firmware* shows the newest version and has the buttons. UniFi's dialog names a version of Ubiquiti; what is
 installed is always the one from here. [How it works, and what it sends](../UPDATES.md).
 
-**By hand**, without internet or from an image that has no *Software updates* on its page: on the web page, *Firmware, Install a file*, choose the new
-`-update.bin` for your version. It stays adopted. From an image without a web page, by SSH:
+### Update by hand
+
+For an access point without internet, with *No updates*, or with an image from before *Software updates*:
+
+1. Download the file for your version, by pressing its name. It is always the newest.
+
+   | | |
+   | --- | --- |
+   | EAP245 **v3** | [`eap245v3-update.bin`][eap245v3-update.bin] |
+   | EAP245 **v1** | [`eap245v1-update.bin`][eap245v1-update.bin] |
+   | EAP225 | [in its own guide](../eap225/README.md#update-by-hand) |
+
+2. Open `http://<address of the access point>`, sign in, and go to *Firmware*, *Install a file*. Choose the file that you downloaded.
+3. The page says what it is, and refuses a file for another model or a damaged one. Leave *Keep the settings and stay adopted in UniFi* on, and press **Update**.
+4. Wait four minutes and do not cut the power. The adoption, the password and the settings stay. *Firmware* then shows the new version.
+
+Can the page not do it, because the image is so old that it has none? By SSH:
 
     scp -O eap245v3-update.bin root@<address>:/tmp/
     ssh root@<address>
@@ -182,7 +197,7 @@ the rescue mode below, and then the web page.
 
 OpenWrt's rescue mode works also when the settings are wrong. A computer with address 192.168.1.100, mask 255.255.255.0, on the same cable. Power on;
 as soon as the light flashes orange, press the button briefly, several times, until it flashes very fast (not earlier: with the button held at power on,
-TP-Link's recovery starts instead). Then, with the `-update.bin` for your version:
+TP-Link's recovery starts instead). Then, with the file for your version ([v3][eap245v3-update.bin], [v1][eap245v1-update.bin]):
 
     ssh-keygen -R 192.168.1.1
     scp -O eap245v3-update.bin root@192.168.1.1:/tmp/
@@ -193,3 +208,8 @@ TP-Link's recovery starts instead). Then, with the `-update.bin` for your versio
 
 `./build.sh` makes the images, and `../release.sh` a new version for everybody ([how](../UPDATES.md#making-a-new-version)). The program on the access point is unifi-openwrt with
 [`unifi-openwrt.patch`](unifi-openwrt.patch); in a copy with that patch, `go test ./...` runs its tests. What is in the images, and its source: [SOURCES.md](../SOURCES.md).
+
+[eap245v3-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v3-install.bin
+[eap245v3-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v3-update.bin
+[eap245v1-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v1-install.bin
+[eap245v1-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v1-update.bin

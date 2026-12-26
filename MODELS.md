@@ -2,7 +2,7 @@
 
 *Made by `tests/models.py`, the table that the tests use too. The guides: [2960](2960x/README.md), [3650](3650/README.md).*
 
-`install.tcl` reads the model from `show version`, says what it found, and installs the version for it: `unifi2960x.tcl` on every 2960, `unifi3650.tar` on a 3650.
+`install.tcl` reads the model from `show version`, says what it found, and installs the version for it. Download it, with all it needs, for a 2960 as [`catalyst-2960.zip`](https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-2960.zip), for a 3650 as [`catalyst-3650.zip`](https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-3650.zip).
 How many ports there are, which have PoE and which are slots, the agent then asks IOS itself, so a model that is missing here will mostly do as well.
 
 > **What was tested.** On a **real** switch: only the **WS-C2960X-48LPS-L**. **All others were not tested on real hardware**: each of these 126 models was tried as a

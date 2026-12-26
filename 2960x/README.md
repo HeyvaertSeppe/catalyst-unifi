@@ -28,8 +28,8 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
 
 ## Install
 
-1. **Copy two files** from [`dist/2960x/`](../dist/2960x), `install.tcl` and `unifi2960x.tcl`, to the flash of the switch. (On GitHub, use
-   *Download raw file*; the page itself is not the file.) They are the same two for every 2960. Does the switch reach the internet, and is its IOS 15.2 or later? Then `install.tcl` alone
+1. **Download [`catalyst-2960.zip`][catalyst-2960.zip]** and unpack it. Copy two files from it, `install.tcl` and `unifi2960x.tcl`, to the flash of the switch.
+   They are the same two for every 2960. Does the switch reach the internet, and is its IOS 15.2 or later? Then `install.tcl` alone
    will do: it fetches the other one itself. Choose one way:
 
    - **SCP**, if you sign in to the switch by SSH with a user of privilege 15. On the switch: `configure terminal`, `ip scp server enable`, `end`.
@@ -64,7 +64,8 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
 4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
    - Open UniFi Network in the browser of a computer, at its own address (`https://192.168...`, not `unifi.ui.com`).
    - Press **F12** and choose **Console**.
-   - Copy everything in [`unifi-import.js`](../dist/2960x/unifi-import.js), paste it there and press Enter. (Chrome may want you to type
+   - Copy everything in `unifi-import.js`, paste it there and press Enter. It is in [the zip of step 1][catalyst-2960.zip]; open it with Notepad, or
+     [here in the browser][import] (Ctrl+A, Ctrl+C). (Chrome may want you to type
      `allow pasting` first.) It shows what it will make in UniFi; press OK.
 
    Some minutes later it says *done*. From then on you manage the switch in UniFi. When all is well: `write memory`
@@ -286,7 +287,21 @@ For this the switch itself has to reach the internet, and its clock must be righ
 GitHub is signed with to the configuration (`crypto pki trustpoint unifi-...`), and GitHub's published addresses (`ip host raw.githubusercontent.com ...`) if the
 switch has no name server. During a download it sets `file prompt quiet`, and puts it back.
 
-**By hand**: copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. What you chose and the adoption stay. **From version 2.3 or older** you do that once, and with an IOS before 15.2 always.
+### Update by hand
+
+For a switch without internet, with *No updates*, with version 2.3 or older (once), or with an IOS before 15.2 (always). It is the same for every 2960:
+
+1. Download [`catalyst-2960.zip`][catalyst-2960.zip]. It is always the newest version, and has the files for all models.
+2. Unpack it, and copy `install.tcl` and `unifi2960x.tcl` to the flash, over the old ones: by [SCP, TFTP or USB stick](#install), as in step 1 of the installation.
+   IOS asks *Do you want to over write?*: press Enter.
+3. On the console or by SSH, in enable mode:
+
+       tclsh flash:install.tcl
+
+   It makes a backup, puts the new version in the place of the old one and starts it. The network goes on working; the adoption and what you chose stay.
+4. Check it: `unifi status` shows the new version within some minutes, and so does the page of the switch, *Settings*.
+
+The page of the switch is in `install.tcl`, so take both files, also when only one seems to have changed.
 
 ## Problems
 
@@ -363,3 +378,6 @@ With 802.1X on, those files and the running configuration also hold the secret o
 
 IOS has Tcl **8.3.4**. Run both tests with that version as well: a newer one accepts code that the switch refuses. It builds from
 `core-8-3-4` of github.com/tcltk/tcl with `CC="gcc -m32 -std=gnu89 -fwrapv" ./configure --disable-shared --disable-load`.
+
+[catalyst-2960.zip]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-2960.zip
+[import]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/2960x/unifi-import.js

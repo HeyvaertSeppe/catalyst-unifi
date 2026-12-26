@@ -15,7 +15,7 @@ change before anything is changed.
 
 You need a Catalyst 3650 with IOS-XE 16.x, a USB stick, and a UniFi controller.
 
-1. Copy two files from [`dist/`](../dist), `unifi3650.tar` and `install.tcl`, to the USB stick (FAT32) and put it in the switch.
+1. Download [`catalyst-3650.zip`][catalyst-3650.zip] and unpack it. Copy the two files from it, `install.tcl` and `unifi3650.tar`, to the USB stick (FAT32), and put it in the switch.
 2. Connect the switch's **management port** (Gi0/0, at the back) to your network. One of the switch's own front ports is fine.
 3. On the switch's console or SSH, in enable mode, type:
 
@@ -40,7 +40,7 @@ controller moves, the agent finds it again. Is it in another network, then give 
 Can the new page not use port 443 on your release, then Cisco's settings are put back, and the new page is on `http://<address>:8880`. Cisco's page back later:
 `guestshell run python /flash/unifi3650/agent/ctl.py unweb`, and `ip http secure-server` in configuration mode. IOS-XE itself is not changed.
 
-**Remove:** see the end of [`ios-setup.txt`](../ios-setup.txt), which also has every step for doing it by hand.
+**Remove:** see the end of `ios-setup.txt` in [the same zip][catalyst-3650.zip] ([read it here](../ios-setup.txt)), which also has every step for doing it by hand.
 
 **Cabling.** Guest Shell reaches the network only through the management port, Gi0/0. Run a cable from it to your network;
 one of the switch's own front ports will do. That port must be protected; the agent does this when it recognises it.
@@ -61,8 +61,24 @@ looked for or installed, also not when UniFi asks. On the switch itself:
     guestshell run python /flash/unifi3650/agent/ctl.py update install      put it in place
     guestshell run python /flash/unifi3650/agent/ctl.py update off          or auto, or offer
 
-Guest Shell needs a way to the internet for this, through Gi0/0. Without: put the new files on the stick and run `tclsh usbflash0:install.tcl` again.
+Guest Shell needs a way to the internet for this, through Gi0/0.
 UniFi's dialog names a version of Ubiquiti; what is installed is always the agent from here. [How it works, and what it sends](../UPDATES.md).
+
+### Update by hand
+
+For a switch without internet, or with *No updates*. It is the same for every 3650:
+
+1. Download [`catalyst-3650.zip`][catalyst-3650.zip]. It is always the newest version.
+2. Unpack it, copy `install.tcl` and `unifi3650.tar` to a USB stick (FAT32), over the old ones, and put the stick in the switch.
+3. On the console or by SSH, in enable mode:
+
+       tclsh usbflash0:install.tcl
+
+   It puts the new version over the old one and starts it. The network goes on working; the adoption, the settings and the password stay.
+4. Check it: the page of the switch, *Settings*, shows the new version, or type `guestshell run python /flash/unifi3650/agent/ctl.py update`.
+
+No USB stick? Copy both files to the flash instead, for example `copy tftp://<your computer>/install.tcl flash:install.tcl` and the same for `unifi3650.tar`, and
+type `tclsh flash:install.tcl`.
 
 ## What works from UniFi
 
@@ -140,3 +156,5 @@ In the folder above this one:
     python3 tests/demo.py               # its page on http://127.0.0.1:8880, password demo-demo, no hardware needed
 
 The code is in [`agent/`](../agent). GPL-3.0, see [`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE).
+
+[catalyst-3650.zip]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-3650.zip

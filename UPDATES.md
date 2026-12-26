@@ -37,7 +37,7 @@ There are three choices, for each device:
   the switch, the version before comes back, and the page says so. An access point has no second place for its image: for that, its guide has the rescue mode.
 - **A device from before these versions** (a 2960-X with 2.3 or older, an access point image without *Software updates* on its page) needs the new
   files by hand once.
-- **A Catalyst 2960 with an IOS before 15.2** has encryption that GitHub probably refuses. Update it by hand: `install.tcl` and `unifi2960x.tcl` to the flash, and `tclsh flash:install.tcl`.
+- **A Catalyst 2960 with an IOS before 15.2** has encryption that GitHub probably refuses. Update it [by hand](2960x/README.md#update-by-hand).
 - **What is sent**: a plain HTTPS request to `raw.githubusercontent.com`. GitHub sees the internet address of your network, as with any website. No name, number or
   setting of the device goes along.
 - **What it trusts**: the certificate of GitHub, and with that everybody who can write in the repository. The hashes only protect against damaged files. The 2960 leaves the
@@ -67,7 +67,7 @@ some minutes, so right after a push a device may say that a file does not match 
 - `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page and `install.tcl`, so after a change there release both.
 - `install.tcl` fetches the file that `dist/versions.txt` names, for the switch it is on; a new one works with every later release.
 - A new model: add it to `tests/models.py`, run the tests, and `python3 tests/models.py > MODELS.md`.
-- `./release.sh check` says whether the files in `dist/` are the ones that the list promises.
+- `./release.sh check` says whether the files in `dist/` are the ones that the list promises, whether the two zips have the same ones, and whether every link in the guides leads somewhere.
 - This repository was called `catalyst-unifi` until 26 December 2026. From access points and 3650 1.1.1 and 2960-X 2.5.1 on, devices ask the new name first and the
   old one when that is not there. Older versions only know the old name, for which GitHub keeps answering. **Never make a new repository with the old name**: that would
   cut them off.

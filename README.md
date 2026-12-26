@@ -26,9 +26,18 @@ without for a while, and keep the way back at hand that the guide describes. Did
 
 ## Install
 
-Open the guide of your device; it takes three or four steps. The files are in [`dist/`](dist). On GitHub, open a file and use *Download raw file*.
+Open the guide of your device; it takes three or four steps. **Press the name of a file to download it**; it is always the newest version.
 
-**On a switch it is one script for all**, [`install.tcl`](dist/install.tcl). In enable mode:
+| Your device | To install | To update by hand | Guide |
+| --- | --- | --- | --- |
+| Catalyst 2960, every kind | [`catalyst-2960.zip`][catalyst-2960.zip] | the same file | [install](2960x/README.md#install), [update](2960x/README.md#update-by-hand) |
+| Catalyst 3650 | [`catalyst-3650.zip`][catalyst-3650.zip] | the same file | [install](3650/README.md#install), [update](3650/README.md#update-by-hand) |
+| TP-Link EAP245 v3 | [`eap245v3-install.bin`][eap245v3-install.bin] | [`eap245v3-update.bin`][eap245v3-update.bin] | [install](eap245/README.md#install), [update](eap245/README.md#update-by-hand) |
+| TP-Link EAP245 v1 | [`eap245v1-install.bin`][eap245v1-install.bin] | [`eap245v1-update.bin`][eap245v1-update.bin] | [install](eap245/README.md#install), [update](eap245/README.md#update-by-hand) |
+| TP-Link EAP225 v4 | [`eap225v4-install.bin`][eap225v4-install.bin] | [`eap225v4-update.bin`][eap225v4-update.bin] | [install](eap225/README.md#install), [update](eap225/README.md#update-by-hand) |
+| TP-Link EAP225 v3 | [`eap225v3-install.bin`][eap225v3-install.bin] | [`eap225v3-update.bin`][eap225v3-update.bin] | [install](eap225/README.md#install), [update](eap225/README.md#update-by-hand) |
+
+**On a switch it is one script for all**, `install.tcl`. It is in both zips. In enable mode:
 
     tclsh flash:install.tcl
 
@@ -66,13 +75,14 @@ Choose **Install new versions by itself**. The device uses its own clock, so the
 
 ### By hand, without internet
 
-This always works, also with **No updates**. Take the new files from [`dist/`](dist):
+This always works, also with **No updates**. Press the name of the file, and follow the guide of your device:
 
 | Device | What to do |
 | --- | --- |
-| Access point | web page, *Firmware, Install a file*: choose the `-update.bin` for your model |
-| Catalyst 3650 | put `unifi3650.tar` and `install.tcl` on the USB stick, and type `tclsh usbflash0:install.tcl` |
-| Catalyst 2960, every kind | copy `install.tcl` and `unifi2960x.tcl` to the switch, and type `tclsh flash:install.tcl` |
+| EAP245 | [`eap245v3-update.bin`][eap245v3-update.bin] or [`eap245v1-update.bin`][eap245v1-update.bin], on its web page: *Firmware, Install a file* ([guide](eap245/README.md#update-by-hand)) |
+| EAP225 | [`eap225v4-update.bin`][eap225v4-update.bin] or [`eap225v3-update.bin`][eap225v3-update.bin], on its web page: *Firmware, Install a file* ([guide](eap225/README.md#update-by-hand)) |
+| Catalyst 3650 | [`catalyst-3650.zip`][catalyst-3650.zip]: unpack it on the USB stick, and type `tclsh usbflash0:install.tcl` ([guide](3650/README.md#update-by-hand)) |
+| Catalyst 2960, every kind | [`catalyst-2960.zip`][catalyst-2960.zip]: unpack it, copy the two `.tcl` files to the switch, and type `tclsh flash:install.tcl` ([guide](2960x/README.md#update-by-hand)) |
 
 ### With commands
 
@@ -119,3 +129,14 @@ OpenWrt consists of. [NOTICE](NOTICE) says what was used from whom, and [SOURCES
     MODELS.md                  every switch, made by tests/models.py
     docs/fronts.svg            the drawn fronts of the older 2960s, made by tests/fronts.js
     tests/                     pretend switches and a pretend controller; each guide says how to run them
+
+[catalyst-2960.zip]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-2960.zip
+[catalyst-3650.zip]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/catalyst-3650.zip
+[eap245v3-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v3-install.bin
+[eap245v3-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v3-update.bin
+[eap245v1-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v1-install.bin
+[eap245v1-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap245/eap245v1-update.bin
+[eap225v4-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap225/eap225v4-install.bin
+[eap225v4-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap225/eap225v4-update.bin
+[eap225v3-install.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap225/eap225v3-install.bin
+[eap225v3-update.bin]: https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/eap225/eap225v3-update.bin

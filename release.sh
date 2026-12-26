@@ -59,7 +59,7 @@ END
 }
 
 case "${1:-}" in
-	check) list check; exit;;
+	check) rc=0; list check || rc=1; python3 -B tests/links.py || rc=1; exit $rc;;
 	ap|3650|2960x) [ $# = 3 ] || { sed -n '5,8p' "$0"; exit 1; };;
 	*) sed -n '2,13p' "$0"; exit 1;;
 esac
