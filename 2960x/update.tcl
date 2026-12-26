@@ -23,7 +23,7 @@ proc load_upd {} {
     set t [read_file ${FLASH}unifi2960x.upd]
     if {[regexp {\nend\n$} $t]} { foreach l [split $t "\n"] { if {[regexp {^([a-z0-9]+)=(.*)$} $l x k v]} { set UPD($k) $v } } }
 }
-proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD]] { append t "$k=$UPD($k)\n" }; write_file ${FLASH}unifi2960x.upd "${t}end\n" }
+proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD]] { append t "$k=$UPD($k)\n" }; write_file ${FLASH}unifi2960x.upd "${t}end\n"; tell_page }
 proc tried {} { global FLASH; return [string trim [read_file ${FLASH}unifi2960x.try]] }
 
 # The version to offer, or nothing.
@@ -140,7 +140,7 @@ proc update_round {} {
     if {![info exists PROVEN]} {
         global FLASH; set PROVEN 1
         set t [tried]
-        if {[regexp {^[0-9]+ } $t]} { write_file ${FLASH}unifi2960x.try "ok\n"; log "version $VERSION works" }
+        if {[regexp {^[0-9]+ } $t]} { write_file ${FLASH}unifi2960x.try "ok\n"; tell_page; log "version $VERSION works" }
         if {[regexp {^bad (\S+)$} $t x v] && [string equal $v $UPD(version)] && ![string match "version $v did*" $UPD(error)]} { set UPD(error) "version $v did not work on this switch, so version $VERSION was put back"; save_upd; log "update: $UPD(error)" }
     }
     if {[string equal $SET(update) off]} return

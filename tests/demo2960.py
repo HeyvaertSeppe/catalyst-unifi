@@ -1,4 +1,6 @@
 """The page of the 2960 without a switch: python3 tests/demo2960.py (MODEL=WS-C2960-24TC-L for another model), then open http://127.0.0.1:8881 (cisco / cisco).
+LIMITS=more,eem: a web server that does not let a browser use "more", or start an applet; hang: that never answers to "more";
+path: that does not find the pages of the agent.
 
 IOS's web server, pretended: it serves flash:home.html and runs commands under /level/15/exec/-/. How the real one wraps the
 output of a command is written from memory of older IOS, so the page counts on as little of it as it can."""
@@ -41,6 +43,14 @@ class Demo:
         shutil.copy(ROOT + "/dist/2960x/unifi2960x.tcl", self.flash)
         self.put("run.tcl", re.search(r"(?s)unifi2960x-run\.tcl w\]\n    puts \$f \{(.*?\n\})\}\n", text).group(1).replace("flash:", self.flash + "/"))
         demo = self
+        self.limits, was = os.environ.get("LIMITS", "").split(","), self.ios.execute
+
+        def execute(cmd):
+            out = was(cmd)
+            if cmd.startswith("event manager run unifi-web ") and self.ios.eem:         # the agent starts it itself
+                threading.Thread(target=self.tcl, args=["web"] + cmd.split()[4:8], daemon=True).start()
+            return out
+        self.ios.execute = execute
 
         class H(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -76,13 +86,25 @@ class Demo:
         if path in ("/", "/home.html"):
             with open(self.flash + "/home.html") as f:
                 return f.read()
+        if "path" in self.limits and path.startswith("/unifi2960x"):
+            return None
+        if re.match(r"^/[\w.-]+\.html$", path):                  # "ip http path flash:"
+            try:
+                with open(self.flash + path) as f:
+                    return f.read()
+            except OSError:
+                return None
         m = re.match(r"^/level/15/exec/-/(.*?)(/CR)?$", path)
         if not m:
             return None
         cmd = m.group(1).replace("/", " ")
         self.asked.append(cmd)
         f = cmd.split()
-        if f[:2] == ["more", "flash:" + f[-1].replace("flash:", "")]:
+        if f[0] == "more" and "hang" in self.limits:
+            time.sleep(300)
+        if f[0] == "more" and "more" in self.limits or f[0] == "event" and "eem" in self.limits:
+            out = "%s\n^\n%% Invalid input detected at '^' marker." % cmd
+        elif f[:2] == ["more", "flash:" + f[-1].replace("flash:", "")]:
             try:
                 with open(os.path.join(self.flash, os.path.basename(f[1][6:])), "rb") as raw:
                     out = more(raw.read())

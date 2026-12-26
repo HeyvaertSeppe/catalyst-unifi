@@ -348,7 +348,7 @@ proc load_upd {} {
     set t [read_file ${FLASH}unifi2960x.upd]
     if {[regexp {\nend\n$} $t]} { foreach l [split $t "\n"] { if {[regexp {^([a-z0-9]+)=(.*)$} $l x k v]} { set UPD($k) $v } } }
 }
-proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD]] { append t "$k=$UPD($k)\n" }; write_file ${FLASH}unifi2960x.upd "${t}end\n" }
+proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD]] { append t "$k=$UPD($k)\n" }; write_file ${FLASH}unifi2960x.upd "${t}end\n"; tell_page }
 proc tried {} { global FLASH; return [string trim [read_file ${FLASH}unifi2960x.try]] }
 proc offered {} { global UPD SET VERSION; return [expr {![string equal $SET(update) off] && [newer $UPD(version) $VERSION] ? $UPD(version) : ""}] }
 proc fetch {path to} {
@@ -449,7 +449,7 @@ proc update_round {} {
     if {![info exists PROVEN]} {
         global FLASH; set PROVEN 1
         set t [tried]
-        if {[regexp {^[0-9]+ } $t]} { write_file ${FLASH}unifi2960x.try "ok\n"; log "version $VERSION works" }
+        if {[regexp {^[0-9]+ } $t]} { write_file ${FLASH}unifi2960x.try "ok\n"; tell_page; log "version $VERSION works" }
         if {[regexp {^bad (\S+)$} $t x v] && [string equal $v $UPD(version)] && ![string match "version $v did*" $UPD(error)]} { set UPD(error) "version $v did not work on this switch, so version $VERSION was put back"; save_upd; log "update: $UPD(error)" }
     }
     if {[string equal $SET(update) off]} return
@@ -460,7 +460,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.2
+set VERSION 2.6.3
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -515,6 +515,7 @@ proc save_set {} {
     set t ""
     foreach k [lsort [array names SET]] { append t "$k=$SET($k)\n" }
     write_file ${FLASH}unifi2960x.set $t
+    tell_page
 }
 proc fresh {} {
     global ST DEFKEY
@@ -549,9 +550,21 @@ proc state_text {} {
     foreach l [split $ST(cfg) "\n"] { append t "c $l\n" }
     return $t
 }
+proc as_page {text} {
+    regsub -all {[^ -~\n]} $text " " text
+    return "<!doctype html><pre>\n[string map {& &amp; < &lt; > &gt;} $text]end\n</pre>\n"
+}
 proc tell_page {} {
-    global ST FLASH VERSION
-    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\nend\n"
+    global ST FLASH VERSION TALK
+    if {![info exists ST(adopted)]} load_state
+    set name ${FLASH}unifi2960x.html; set was [read_file $name]
+    if {![info exists TALK]} { set talk ""; regexp {\nnow talk=([^\n]*)} $was x talk; set talk [string map {&lt; < &gt; > &amp; &} $talk] } else { set talk $TALK }
+    set t "now ver=$VERSION\nnow adopted=$ST(adopted)\nnow same=$ST(same)\nnow shown=$ST(shown)\nnow url=$ST(url)\nnow talk=$talk\nnow try=[string trim [read_file ${FLASH}unifi2960x.try]]\n"
+    foreach x {set upd} { foreach l [split [read_file ${FLASH}unifi2960x.$x] "\n"] {
+        if {[regexp {^([a-z]+)=} $l y k] && [lsearch {key size busy night fails} $k] < 0} { append t "$x $l\n" } } }
+    set t [as_page $t]
+    if {![string equal $t $was]} { catch {write_file $name $t} }
+    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\ntry=[string trim [read_file ${FLASH}unifi2960x.try]]\nend\n"
     if {![string equal $t [read_file ${FLASH}unifi2960x.now]]} { catch {write_file ${FLASH}unifi2960x.now $t} }
 }
 proc save_state {} {
@@ -2012,7 +2025,7 @@ proc post {url data} {
     if {$end < 0 || ![regexp {^HTTP/[0-9.]+ ([0-9]+)} $got x status]} { error "no proper answer" }
     return [list $status [string range $got [expr {$end + 4}] end]]
 }
-proc contact {text} { global CONTACT; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text } }
+proc contact {text} { global CONTACT TALK; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text; set TALK [string range $text 0 200]; tell_page } }
 proc inform {{full 1}} {
     global ST SW DEFKEY BAD HEARD
     if {!$ST(adopted) && [llength $ST(found)] > 1} { set ST(found) [concat [lrange $ST(found) 1 end] [lrange $ST(found) 0 0]]; set ST(url) [lindex $ST(found) 0] }
@@ -2183,11 +2196,12 @@ proc relieved {} {
     return 0
 }
 proc questions {} {
-    global KRON FLASH OUT
-    if {![info exists KRON]} { return 0 }
+    global KRON FLASH OUT ASKING
+    if {![info exists KRON]} { set now [clock seconds]; if {[info exists ASKING] && $now - $ASKING < 10} { return 0 }; set ASKING $now }
     set n 0
     foreach l [split [show? "dir flash:"] "\n"] { if {[regexp {(unifi-ask_([0-9]+)_([a-z]+)_([^_\s]+)_([^_\s]+))\s*$} $l x f id what a b]} {
         if {[string first %Error [show? "delete /force flash:$f"]] >= 0} continue
+        if {![info exists KRON]} { catch {exec "event manager run unifi-web $id $what $a $b"}; continue }
         incr n; if {[catch {web $id $what $a $b} e]} { log "a question of the page: $e" } } }
     return $n
 }
@@ -2199,6 +2213,7 @@ proc boot_applet {} {
 }
 proc boot_too {} {
     if {[info exists ::KRON]} return
+    if {![regexp -line {^ip http path flash:/?\s*$} [show? "show running-config | include ip http path"]] && [string first "UniFied" [read_file ${::FLASH}home.html]] >= 0} { type {{ip http path flash:}} }
     set l [show? "show running-config | include event manager applet unifi2960x"]
     if {[string first "applet unifi2960x" $l] < 0 || [string first "unifi2960x-boot" $l] >= 0} return
     boot_applet; log "after a restart of the switch the agent now starts at once. To keep that: write memory"
@@ -2393,6 +2408,8 @@ proc console {words} {
 proc web {id what a b} {
     global OUT SET SW UPLINK FLASH POE
     if {![regexp {^[0-9]+$} $id]} return
+    if {[string first "\nid=$id\n" [read_file ${FLASH}unifi2960x-out.html]] >= 0} return
+    catch {write_file ${FLASH}unifi2960x-out.html [as_page "id=$id\nbusy\n"]}
     set OUT ""
     if {[catch {
         if {[string equal $what port]} {
@@ -2423,6 +2440,7 @@ proc web {id what a b} {
         } else { error "unknown request" }
     } e]} { say "Not done: $e" }
     write_file ${FLASH}unifi2960x.out "id=$id\n$OUT\nend\n"
+    write_file ${FLASH}unifi2960x-out.html [as_page "id=$id\n$OUT\n"]
     unset OUT
 }
 if {![info exists NORUN]} {

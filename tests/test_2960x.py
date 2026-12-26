@@ -803,9 +803,33 @@ class Agent2960(unittest.TestCase):
         self.assertEqual(self.read("unifi2960x.now").split("\n")[:3], ["adopted=1", "same=0", "shown=US48PRO"])
         self.assertTrue(self.read("unifi2960x.now").endswith("\nend\n") and self.read("unifi2960x.now").isascii())
         self.assertNotIn("key", self.read("unifi2960x.now"))
-        was = os.stat(self.d + "/unifi2960x.now").st_mtime_ns
+        page = self.read("unifi2960x.html")
+        self.assertTrue(page.startswith("<!doctype html><pre>\n") and page.endswith("\nend\n</pre>\n") and page.isascii())
+        for l in ("now adopted=1", "now talk=connected", "set apply=on"):
+            self.assertIn("\n" + l + "\n", page)
+        self.assertNotIn("key", page)
+        self.assertNotIn(re.search(r"(?m)^key=(\S+)", self.read("unifi2960x.a") or self.read("unifi2960x.b")).group(1), page)
+        was = [os.stat(self.d + "/unifi2960x" + x).st_mtime_ns for x in (".now", ".html")]
         self.run_agent(2)
-        self.assertEqual(os.stat(self.d + "/unifi2960x.now").st_mtime_ns, was)
+        self.assertEqual([os.stat(self.d + "/unifi2960x" + x).st_mtime_ns for x in (".now", ".html")], was)
+        self.run_agent(4, ("pace", "calm"))                             # what is typed shows at once, and how it stands with UniFi stays
+        page = self.read("unifi2960x.html")
+        self.assertIn("\nset pace=calm\n", page)
+        self.assertIn("\nnow talk=connected\n", page)
+
+    def test_the_page_asks_the_same_twice(self):
+        self.run_agent()
+        for id, pace in (("771", "calm"), ("772", "fast"), ("772", "calm")):
+            self.run_agent(4, ("web", id, "pace", pace, "x"))
+        self.assertIn("\npace=fast\n", self.read("unifi2960x.set"))
+        self.assertIn("\nid=772\nDone.\n", self.read("unifi2960x-out.html"))
+
+    def test_a_question_of_the_page_as_a_file(self):
+        """A web server that starts no applets: the agent finds the question on the flash, and starts the applet itself."""
+        open(self.d + "/unifi-ask_123_pace_calm_x", "w").close()
+        self.run_agent()
+        self.assertEqual(self.f.ran, ["unifi-web 123 pace calm x"])
+        self.assertNotIn("unifi-ask_123_pace_calm_x", os.listdir(self.d))
 
     # --- the older ones, without EEM: kron starts the agent every two minutes, also while it runs ---
     def by_kron(self, model="WS-C2960-24PC-L", on="-\n"):

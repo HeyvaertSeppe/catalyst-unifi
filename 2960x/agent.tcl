@@ -5,11 +5,12 @@
 #
 # Files: flash:unifi2960x.set   what you choose (written by `unifi` only)
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
-#        flash:unifi2960x.now   the few things of those that the page of the switch shows
+#        flash:unifi2960x.now, .html  what the page of the switch shows of those; the page fetches it as it was fetched itself
+#        flash:unifi2960x-out.html  the agent's answer to a button of the page
 #        flash:unifi2960x-boot.tcl  starts the agent right after a restart of the switch
 #        and those of update.tcl
 
-set VERSION 2.6.2
+set VERSION 2.6.3
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required one
 # (UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has, and requires what no
 # version is, until there is a new version of the agent.
@@ -77,6 +78,7 @@ proc save_set {} {
     set t ""
     foreach k [lsort [array names SET]] { append t "$k=$SET($k)\n" }
     write_file ${FLASH}unifi2960x.set $t
+    tell_page
 }
 proc fresh {} {
     global ST DEFKEY
@@ -112,10 +114,25 @@ proc state_text {} {
     foreach l [split $ST(cfg) "\n"] { append t "c $l\n" }
     return $t
 }
-# The page reads a small file with plain letters only: IOS shows a file with anything else in it, like a name from UniFi, as numbers.
+# What the page of the switch reads. IOS's web server certainly hands out a web page from the flash, as it does so with the page
+# itself; whether it lets a browser use the command "more" differs. No keys go in here.
+proc as_page {text} {
+    regsub -all {[^ -~\n]} $text " " text
+    return "<!doctype html><pre>\n[string map {& &amp; < &lt; > &gt;} $text]end\n</pre>\n"
+}
 proc tell_page {} {
-    global ST FLASH VERSION
-    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\nend\n"
+    global ST FLASH VERSION TALK
+    if {![info exists ST(adopted)]} load_state
+    set name ${FLASH}unifi2960x.html; set was [read_file $name]
+    # only the agent that runs knows how it stands with UniFi; the others leave that as it is
+    if {![info exists TALK]} { set talk ""; regexp {\nnow talk=([^\n]*)} $was x talk; set talk [string map {&lt; < &gt; > &amp; &} $talk] } else { set talk $TALK }
+    set t "now ver=$VERSION\nnow adopted=$ST(adopted)\nnow same=$ST(same)\nnow shown=$ST(shown)\nnow url=$ST(url)\nnow talk=$talk\nnow try=[string trim [read_file ${FLASH}unifi2960x.try]]\n"
+    foreach x {set upd} { foreach l [split [read_file ${FLASH}unifi2960x.$x] "\n"] {
+        if {[regexp {^([a-z]+)=} $l y k] && [lsearch {key size busy night fails} $k] < 0} { append t "$x $l\n" } } }
+    set t [as_page $t]
+    if {![string equal $t $was]} { catch {write_file $name $t} }
+    # the same in plain letters for the command "more", in case the page above cannot be fetched
+    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\ntry=[string trim [read_file ${FLASH}unifi2960x.try]]\nend\n"
     if {![string equal $t [read_file ${FLASH}unifi2960x.now]]} { catch {write_file ${FLASH}unifi2960x.now $t} }
 }
 proc save_state {} {
@@ -1690,7 +1707,7 @@ proc post {url data} {
     if {$end < 0 || ![regexp {^HTTP/[0-9.]+ ([0-9]+)} $got x status]} { error "no proper answer" }
     return [list $status [string range $got [expr {$end + 4}] end]]
 }
-proc contact {text} { global CONTACT; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text } }
+proc contact {text} { global CONTACT TALK; if {![string equal $text $CONTACT]} { set CONTACT $text; log $text; set TALK [string range $text 0 200]; tell_page } }
 
 # The seconds until the next report, 3 or less when UniFi waits for one.
 proc inform {{full 1}} {
@@ -1884,11 +1901,13 @@ proc relieved {} {
 # Without EEM the page cannot start a script. It leaves its question as the name of an empty file: unifi-ask_<number>_<what>_<for what>_<how>
 # An answer sets much of what the agent keeps between two reports: after one, the round begins anew.
 proc questions {} {
-    global KRON FLASH OUT
-    if {![info exists KRON]} { return 0 }
+    global KRON FLASH OUT ASKING
+    # with EEM they come through the applet, and only the switches whose web server does not start one use this way
+    if {![info exists KRON]} { set now [clock seconds]; if {[info exists ASKING] && $now - $ASKING < 10} { return 0 }; set ASKING $now }
     set n 0
     foreach l [split [show? "dir flash:"] "\n"] { if {[regexp {(unifi-ask_([0-9]+)_([a-z]+)_([^_\s]+)_([^_\s]+))\s*$} $l x f id what a b]} {
         if {[string first %Error [show? "delete /force flash:$f"]] >= 0} continue
+        if {![info exists KRON]} { catch {exec "event manager run unifi-web $id $what $a $b"}; continue }
         incr n; if {[catch {web $id $what $a $b} e]} { log "a question of the page: $e" } } }
     return $n
 }
@@ -1905,6 +1924,7 @@ proc boot_applet {} {
 # A switch that got this version as an update does not have it yet.
 proc boot_too {} {
     if {[info exists ::KRON]} return
+    if {![regexp -line {^ip http path flash:/?\s*$} [show? "show running-config | include ip http path"]] && [string first "UniFied" [read_file ${::FLASH}home.html]] >= 0} { type {{ip http path flash:}} }
     set l [show? "show running-config | include event manager applet unifi2960x"]
     if {[string first "applet unifi2960x" $l] < 0 || [string first "unifi2960x-boot" $l] >= 0} return
     boot_applet; log "after a restart of the switch the agent now starts at once. To keep that: write memory"
@@ -2115,6 +2135,9 @@ proc console {words} {
 proc web {id what a b} {
     global OUT SET SW UPLINK FLASH POE
     if {![regexp {^[0-9]+$} $id]} return
+    # the same question can come twice, when the page was not sure that the first one arrived
+    if {[string first "\nid=$id\n" [read_file ${FLASH}unifi2960x-out.html]] >= 0} return
+    catch {write_file ${FLASH}unifi2960x-out.html [as_page "id=$id\nbusy\n"]}
     set OUT ""
     if {[catch {
         if {[string equal $what port]} {
@@ -2145,6 +2168,7 @@ proc web {id what a b} {
         } else { error "unknown request" }
     } e]} { say "Not done: $e" }
     write_file ${FLASH}unifi2960x.out "id=$id\n$OUT\nend\n"
+    write_file ${FLASH}unifi2960x-out.html [as_page "id=$id\n$OUT\n"]
     unset OUT
 }
 

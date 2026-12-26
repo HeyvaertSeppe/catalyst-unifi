@@ -328,6 +328,9 @@ The page of the switch is in `install.tcl`, so take both files, also when only o
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running, or without EEM `show kron schedule` when it is started.
 - **"!! It has not started yet"** on a 2960 without X. Is the clock right (`show clock`)? Then type `tclsh flash:unifi2960x-run.tcl`: it says what is wrong, or goes on working (stop it with Ctrl+Shift+6).
 - **The installer says that the model is unknown**, or that the Tcl of this IOS misses a command. The first may still work, answer `y`; for the second there is only a newer IOS.
+- **The page shows the ports, but not whether the switch is adopted, its settings or updates.** Versions before 2.6.3 read those with a command that the web server of some
+  switches does not let a browser use. Type `unifi update install` on the switch, wait five minutes, and press Ctrl+F5 on the page. If it still has no word from the agent, it says why in
+  brackets; put that in an issue, with what `unifi status` and `show running-config | include ip http` say.
 - **It cannot fetch the version for this switch.** It says why, in the words of IOS. Copy `unifi2960x.tcl` beside `install.tcl` and start again.
 - **UniFi shows another model than [the list](../MODELS.md) says.** A switch keeps the model with which it was adopted. Forget it in UniFi and adopt it again.
 - **It does not find updates.** `unifi update` says why, in the words of IOS. *clock*? Set the time. *Permission denied* or *I/O error*? The switch does not reach
