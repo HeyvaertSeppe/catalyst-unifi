@@ -10,10 +10,9 @@ An image that turns a Linksys MR8300 into **two UniFi devices in one box**:
 Everything runs on the router itself: OpenWrt 25.12.7, [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) for the Wi-Fi, and the gateway of this project.
 No software of Ubiquiti or Linksys is in it.
 
-> **Status: not tested on a real MR8300.** Tried in a virtual router with five ports and three simulated radios, against a real UniFi Network 10.6: the self-test, reading the settings of a USG, taking over
-> by moving two cables, adopting both halves, VLANs per port, Wi-Fi networks on a VLAN, forgetting, going back, and updating up to the writing of the flash. The installer was tried on the
-> MR8300's own system files, up to the writing of the flash. What is left for you to find out: whether Linksys's page accepts the file (it is built like
-> OpenWrt's own, which works from Linksys 1.1.8 to 1.1.10 according to OpenWrt, and is smaller than Linksys's own), and the real ports, radios, lights and speed.
+> **Status: installs on a real MR8300** (from Linksys's firmware 1.1.10.210186), and its web page works there. **The rest is only tested in a simulation so far:** a virtual router with five ports and three
+> simulated radios, against a real UniFi Network 10.6. That is the self-test, taking over by moving two cables, adopting both halves, VLANs per port, Wi-Fi networks on a VLAN, forgetting, and going back.
+> Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: the real radios, lights and speed, and an update on a real one.
 > **Keep your present gateway** until this one has worked for some days, and tell how it went in an issue.
 
 **What you do, in short:** [A. install it at your desk](#a-install) → [B. test it, nothing changes in your network](#b-test-it-first) → [C. let it take over](#c-take-over-from-your-gateway), some seconds
@@ -72,7 +71,8 @@ for every other gateway that UniFi manages.
 **Before**, while your network just goes on:
 
 1. Leave it connected as in the test: its **Internet** port to your network.
-2. On its page, **Take over**: fill in the address of your controller, and the name and password of an administrator (a *local* account; the password is used once and not kept). Press **Read the settings**.
+2. On its page, **Take over**: fill in the address of your controller, and the name and password of an administrator (a *local* account, not the one of ui.com; the password is used once and not kept). Press **Read the settings**.
+   This works with UniFi Network on a computer, UniFi OS Server and UniFi consoles; the router finds out which one it is.
 3. **Look through the list.** It shows what it takes over: the internet connection, networks and VLANs, DHCP with fixed addresses, port forwards, routes, firewall rules, local names, and what goes on which port.
    Under it stands what comes from UniFi only after the adoption, and what this router cannot do. PPPoE? If it could not read the password of your provider, it asks for it.
 4. Press **Get ready**. Nothing changes yet.

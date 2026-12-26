@@ -17,7 +17,7 @@ page of its own, and gets new versions from here.
 | TP-Link **EAP245** v3 | UAP-AC-Pro | [`eap245/`](eap245/README.md) | **Yes: the v3** |
 | TP-Link **EAP245** v1 | UAP-AC-Pro | [`eap245/`](eap245/README.md) | **No, not tested** |
 | TP-Link **EAP225** v3, v4 | UAP-AC-LR | [`eap225/`](eap225/README.md) | **No, not tested** |
-| Linksys **MR8300**, a Wi-Fi router | a **Gateway Max** and an **Access Point XG**, both in one box | [`mr8300/`](mr8300/README.md) | **No, not tested** |
+| Linksys **MR8300**, a Wi-Fi router | a **Gateway Max** and an **Access Point XG**, both in one box | [`mr8300/`](mr8300/README.md) | Installs on a real one; the rest only in a simulation |
 
 *Not tested* means: tried in a simulation, where a real UniFi Network 10.6 adopted such devices and set them up. Read the *Status* in the guide of your device, begin with one that you can do
 without for a while, and keep the way back at hand that the guide describes. Did you try one? Tell it in an issue, also when it works.

@@ -1,12 +1,15 @@
 """python3 tests/test_mr8300.py      The gateway half of the Linksys MR8300. As root, nft itself also judges the firewall rules."""
 import http.client
+import http.server
 import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +50,101 @@ def controller(**kw):
     return d
 
 
+class Unifi(http.server.BaseHTTPRequestHandler):
+    """The outside of a controller: the classic one, or UniFi OS (Server), which shows its page at every address that it does not know."""
+    os, up, code, page, data, log = True, True, "", "<title>UniFi OS</title>", {}, []
+
+    def say(self, status, what, **head):
+        b = what.encode() if isinstance(what, str) else json.dumps(what).encode()
+        self.send_response(status)
+        for k, v in dict({"Content-Length": len(b)}, **head).items():
+            self.send_header(k.replace("_", "-"), str(v))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        path, ok = self.path, "TOKEN=x.y.z" in (self.headers.get("Cookie") or "") or not self.os
+        self.log.append(path)
+        if self.os and path.startswith("/proxy/network/"):
+            path = path[len("/proxy/network"):]
+        elif self.os:
+            return self.say(200, self.page)
+        if path == "/status":
+            return self.say(200, {"meta": dict({"rc": "ok"}, **({} if self.up else {"up": False})), "data": []}) if ok or self.open_status else self.say(401, {"error": {"code": 401}})
+        if not ok:
+            return self.say(401, {"error": {"code": 401, "message": "Unauthorized"}})
+        if path == "/api/self/sites":
+            return self.say(200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]})
+        rows = self.data.get(path.split("/default/")[-1])
+        return self.say(200, rows if path.startswith("/v2/") else {"meta": {"rc": "ok"}, "data": rows}) if rows is not None else self.say(404, {})
+
+    open_status = True
+
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        self.log.append(self.path)
+        if self.path.endswith("/logout"):
+            return self.say(200, "")
+        if self.path != ("/api/auth/login" if self.os else "/api/login"):
+            return self.say(200, self.page) if self.os else self.say(404, {})
+        if (b["username"], b["password"]) != ("admin", "right"):
+            return self.say(403, {"code": "AUTHENTICATION_FAILED_INVALID_CREDENTIALS", "message": "Invalid username or password"}) if self.os else \
+                self.say(400, {"meta": {"rc": "error", "msg": "api.err.Invalid"}, "data": []})
+        if self.code and not (b.get("token") == self.code and "UBIC_2FA=abc" in (self.headers.get("Cookie") or "")):
+            return self.say(499, {"code": "MFA_AUTH_REQUIRED", "data": {"mfaCookie": "UBIC_2FA=abc; Path=/; HttpOnly"}})
+        if self.os:
+            return self.say(200, {"username": "admin"}, Set_Cookie="TOKEN=x.y.z; path=/; samesite=none; secure; httponly; partitioned", X_CSRF_Token="t")
+        self.say(200, {"meta": {"rc": "ok"}, "data": []}, Set_Cookie="unifises=s; Path=/; Secure; HttpOnly")
+
+    def log_message(self, *a):
+        pass
+
+
 class Mr8300(unittest.TestCase):
+    def unifi(self, **kw):
+        """-> what the box reads from such a controller, or the sentence for the person; and what it asked for."""
+        kind = type("Kind", (Unifi,), dict({"data": controller(), "log": []}, **kw))
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=unifi", "-days", "2",
+                            "-keyout", d + "/k", "-out", d + "/c"], check=True, capture_output=True)
+            s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), kind)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(d + "/c", d + "/k")
+            s.socket = ctx.wrap_socket(s.socket, server_side=True)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            return takeover.read("127.0.0.1:%d" % s.server_port, "admin", self.password, self.code), kind.log
+        except takeover.Refused as exc:
+            return str(exc), kind.log
+        finally:
+            s.shutdown()
+            s.server_close()
+
+    password, code = "right", ""
+
+    def test_reads_from_every_kind_of_unifi(self):
+        for kw in ({"os": False}, {}, {"open_status": False}):      # classic, UniFi OS, and UniFi OS that says nothing before the sign-in
+            p, log = self.unifi(**kw)
+            self.assertIsInstance(p, dict, p)
+            self.assertEqual([n["name"] for n in p["networks"]], ["Home", "Kids", "Guests", "IoT"])
+            self.assertEqual(len([x for x in log if x.endswith("/login")]), 1, log)
+
+    def test_says_what_is_wrong_with_the_sign_in(self):
+        self.assertIn("still starting", self.unifi(up=False)[0])
+        self.assertIn("asks for a code", self.unifi(code="123456")[0])
+        self.code = "123456"
+        self.assertIsInstance(self.unifi(code="123456")[0], dict)
+        self.password, self.code = "wrong", ""
+        for os_ in (True, False):
+            said, log = self.unifi(os=os_)
+            self.assertIn("does not accept this name and password", said)
+            self.assertEqual(len([x for x in log if x.endswith("/login")]), 1, log)     # one wrong try, not three: UniFi counts them
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))        # taken, but nobody listens
+        with self.assertRaisesRegex(takeover.Refused, "Nothing answers at 127.0.0.1.*refused"):
+            takeover.read("127.0.0.1:%d" % s.getsockname()[1], "admin", "x")
+        s.close()
+
     def judge(self, files):
         if NFT:
             for k in [k for k in files if k.endswith("firewall-safe.nft")]:

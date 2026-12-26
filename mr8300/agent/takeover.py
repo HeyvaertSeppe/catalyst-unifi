@@ -44,56 +44,95 @@ class Controller:
                                                 urllib.request.HTTPCookieProcessor(self.jar)).open
         self.ports = [int(port)] if port and port != "8080" else [8443, 443, 11443]
 
-    def call(self, path, body=None, timeout=20):
+    def call(self, path, body=None, timeout=20, cookie=""):
         r = urllib.request.Request(self.base + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
         for c in self.jar:
             if c.name == "csrf_token":
                 self.token = c.value
         if self.token:
             r.add_header("X-Csrf-Token", self.token)
+        if cookie:
+            r.add_header("Cookie", cookie)
         try:
             with self.open(r, timeout=timeout) as f:
                 self.token = f.headers.get("X-Csrf-Token") or self.token
                 return f.status, json.loads(f.read(20 << 20) or b"null")
         except urllib.error.HTTPError as exc:
+            self.token = exc.headers.get("X-Csrf-Token") or self.token
             try:
                 return exc.code, json.loads(exc.read(100000))
             except ValueError:
                 return exc.code, None
 
+    def kind(self):
+        """What is on this port: "network", the classic UniFi Network; "os", UniFi OS, with Network behind /proxy/network; "" when it
+        may be UniFi OS too, but does not show it. OSError when nothing answers. The password goes nowhere yet."""
+        for path, kind in (("/status", "network"), ("/proxy/network/status", "os")):
+            try:
+                status, a = self.call(path, timeout=6)
+            except ValueError:          # UniFi OS answers every address that it does not know with its own page
+                continue
+            if isinstance(a, dict) and "rc" in (a.get("meta") or {}):
+                if a["meta"].get("up") is False:
+                    raise Refused("UniFi Network on %s is still starting. Try again in a minute" % self.host)
+                return kind
+            if kind == "os" and status == 401 and isinstance(a, dict) and "error" in a:     # sign in first: that is how UniFi OS says it
+                return kind
+        try:
+            with self.open(self.base + "/", timeout=6) as f:
+                return "os" if b"unifi" in f.read(1 << 20).lower() else ""
+        except urllib.error.HTTPError:
+            return ""
+
     def login(self, user, password, code=""):
-        seen, last = [], None
+        found, last = [], None
         for port in self.ports:
             self.base = "https://%s:%d" % (self.host, port)
             try:
-                status, _ = self.call("/status", timeout=6)
-            except (OSError, ValueError) as exc:
-                last = exc
-                continue
-            seen.append(port)
-            # a console answers the sign-in of the classic one with 404 (or with its page)
-            for path, root, key in (("/api/login", "", "ubic_2fa_token"), ("/api/auth/login", "/proxy/network", "token")):
-                body = {"username": user, "password": password, "rememberMe": False, "strict": True}
-                if code:
-                    body[key] = code
-                try:
-                    status, a = self.call(path, body)
-                except ValueError:
-                    continue
-                text = json.dumps(a or {})
-                if status == 200 and isinstance(a, dict) and (a.get("meta", {}).get("rc") == "ok" if not root else True):
-                    self.root, self.path = root, "/api/logout" if not root else "/api/auth/logout"
-                    return
-                if status in (404, 405) or a is None:
-                    continue
-                if "2fa" in text.lower() or "mfa" in text.lower() or status == 499:
-                    raise Refused("This account asks for a code (two-step sign-in). Fill in the code too, or make a local account in UniFi for this")
-                if status == 429 or "limit" in text.lower():
-                    raise Refused("Too many tries. UniFi wants you to wait a few minutes")
-                raise Refused("UniFi does not accept this name and password")
-        if seen:
-            raise Refused("What answers at %s is not a UniFi controller" % self.host)
-        raise Refused("Nothing answers at %s. Is this the address of your UniFi controller? (%s)" % (self.host, last))
+                found.append((self.kind(), self.base))
+            except OSError as exc:
+                last = getattr(exc, "reason", None) or exc
+        if not found:
+            raise Refused("Nothing answers at %s. Is this the address of your UniFi controller? (%s)" % (self.host, re.sub(r"^\[Errno -?\d+\] ", "", str(last))))
+        # what is surely UniFi goes first; of the others the port that only UniFi OS Server uses
+        for kind, self.base in sorted(found, key=lambda f: (not f[0], not f[1].endswith(":11443"))):
+            if self.enter(kind, user, password, code):
+                return
+        raise Refused("What answers at %s is not a UniFi controller. Does its address in the browser have a number at the end, like :8443? Then add that" % self.host)
+
+    def enter(self, kind, user, password, code):
+        """The one sign-in. False when there is no such thing on this port."""
+        body = {"username": user, "password": password, "rememberMe": False}
+        if kind == "network":
+            self.root, self.path, path = "", "/api/logout", "/api/login"
+            body.update({"strict": True}, **({"ubic_2fa_token": code} if code else {}))
+        else:
+            self.root, self.path, path = "/proxy/network", "/api/auth/logout", "/api/auth/login"
+        try:
+            status, a = self.call(path, body)
+            if status == 499 and code and kind != "network":        # UniFi OS wants the code in a second step, with the cookie of the first
+                cookie = str(((a or {}).get("data") or {}).get("mfaCookie") or "").split(";")[0]
+                if re.match(r"^[\w-]+=[^\s;]+$", cookie):
+                    status, a = self.call(path, dict(body, token=code), cookie=cookie)
+                    if status == 499:
+                        raise Refused("UniFi does not accept this code. Wait for the next one")
+        except ValueError:
+            return False
+        except OSError as exc:
+            raise Refused("The controller stopped answering: %s" % exc)
+        if not isinstance(a, dict) or status in (404, 405):
+            if status >= 500:
+                raise Refused("UniFi on %s is still starting, or has a problem (%d). Try again in a minute" % (self.host, status))
+            return False
+        text = json.dumps(a).lower()
+        if status == 200 and (kind != "network" or (a.get("meta") or {}).get("rc") == "ok"):
+            return True
+        if status == 499 or "2fa" in text or "mfa" in text:
+            raise Refused("This account asks for a code (two-step sign-in). Fill in the code too, or make a local account in UniFi for this")
+        if status == 429 or "limit" in text:
+            raise Refused("Too many tries. UniFi wants you to wait a few minutes")
+        raise Refused("UniFi does not accept this name and password" + ("" if kind == "network" else
+                      ". Is it the account of ui.com? Then make a local account: in UniFi OS, Admins & Users, restricted to local access"))
 
     def logout(self):
         try:
@@ -113,6 +152,8 @@ class Controller:
             return a.get("data") or []
         if path.startswith("/v2/"):
             return []           # an older version without that part
+        if status >= 500:
+            raise Refused("UniFi Network on %s is still starting, or has a problem (%d). Try again in a minute" % (self.host, status))
         raise Refused("This account may not read the settings (%s). Use one that is an administrator" % path.split("/")[-1])
 
 
