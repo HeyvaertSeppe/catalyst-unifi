@@ -289,7 +289,10 @@ switch has no name server. During a download it sets `file prompt quiet`, and pu
 
 ### Update by hand
 
-For a switch without internet, with *No updates*, with version 2.3 or older (once), or with an IOS before 15.2 (always). It is the same for every 2960:
+For a switch without internet, with *No updates*, with version 2.3 or older (once), or with an IOS before 15.2 (always). It is the same for every 2960.
+
+**You have an old version, from before the switch had its own page?** This is the way too. Do not press *Forget* in UniFi and do not run `unifi forget`: the switch stays adopted, with
+the same settings. The page comes with it, and from then on the switch finds new versions by itself.
 
 1. Download [`catalyst-2960.zip`][catalyst-2960.zip]. It is always the newest version, and has the files for all models.
 2. Unpack it, and copy `install.tcl` and `unifi2960x.tcl` to the flash, over the old ones: by [SCP, TFTP or USB stick](#install), as in step 1 of the installation.
@@ -299,7 +302,8 @@ For a switch without internet, with *No updates*, with version 2.3 or older (onc
        tclsh flash:install.tcl
 
    It makes a backup, puts the new version in the place of the old one and starts it. The network goes on working; the adoption and what you chose stay.
-4. Check it: `unifi status` shows the new version within some minutes, and so does the page of the switch, *Settings*.
+4. Check it: `unifi status` shows the new version within some minutes, and so does the page of the switch, *Settings*. The page is on `https://<address of the switch>`; sign in as with SSH.
+5. All well? `write memory`, so that it is still there after a restart.
 
 The page of the switch is in `install.tcl`, so take both files, also when only one seems to have changed.
 
