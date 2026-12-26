@@ -1,4 +1,4 @@
-# TP-Link EAP245 as a UniFi access point
+# Project Unified: TP-Link EAP245 as a UniFi access point
 
 An image that turns a TP-Link Omada EAP245 into an access point that UniFi Network sees as a **UAP-AC-Pro**, the UniFi model closest to it:
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,

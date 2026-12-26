@@ -9,12 +9,12 @@ set PAGE {<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Switch</title>
+<title>Project Unified</title>
 <!-- unifi-web -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='9' width='30' height='14' rx='3' fill='%23e9ebee'/%3E%3Cg fill='%23006fff'%3E%3Crect x='5' y='13' width='5' height='6' rx='1'/%3E%3Crect x='13' y='13' width='5' height='6' rx='1'/%3E%3Crect x='21' y='13' width='5' height='6' rx='1'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6.5 28.5V13.5a9.5 9.5 0 1 1 9.5 9.5' fill='none' stroke='%23006fff' stroke-width='4.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='13.5' r='2.9' fill='%23006fff'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#f4f5f6;--card:#fff;--line:#e4e6e9;--text:#212327;--soft:#6a717a;--blue:#006fff;--blue2:#005ed9;--on:#fff;--tint:#e8f1ff;--field:#f1f2f4;--ok:#2f9e5a;--warn:#c47a00;--bad:#d9363e;--badtint:#fdecec;--disc:#eef0f3;--plate:#23262b;--hole:#3b4048;--digit:#c9cfd7;--shadow:0 1px 2px rgba(20,25,35,.05)}
-@media (prefers-color-scheme:dark){:root{--bg:#131416;--card:#1c1e21;--line:#2c2f34;--text:#e8eaed;--soft:#9aa1ab;--blue:#4797ff;--blue2:#6aabff;--on:#08131f;--tint:#172a45;--field:#26292e;--ok:#4cc27c;--warn:#e5a33a;--bad:#f0686e;--badtint:#3a1f22;--disc:#2a2d32;--plate:#0f1012;--hole:#33373e;--shadow:none}}
+:root{--bg:#f4f5f6;--card:#fff;--line:#e4e6e9;--text:#212327;--soft:#6a717a;--blue:#006fff;--blue2:#005ed9;--on:#fff;--tint:#e8f1ff;--field:#f1f2f4;--ok:#2f9e5a;--warn:#c47a00;--bad:#d9363e;--badtint:#fdecec;--hole:#24262a;--shadow:0 1px 2px rgba(20,25,35,.05)}
+@media (prefers-color-scheme:dark){:root{--bg:#131416;--card:#1c1e21;--line:#2c2f34;--text:#e8eaed;--soft:#9aa1ab;--blue:#4797ff;--blue2:#6aabff;--on:#08131f;--tint:#172a45;--field:#26292e;--ok:#4cc27c;--warn:#e5a33a;--bad:#f0686e;--badtint:#3a1f22;--hole:#4a4e55;--shadow:none}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 "UI Sans","Lato",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
@@ -39,15 +39,14 @@ input[type=text]:focus,input[type=password]:focus,select:focus{outline:0;border-
 input:disabled{opacity:.6}
 .err{color:var(--bad);margin-top:10px}
 .err:empty{margin-top:0}
-.pic{color:var(--blue);aspect-ratio:120/44;height:auto;display:block}
+.logo{aspect-ratio:187/32;height:26px;width:auto;flex:none;display:block}
 .gate{min-height:100%;display:grid;place-items:center;padding:24px 16px}
 .gate form{width:100%;max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:32px 28px 26px;box-shadow:var(--shadow);text-align:center}
-.gate .pic{width:140px;margin:0 auto 18px}
+.gate .logo{height:34px;margin:0 auto 22px}
 .gate label{text-align:left}
 .gate button{width:100%;margin-top:18px}
 header{height:52px;display:flex;align-items:center;gap:10px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
-header svg{width:44px;height:16px;color:var(--blue)}
-header b{font-size:15px}
+header .at{color:var(--soft);border-left:1px solid var(--line);padding-left:14px;margin-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header .r{margin-left:auto}
 header .r button{background:none;color:var(--soft);padding:6px 8px;min-height:0}
 header .r button:hover{color:var(--text)}
@@ -61,9 +60,6 @@ main{flex:1;min-width:0;padding:22px 20px 60px}
 main>section>h1{margin-bottom:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:20px;margin-bottom:16px}
 .card>p{margin-top:4px;max-width:66ch}
-.hero{display:flex;gap:24px;align-items:center}
-.hero .pic{width:170px;flex:none}
-.hero h1{margin-bottom:2px}
 .state{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--soft);flex:none}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
@@ -79,17 +75,20 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular
 #phint{margin-top:12px}
 .bar{height:6px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:14px}
 .bar i{display:block;height:100%;width:0;background:var(--blue)}
-.face{overflow-x:auto;background:var(--plate);border-radius:8px;padding:12px;display:flex;gap:14px;min-height:85px}
-.face div{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,28px);grid-auto-columns:minmax(26px,1fr);gap:5px;max-width:240px}
-.face button{position:relative;min-height:0;padding:0;border-radius:4px;background:var(--hole);color:var(--digit);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
-.face button:hover{background:var(--hole);box-shadow:0 0 0 2px var(--digit)}
-.face button[aria-pressed=true]{box-shadow:0 0 0 2px #fff}
-.face b{position:absolute;right:1px;top:-1px;font-size:9px;line-height:1.2}
-.face .s100,.face .s100:hover,.legend .s100{background:#e2a23b;color:#1d1405}
-.face .s1000,.face .s1000:hover,.legend .s1000{background:#35b36b;color:#04190d}
-.face .s10000,.face .s10000:hover,.legend .s10000{background:#3f8fff;color:#04142b}
-.face .bad,.face .bad:hover,.legend .bad{background:#c9474d;color:#fff}
-.face .up{outline:2px dotted var(--digit);outline-offset:1px}
+.face{overflow-x:auto;padding:3px;margin:0 -3px}
+.state~.face{margin-top:15px}
+.front{position:relative;aspect-ratio:890/88;min-width:700px}
+.front>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.front button{position:absolute;min-height:0;padding:0;border-radius:3px;background:none;color:#4a4e55;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.front button svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.front button:hover,.front button:focus-visible{background:none;box-shadow:0 0 0 2px #9fc6ff;z-index:1}
+.front button[aria-pressed=true]{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--blue);z-index:1}
+.front span{position:relative;color:#eef0f3;text-shadow:0 0 2px #000,0 0 2px #000;opacity:0}
+.front button:hover span,.front [aria-pressed=true] span,#portpage .front span{opacity:1}
+.front b{position:absolute;right:0;top:-1px;font-size:9px;line-height:1;color:#ffd83d;text-shadow:0 0 2px #000,0 0 2px #000}
+.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
+.front .up{outline:2px dotted #fff;outline-offset:-1px}
+.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
 .legend{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--soft);font-size:12.5px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--hole);margin-right:6px;vertical-align:-1px}
 .scroll{overflow-x:auto}
@@ -129,7 +128,7 @@ nav button{padding:8px 11px;flex:none}
 nav button svg{display:none}
 main{padding:12px 12px 48px}
 .two{grid-template-columns:1fr}
-.hero{gap:16px;align-items:flex-start}.hero .pic{width:96px}
+header .at{display:none}
 }
 .offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
 .offer button{flex:none}
@@ -142,12 +141,13 @@ a{color:var(--blue)}
 </head>
 <body>
 <svg class="defs" width="0" height="0" aria-hidden="true">
-<symbol id="sw" viewBox="0 0 120 44"><rect x="1" y="1" width="118" height="42" rx="7" fill="var(--disc)" stroke="var(--line)" stroke-width="1.5"/><g class="lamp" fill="currentColor"><rect x="12" y="10" width="10" height="10" rx="2"/><rect x="26" y="10" width="10" height="10" rx="2"/><rect x="40" y="10" width="10" height="10" rx="2"/><rect x="54" y="10" width="10" height="10" rx="2"/><rect x="68" y="10" width="10" height="10" rx="2"/><rect x="12" y="24" width="10" height="10" rx="2"/><rect x="26" y="24" width="10" height="10" rx="2"/><rect x="40" y="24" width="10" height="10" rx="2"/><rect x="54" y="24" width="10" height="10" rx="2"/><rect x="68" y="24" width="10" height="10" rx="2"/></g><rect x="92" y="14" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+<defs><linearGradient id="grey" x2="0" y2="1"><stop offset="0" stop-color="#888b92"/><stop offset=".1" stop-color="#74777e"/><stop offset="1" stop-color="#63666d"/></linearGradient><linearGradient id="dark" x2="0" y2="1"><stop offset="0" stop-color="#55565c"/><stop offset=".1" stop-color="#3d3e44"/><stop offset="1" stop-color="#313237"/></linearGradient><linearGradient id="shield" x2="0" y2="1"><stop offset="0" stop-color="#b7b9bd"/><stop offset=".5" stop-color="#f1f2f3"/><stop offset="1" stop-color="#b7b9bd"/></linearGradient><pattern id="holes" width="6" height="6" patternUnits="userSpaceOnUse"><path fill="#26282c" d="M1 1h3.6v3.6H1z"/></pattern></defs>
+<symbol id="logo" viewBox="0 0 187 32"><path d="M6.5 28.5V13.5a9.5 9.5 0 1 1 9.5 9.5" fill="none" stroke="var(--blue)" stroke-width="4.4" stroke-linecap="round"/><circle cx="16" cy="13.5" r="2.9" fill="var(--blue)"/><path fill="currentColor" d="M43.4 17.9V15.7H47.3Q48.1 15.7 48.7 15.4Q49.3 15.1 49.6 14.5Q50 13.9 50 13.1Q50 12.3 49.6 11.7Q49.3 11.1 48.7 10.8Q48.1 10.5 47.3 10.5H43.4V8.3H47.4Q48.8 8.3 50 8.9Q51.2 9.5 51.8 10.6Q52.5 11.6 52.5 13.1Q52.5 14.5 51.8 15.6Q51.2 16.7 50 17.3Q48.8 17.9 47.4 17.9ZM41.7 23.7V8.3H44.2V23.7ZM54.6 23.7V13.1H57V23.7ZM57 17.8 56.2 17.4Q56.2 15.4 57.1 14.2Q58 12.9 59.8 12.9Q60.6 12.9 61.2 13.2Q61.9 13.5 62.4 14.1L60.8 15.8Q60.5 15.4 60.2 15.3Q59.8 15.2 59.4 15.2Q58.4 15.2 57.7 15.8Q57 16.5 57 17.8ZM68.1 23.9Q66.6 23.9 65.3 23.2Q64.1 22.4 63.3 21.2Q62.6 19.9 62.6 18.4Q62.6 16.9 63.3 15.6Q64.1 14.4 65.3 13.7Q66.6 12.9 68.1 12.9Q69.7 12.9 70.9 13.6Q72.2 14.4 72.9 15.6Q73.7 16.9 73.7 18.4Q73.7 19.9 72.9 21.2Q72.2 22.4 70.9 23.2Q69.7 23.9 68.1 23.9ZM68.1 21.6Q69 21.6 69.7 21.2Q70.4 20.8 70.8 20Q71.2 19.3 71.2 18.4Q71.2 17.5 70.8 16.8Q70.4 16.1 69.7 15.7Q69 15.3 68.1 15.3Q67.2 15.3 66.5 15.7Q65.8 16.1 65.5 16.8Q65.1 17.5 65.1 18.4Q65.1 19.3 65.5 20Q65.8 20.8 66.5 21.2Q67.2 21.6 68.1 21.6ZM74.6 28.3Q73.5 28.3 72.8 28Q72.1 27.6 71.5 26.9L73 25.4Q73.3 25.7 73.6 25.9Q73.9 26.1 74.4 26.1Q75 26.1 75.5 25.7Q75.9 25.3 75.9 24.6V13.1H78.3V24.6Q78.3 25.8 77.8 26.6Q77.3 27.5 76.4 27.9Q75.6 28.3 74.6 28.3ZM77.1 11.2Q76.5 11.2 76.1 10.8Q75.7 10.4 75.7 9.8Q75.7 9.1 76.1 8.7Q76.5 8.3 77.1 8.3Q77.8 8.3 78.2 8.7Q78.6 9.1 78.6 9.8Q78.6 10.4 78.2 10.8Q77.8 11.2 77.1 11.2ZM85.9 23.9Q84.3 23.9 83 23.2Q81.8 22.5 81 21.2Q80.3 20 80.3 18.4Q80.3 16.9 81 15.6Q81.8 14.4 83 13.6Q84.2 12.9 85.8 12.9Q87.2 12.9 88.4 13.6Q89.5 14.3 90.1 15.5Q90.8 16.7 90.8 18.2Q90.8 18.4 90.8 18.7Q90.7 19 90.7 19.3H82V17.3H89.4L88.5 18.1Q88.5 17.2 88.1 16.5Q87.8 15.8 87.2 15.5Q86.6 15.1 85.7 15.1Q84.8 15.1 84.1 15.5Q83.4 15.9 83.1 16.6Q82.7 17.4 82.7 18.4Q82.7 19.3 83.1 20.1Q83.5 20.8 84.2 21.2Q84.9 21.7 85.9 21.7Q86.7 21.7 87.4 21.4Q88.1 21.1 88.6 20.5L90.1 22.1Q89.3 23 88.2 23.5Q87.1 23.9 85.9 23.9ZM97.6 23.9Q96 23.9 94.8 23.2Q93.5 22.5 92.8 21.2Q92.1 20 92.1 18.4Q92.1 16.9 92.8 15.6Q93.5 14.4 94.8 13.6Q96 12.9 97.6 12.9Q98.8 12.9 99.9 13.4Q101 13.9 101.7 14.7L100.1 16.4Q99.7 15.8 99 15.5Q98.4 15.3 97.6 15.3Q96.7 15.3 96 15.7Q95.3 16.1 94.9 16.8Q94.5 17.5 94.5 18.4Q94.5 19.3 94.9 20.1Q95.3 20.8 96 21.2Q96.7 21.6 97.6 21.6Q98.4 21.6 99 21.3Q99.7 21 100.1 20.5L101.7 22.1Q101 23 99.9 23.4Q98.8 23.9 97.6 23.9ZM104.9 23.7V8.7H107.3V23.7ZM102.3 15.3V13.1H109.8V15.3ZM122.3 23.9Q120.5 23.9 119.1 23.1Q117.7 22.3 116.9 21Q116.1 19.6 116.1 17.8V8.3H118.7V17.8Q118.7 18.9 119.1 19.8Q119.6 20.6 120.4 21Q121.2 21.5 122.3 21.5Q123.3 21.5 124.1 21Q124.9 20.6 125.3 19.8Q125.8 18.9 125.8 17.8V8.3H128.3V17.9Q128.3 19.6 127.5 21Q126.7 22.3 125.4 23.1Q124 23.9 122.3 23.9ZM138.4 23.7V17.6Q138.4 16.6 137.7 15.9Q137.1 15.2 136 15.2Q135.3 15.2 134.8 15.5Q134.2 15.8 133.9 16.4Q133.6 16.9 133.6 17.6L132.6 17.1Q132.6 15.9 133.2 14.9Q133.7 14 134.6 13.5Q135.6 12.9 136.7 12.9Q137.9 12.9 138.8 13.5Q139.8 14.1 140.3 15.1Q140.8 16 140.8 17.1V23.7ZM131.2 23.7V13.1H133.6V23.7ZM143.3 23.7V13.1H145.7V23.7ZM144.5 11.2Q143.9 11.2 143.5 10.8Q143.1 10.4 143.1 9.8Q143.1 9.1 143.5 8.7Q143.9 8.3 144.5 8.3Q145.2 8.3 145.6 8.7Q146 9.1 146 9.8Q146 10.4 145.6 10.8Q145.2 11.2 144.5 11.2ZM149.9 23.7V11.8Q149.9 10.5 150.4 9.6Q151 8.7 151.9 8.2Q152.9 7.6 154.1 7.6Q155.1 7.6 155.8 8Q156.5 8.3 157.1 8.9L155.5 10.5Q155.2 10.2 154.9 10.1Q154.6 9.9 154.1 9.9Q153.3 9.9 152.8 10.4Q152.3 10.9 152.3 11.7V23.7ZM147.4 15.3V13.1H155.5V15.3ZM157.3 23.7V13.1H159.7V23.7ZM158.5 11.2Q157.9 11.2 157.5 10.8Q157.1 10.4 157.1 9.8Q157.1 9.1 157.5 8.7Q157.9 8.3 158.5 8.3Q159.2 8.3 159.6 8.7Q160 9.1 160 9.8Q160 10.4 159.6 10.8Q159.2 11.2 158.5 11.2ZM167.4 23.9Q165.8 23.9 164.5 23.2Q163.2 22.5 162.5 21.2Q161.8 20 161.8 18.4Q161.8 16.9 162.5 15.6Q163.2 14.4 164.5 13.6Q165.7 12.9 167.2 12.9Q168.7 12.9 169.8 13.6Q171 14.3 171.6 15.5Q172.3 16.7 172.3 18.2Q172.3 18.4 172.2 18.7Q172.2 19 172.1 19.3H163.5V17.3H170.9L170 18.1Q169.9 17.2 169.6 16.5Q169.3 15.8 168.7 15.5Q168.1 15.1 167.2 15.1Q166.3 15.1 165.6 15.5Q164.9 15.9 164.5 16.6Q164.1 17.4 164.1 18.4Q164.1 19.3 164.5 20.1Q164.9 20.8 165.7 21.2Q166.4 21.7 167.3 21.7Q168.1 21.7 168.8 21.4Q169.5 21.1 170 20.5L171.6 22.1Q170.8 23 169.7 23.5Q168.6 23.9 167.4 23.9ZM178.6 23.9Q177.2 23.9 176 23.2Q174.9 22.5 174.2 21.2Q173.5 20 173.5 18.4Q173.5 16.9 174.2 15.6Q174.9 14.4 176 13.7Q177.2 12.9 178.6 12.9Q179.8 12.9 180.8 13.4Q181.7 14 182.3 14.9Q182.8 15.8 182.8 16.9V19.9Q182.8 21.1 182.3 22Q181.7 22.9 180.8 23.4Q179.8 23.9 178.6 23.9ZM179 21.6Q179.9 21.6 180.6 21.2Q181.3 20.8 181.6 20.1Q182 19.4 182 18.4Q182 17.5 181.6 16.7Q181.3 16 180.6 15.6Q179.9 15.2 179 15.2Q178.1 15.2 177.5 15.6Q176.8 16 176.4 16.7Q176 17.5 176 18.4Q176 19.4 176.4 20.1Q176.8 20.8 177.5 21.2Q178.1 21.6 179 21.6ZM184.3 23.7H181.9V20.9L182.3 18.3L181.9 15.7V7.9H184.3Z"/></symbol>
 </svg>
 
 <div id="gate" class="gate" hidden>
 <form id="login">
-<svg class="pic" aria-hidden="true"><use href="#sw"/></svg>
+<svg class="logo" role="img" aria-label="Project Unified"><use href="#logo"/></svg>
 <h1 class="product">Switch</h1>
 <p class="soft">Sign in to this switch</p>
 <label class="f">Password<input type="password" id="pw" autocomplete="current-password" required></label>
@@ -157,7 +157,7 @@ a{color:var(--blue)}
 </div>
 
 <div id="app" hidden>
-<header><svg aria-hidden="true"><use href="#sw"/></svg><b class="product">Switch</b><span class="r"><button id="out" hidden>Sign Out</button></span></header>
+<header><svg class="logo" role="img" aria-label="Project Unified"><use href="#logo"/></svg><span class="product at">Switch</span><span class="r"><button id="out" hidden>Sign Out</button></span></header>
 <div class="app">
 <nav aria-label="Pages">
 <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="6" width="15" height="8" rx="2"/><path d="M6 9v2M9 9v2M12 9v2"/></svg>Overview</button>
@@ -171,11 +171,10 @@ a{color:var(--blue)}
 
 <section id="overview" hidden>
 <div class="card offer" id="offer" hidden><div><b></b><p class="soft"></p></div><button id="oshow">Show update</button></div>
-<div class="card hero">
-<svg class="pic" id="pic" aria-hidden="true"><use href="#sw"/></svg>
-<div><div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p></div>
+<div class="card">
+<div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p>
+<div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul>
 </div>
-<div class="card"><div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul></div>
 <div class="two">
 <div class="card"><h2>Details</h2><dl id="details"></dl></div>
 <div class="card"><h2>Now</h2><dl id="now"></dl><div id="poebar"><div class="bar"><i></i></div></div></div>
@@ -267,7 +266,7 @@ a{color:var(--blue)}
 </form>
 <p class="soft" id="ownpass" hidden>This page takes the users of the switch itself, the same as for SSH. To change a password, type on the switch: <code>configure terminal</code> and <code>username &lt;name&gt; privilege 15 secret &lt;new password&gt;</code>. To sign out, close the browser.</p>
 </div>
-<p class="soft">Free software under the GPL, without any warranty. Not made or supported by Ubiquiti or Cisco. <a href="https://github.com/HeyvaertSeppe/catalyst-unifi" target="_blank" rel="noreferrer noopener">Source, licences and help</a></p>
+<p class="soft">Project Unified is free software under the GPL, without any warranty. Not made or supported by Ubiquiti or Cisco. <a href="https://github.com/HeyvaertSeppe/catalyst-unifi" target="_blank" rel="noreferrer noopener">Source, licences and help</a></p>
 </section>
 
 <section id="logpage" hidden><h1>Log</h1><div class="card"><pre id="log" tabindex="0"></pre></div></section>
@@ -457,26 +456,74 @@ if (!p.poe) return "";
 if (p.poe.on) return p.poe.watts.toFixed(1) + " W";
 return /off|never/.test(p.poe.admin) ? "Off" : "";
 }
+function seats(s) {
+const dark = /3650/.test(s.model), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), te = cages.every(p => /^T/.test(p.name)), big = /-48/.test(s.model) || s.ports.some(p => !p.cage && nr(p) > 24);
+const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map();
+for (const p of s.ports) {
+if (p.cage) {
+const k = cages.indexOf(p), n = cages.length;
+at.set(p, dark ? n > 4 ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21] : n === 2 && te ? [800 + k * 40, 50, 31, 21] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23]);
+} else {
+const c = (nr(p) - 1 >> 1) + (big ? 0 : 12);
+at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
+}
+}
+return { dark, big, left, step, wide, at };
+}
+const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
+const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
+const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
+function body(s, f) {
+const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = s.poe.budget || /-(24|48)[FL]?P/.test(s.model), name = String(s.model || "").replace(/[^\w-]/g, "").replace(/^WS-/, "");
+const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
+const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
+const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
+let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
+if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3) + box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+for (let g = f.big ? 0 : 2; g < 4; g++) {
+const x = f.left + g * f.step;
+t += box(x - 3, 19, f.wide * 6 + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, f.wide * 6 + 1, 52, "url(#shield)", 1.5);
+if (!f.dark) t += box(x - 1, 75, f.wide * 6 + 2, 9, poe ? "#e3c43c" : "#8f9299", 1.5);
+}
+if (f.dark) {
+t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
+for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
+t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (s.ports.filter(p => p.cage).length > 4 ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
+if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
+} else {
+t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
+for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
+t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, "#d9dbdf", "end");
+if (!f.big) t += box(58, 21, 362, 52, "url(#holes)");
+}
+return t + "</svg>";
+}
 function face(s) {
-for (const box of all(".face")) {
-const at = box.contains(document.activeElement) ? document.activeElement.dataset.idx : null;
-const groups = [];
-s.ports.forEach((p, i) => {
-const b = el("button", p.idx), before = s.ports[i - 1];
-if (i % 12 === 0 && !p.cage || !before || p.cage !== before.cage) groups.push(el("div"));
-groups[groups.length - 1].append(b);
+const f = seats(s), pct = (v, of) => v / of * 100 + "%";
+for (const place of all(".face")) {
+const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
+front.innerHTML = body(s, f);
+for (const p of s.ports) {
+const [x, y, w, h] = f.at.get(p), b = el("button"), low = y > 40, bad = blocked(p), lit = bad || p.up;
+const lx = p.cage ? w / 2 + (f.dark || w > 30 ? 0 : low ? 6 : -6) : w / 2 + (low ? 7 : -7), ly = 79.5 - y;
+b.innerHTML = '<svg viewBox="0 0 ' + w + " " + h + '" aria-hidden="true">' + (p.cage ?
+box(.5, .5, w - 1, h - 1, "#c3c5c9", 1) + box(2.5, 2.5, w - 5, h - 5, bad ? "#6a1d21" : "#0d0e10") + (p.up ? box(4, 4, w - 8, h - 8, "#d5d7da", 1) + box(6, 5.5, w - 12, 4, "currentColor", 1) + box(7, h - 10, 6, 5, "#26282c", 1) + box(w - 13, h - 10, 6, 5, "#26282c", 1) : box(w / 2 - 5, h - 5.5, 10, 2.5, "#8b8e94")) :
+jack(low) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "") + (p.up ? box(5, 8.5, 18, 13, "#c4c7cc", 1.5) + box(7.5, 9.5, 13, 11, "currentColor", 3) + '<circle cx="14" cy="15" r="3.4" opacity=".28"/>' : "") + "</g>") +
+'<path transform="translate(' + lx + " " + ly + ')" d="' + (low && !p.cage || p.cage && low && !f.dark ? "M-4-2.8H4L0 3.2Z" : "M-4 2.8H4L0-3.2Z") + '" fill="' + (lit ? "currentColor" : f.dark ? "#85888f" : "#5b5e65") + '" stroke="#1b1c1f" stroke-width=".7"/></svg>';
+b.append(el("span", p.idx));
+b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
 b.dataset.idx = p.idx; b.type = "button";
-if (blocked(p)) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
+if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
 if (p.uplink) b.classList.add("up");
 if (p.poe && p.poe.on) b.append(el("b", "\u26A1"));
 b.setAttribute("aria-pressed", picked === p.idx);
 b.setAttribute("aria-label", "Port " + p.idx + ", " + word(p) + (p.poe && p.poe.on ? ", " + power(p) : ""));
 b.title = "Port " + p.idx + (p.label ? " \u00B7 " + p.label : "") + " \u00B7 " + word(p) + (p.uplink ? " \u00B7 uplink" : "");
 b.onclick = () => pick(p.idx);
-});
-groups.forEach(g => g.style.flex = Math.ceil(g.children.length / 2) + " 0 auto");
-box.replaceChildren(...groups);
-if (at) { const f = box.querySelector("[data-idx='" + at + "']"); if (f) f.focus({ preventScroll: true }); }
+front.append(b);
+}
+place.replaceChildren(front); place.scrollLeft = scroll;
+if (at) { const b = place.querySelector("[data-idx='" + at + "']"); if (b) b.focus({ preventScroll: true }); }
 }
 }
 function pick(idx) { picked = page === "portpage" && picked === idx ? null : idx; if (page === "portpage") { face(last); ports(last); } else show("portpage"); }
@@ -508,7 +555,7 @@ return t;
 }
 function render(s) {
 last = s;
-document.title = s.name; all(".product").forEach(e => e.textContent = s.name);
+document.title = s.name + " \u00B7 Project Unified"; all(".product").forEach(e => e.textContent = s.name);
 const [dot, text, about] = !s.controller ? ["seek", "Looking for your UniFi controller", "It searches the network of " + (s.ip || "the switch") + ". This can take some minutes."] :
 !s.adopted ? ["warn", "Ready to adopt", "Open UniFi on " + s.controller + ", go to UniFi Devices and click Adopt."] :
 s.ok ? ["ok", "Connected to UniFi", "Adopted by UniFi on " + s.controller + (s.applying ? ", which configures this switch." : ". It only looks for now: see the page UniFi.")] :
@@ -537,7 +584,7 @@ const log = $("#log"), end = log.scrollTop + log.clientHeight >= log.scrollHeigh
 log.textContent = s.log.join("\n") || "Nothing yet."; if (end) log.scrollTop = log.scrollHeight;
 }
 function updates(s) {
-const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of the UniFi agent.";
+const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of Project Unified.";
 $("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
 if (!u) return;
 const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;
@@ -633,6 +680,7 @@ proc ask {q} { puts -nonewline $q; catch {flush stdout}; return [string trim [ge
 proc stop {why} { puts "\n!! $why"; error "installation stopped" }
 proc find {name} { foreach d {usbflash0: usbflash1: flash:} { if {[file exists $d$name]} { return $d$name } }; return "" }
 proc install {} {
+    puts "\nProject Unified for the Catalyst 2960-X"
     set me [find unifi2960x.tcl]
     foreach d {usbflash0: usbflash1:} { if {[file exists ${d}unifi2960x.tcl]} { set me ${d}unifi2960x.tcl; break } }
     if {[string equal $me ""]} { stop "unifi2960x.tcl is not on the USB stick and not in flash:" }

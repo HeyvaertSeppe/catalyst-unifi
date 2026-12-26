@@ -1,4 +1,4 @@
-# TP-Link EAP225 as a UniFi access point
+# Project Unified: TP-Link EAP225 as a UniFi access point
 
 The same as for the [EAP245](../eap245/README.md): OpenWrt 25.12.7 with [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt)
 (GPL-2.0-or-later), on the access point itself, no Ubiquiti software. UniFi sees it as a **UAP-AC-LR**, the model with the same speeds: 450 Mbps on

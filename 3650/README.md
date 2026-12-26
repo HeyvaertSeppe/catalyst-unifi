@@ -1,4 +1,4 @@
-# Catalyst 3650 in UniFi
+# Project Unified: Catalyst 3650 in UniFi
 
 *Another device? See the [overview](../README.md).*
 

@@ -1,6 +1,11 @@
-# Cisco Catalyst and TP-Link EAP in UniFi
+<h1>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="logo/project-unified-dark.svg">
+<img src="logo/project-unified.svg" alt="Project Unified" height="60">
+</picture>
+</h1>
 
-Software that makes devices of other brands appear in your own **UniFi Network** controller: you adopt them, see their ports or Wi-Fi clients, and
+**Cisco Catalyst and TP-Link EAP in UniFi.** Project Unified makes devices of other brands appear in your own **UniFi Network** controller: you adopt them, see their ports or Wi-Fi clients, and
 set them up there. It runs **on the device itself**, so there is no extra computer. Every device finds your controller by itself, has a web
 page of its own, and gets new versions from here.
 

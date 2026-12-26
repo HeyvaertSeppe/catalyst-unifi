@@ -1,4 +1,4 @@
-Cisco Catalyst and TP-Link EAP in UniFi
+Project Unified: Cisco Catalyst and TP-Link EAP in UniFi
 
 Everything in this repository is under the GNU General Public License, version 3 (LICENSE), except:
 
@@ -6,10 +6,14 @@ Everything in this repository is under the GNU General Public License, version 3
   dist/eap245/, dist/eap225/                  images of OpenWrt and unifi-openwrt: SOURCES.md has the parts, their licences
                                               and their source code
 
-This project is not affiliated with, endorsed or supported by Ubiquiti Inc., Cisco Systems, Inc., TP-Link or the OpenWrt
+Project Unified is not affiliated with, endorsed or supported by Ubiquiti Inc., Cisco Systems, Inc., TP-Link or the OpenWrt
 project. UniFi and Ubiquiti are trademarks of Ubiquiti Inc.; Cisco, Catalyst and IOS of Cisco Systems, Inc.; TP-Link and Omada of
 TP-Link; OpenWrt of its owner. The names are used only to say what this software works with. The web pages are made for this
-project: no text, picture, font or code in them comes from one of these companies.
+project: no text, picture, font or code in them comes from one of these companies. The fronts of the switches and the access point
+in them were drawn for this project after the real devices, without the logos of their makers.
+
+The logo of Project Unified (logo/) was made for this project and is no logo of Ubiquiti. Its letters are outlines from the
+typeface Outfit, Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts), SIL Open Font License 1.1.
 
 No software, firmware or documentation of Ubiquiti, Cisco or TP-Link is in this repository. The address, size and hash of four
 firmware files of TP-Link are; an access point fetches such a file from TP-Link's own server when its owner asks for it.

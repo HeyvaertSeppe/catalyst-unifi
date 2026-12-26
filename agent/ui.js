@@ -31,26 +31,76 @@ function power(p) {
   if (p.poe.on) return p.poe.watts.toFixed(1) + " W";
   return /off|never/.test(p.poe.admin) ? "Off" : "";
 }
+// The front of this very model, to scale: half millimetres, 890 wide and 88 high. Drawn for this project after the real one.
+function seats(s) {
+  const dark = /3650/.test(s.model), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), te = cages.every(p => /^T/.test(p.name)), big = /-48/.test(s.model) || s.ports.some(p => !p.cage && nr(p) > 24);
+  const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map();
+  for (const p of s.ports) {
+    if (p.cage) {
+      const k = cages.indexOf(p), n = cages.length;
+      at.set(p, dark ? n > 4 ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21] : n === 2 && te ? [800 + k * 40, 50, 31, 21] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23]);
+    } else {
+      const c = (nr(p) - 1 >> 1) + (big ? 0 : 12);
+      at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
+    }
+  }
+  return { dark, big, left, step, wide, at };
+}
+const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
+const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
+const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
+function body(s, f) {
+  const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = s.poe.budget || /-(24|48)[FL]?P/.test(s.model), name = String(s.model || "").replace(/[^\w-]/g, "").replace(/^WS-/, "");
+  const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
+  const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
+  const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
+  let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
+  if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3) + box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+  for (let g = f.big ? 0 : 2; g < 4; g++) {
+    const x = f.left + g * f.step;
+    t += box(x - 3, 19, f.wide * 6 + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, f.wide * 6 + 1, 52, "url(#shield)", 1.5);
+    if (!f.dark) t += box(x - 1, 75, f.wide * 6 + 2, 9, poe ? "#e3c43c" : "#8f9299", 1.5);
+  }
+  if (f.dark) {
+    t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
+    for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
+    t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (s.ports.filter(p => p.cage).length > 4 ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
+    if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
+  } else {
+    t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
+    for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
+    t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, "#d9dbdf", "end");
+    if (!f.big) t += box(58, 21, 362, 52, "url(#holes)");
+  }
+  return t + "</svg>";
+}
 function face(s) {
-  for (const box of all(".face")) {
-    const at = box.contains(document.activeElement) ? document.activeElement.dataset.idx : null;
-    const groups = [];
-    s.ports.forEach((p, i) => {
-      const b = el("button", p.idx), before = s.ports[i - 1];
-      if (i % 12 === 0 && !p.cage || !before || p.cage !== before.cage) groups.push(el("div"));
-      groups[groups.length - 1].append(b);
+  const f = seats(s), pct = (v, of) => v / of * 100 + "%";
+  for (const place of all(".face")) {
+    const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
+    front.innerHTML = body(s, f);
+    for (const p of s.ports) {
+      const [x, y, w, h] = f.at.get(p), b = el("button"), low = y > 40, bad = blocked(p), lit = bad || p.up;
+      // the light of a copper port is in the strip below, an arrow up or down; that of a slot below it
+      const lx = p.cage ? w / 2 + (f.dark || w > 30 ? 0 : low ? 6 : -6) : w / 2 + (low ? 7 : -7), ly = 79.5 - y;
+      b.innerHTML = '<svg viewBox="0 0 ' + w + " " + h + '" aria-hidden="true">' + (p.cage ?
+        box(.5, .5, w - 1, h - 1, "#c3c5c9", 1) + box(2.5, 2.5, w - 5, h - 5, bad ? "#6a1d21" : "#0d0e10") + (p.up ? box(4, 4, w - 8, h - 8, "#d5d7da", 1) + box(6, 5.5, w - 12, 4, "currentColor", 1) + box(7, h - 10, 6, 5, "#26282c", 1) + box(w - 13, h - 10, 6, 5, "#26282c", 1) : box(w / 2 - 5, h - 5.5, 10, 2.5, "#8b8e94")) :
+        jack(low) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "") + (p.up ? box(5, 8.5, 18, 13, "#c4c7cc", 1.5) + box(7.5, 9.5, 13, 11, "currentColor", 3) + '<circle cx="14" cy="15" r="3.4" opacity=".28"/>' : "") + "</g>") +
+        '<path transform="translate(' + lx + " " + ly + ')" d="' + (low && !p.cage || p.cage && low && !f.dark ? "M-4-2.8H4L0 3.2Z" : "M-4 2.8H4L0-3.2Z") + '" fill="' + (lit ? "currentColor" : f.dark ? "#85888f" : "#5b5e65") + '" stroke="#1b1c1f" stroke-width=".7"/></svg>';
+      b.append(el("span", p.idx));
+      b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
       b.dataset.idx = p.idx; b.type = "button";
-      if (blocked(p)) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
+      if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
       if (p.uplink) b.classList.add("up");
       if (p.poe && p.poe.on) b.append(el("b", "\u26A1"));
       b.setAttribute("aria-pressed", picked === p.idx);
       b.setAttribute("aria-label", "Port " + p.idx + ", " + word(p) + (p.poe && p.poe.on ? ", " + power(p) : ""));
       b.title = "Port " + p.idx + (p.label ? " \u00B7 " + p.label : "") + " \u00B7 " + word(p) + (p.uplink ? " \u00B7 uplink" : "");
       b.onclick = () => pick(p.idx);
-    });
-    groups.forEach(g => g.style.flex = Math.ceil(g.children.length / 2) + " 0 auto");
-    box.replaceChildren(...groups);
-    if (at) { const f = box.querySelector("[data-idx='" + at + "']"); if (f) f.focus({ preventScroll: true }); }
+      front.append(b);
+    }
+    place.replaceChildren(front); place.scrollLeft = scroll;
+    if (at) { const b = place.querySelector("[data-idx='" + at + "']"); if (b) b.focus({ preventScroll: true }); }
   }
 }
 function pick(idx) { picked = page === "portpage" && picked === idx ? null : idx; if (page === "portpage") { face(last); ports(last); } else show("portpage"); }
@@ -83,7 +133,7 @@ function ports(s) {
 
 function render(s) {
   last = s;
-  document.title = s.name; all(".product").forEach(e => e.textContent = s.name);
+  document.title = s.name + " \u00B7 Project Unified"; all(".product").forEach(e => e.textContent = s.name);
   const [dot, text, about] = !s.controller ? ["seek", "Looking for your UniFi controller", "It searches the network of " + (s.ip || "the switch") + ". This can take some minutes."] :
     !s.adopted ? ["warn", "Ready to adopt", "Open UniFi on " + s.controller + ", go to UniFi Devices and click Adopt."] :
     s.ok ? ["ok", "Connected to UniFi", "Adopted by UniFi on " + s.controller + (s.applying ? ", which configures this switch." : ". It only looks for now: see the page UniFi.")] :
@@ -113,7 +163,7 @@ function render(s) {
   log.textContent = s.log.join("\n") || "Nothing yet."; if (end) log.scrollTop = log.scrollHeight;
 }
 function updates(s) {
-  const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of the UniFi agent.";
+  const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of Project Unified.";
   $("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
   if (!u) return;
   const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;

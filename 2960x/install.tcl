@@ -8,6 +8,7 @@ proc ask {q} { puts -nonewline $q; catch {flush stdout}; return [string trim [ge
 proc stop {why} { puts "\n!! $why"; error "installation stopped" }
 proc find {name} { foreach d {usbflash0: usbflash1: flash:} { if {[file exists $d$name]} { return $d$name } }; return "" }
 proc install {} {
+    puts "\nProject Unified for the Catalyst 2960-X"
     set me [find unifi2960x.tcl]
     foreach d {usbflash0: usbflash1:} { if {[file exists ${d}unifi2960x.tcl]} { set me ${d}unifi2960x.tcl; break } }
     if {[string equal $me ""]} { stop "unifi2960x.tcl is not on the USB stick and not in flash:" }

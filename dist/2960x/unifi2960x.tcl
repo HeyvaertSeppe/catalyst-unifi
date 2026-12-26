@@ -455,7 +455,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.4.1
+set VERSION 2.5.0
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -2196,6 +2196,7 @@ proc run {} {
 }
 proc say {text} { global OUT; if {[info exists OUT]} { append OUT "$text\n" } else { puts $text } }
 proc usage {} {
+    say "Project Unified $::VERSION"
     say "unifi status         what the agent is doing"
     say "unifi plan           what UniFi would change on this switch"
     say "unifi apply on|off   let UniFi configure this switch"

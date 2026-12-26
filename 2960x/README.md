@@ -1,4 +1,4 @@
-# Catalyst 2960-X in UniFi
+# Project Unified: Catalyst 2960-X in UniFi
 
 A script that runs **on the switch itself** and makes a Catalyst 2960-X (made with the 48-port PoE models in mind) appear in
 UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients in UniFi, and set ports, VLANs and
