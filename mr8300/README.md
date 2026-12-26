@@ -12,7 +12,8 @@ No software of Ubiquiti or Linksys is in it.
 
 > **Status: not tested on a real MR8300.** Tried in a virtual router with five ports and three simulated radios, against a real UniFi Network 10.6: the self-test, reading the settings of a USG, taking over
 > by moving two cables, adopting both halves, VLANs per port, Wi-Fi networks on a VLAN, forgetting, going back, and updating up to the writing of the flash. The installer was tried on the
-> MR8300's own system files, up to the writing of the flash. What is left for you to find out: whether Linksys's page accepts the file, and the real ports, radios, lights and speed.
+> MR8300's own system files, up to the writing of the flash. What is left for you to find out: whether Linksys's page accepts the file (it is built like
+> OpenWrt's own, which works from Linksys 1.1.8 to 1.1.10 according to OpenWrt, and is smaller than Linksys's own), and the real ports, radios, lights and speed.
 > **Keep your present gateway** until this one has worked for some days, and tell how it went in an issue.
 
 **What you do, in short:** [A. install it at your desk](#a-install) → [B. test it, nothing changes in your network](#b-test-it-first) → [C. let it take over](#c-take-over-from-your-gateway), some seconds
@@ -27,7 +28,9 @@ At your desk, with a computer on a cable. Your network does not notice anything.
 1. **Download** [`mr8300-install.bin`][mr8300-install.bin].
 2. Put the cable of the computer in port **1** of the MR8300, **nothing in the Internet port**, and open `http://192.168.1.1`. Sign in, or go through Linksys's setup first.
    (Has your home network addresses of 192.168.1.x too? Turn the Wi-Fi of the computer off for a while.)
-3. *Connectivity*, *Manual firmware update*: **Choose file**, take the file, and press **Start**. It says that it does not know the name of the file: go on.
+3. Open **`https://192.168.1.1/fwupdate.html`** (type `https://`; the browser warns about the certificate: go on, it is your own router). If it asks, sign in with **admin** and the password of the router.
+   Choose the file, and start the update. It says that it does not know the name of the file: go on.
+   The usual page, *Connectivity, Basic*, has no manual update in newer versions of Linksys's firmware: it only offers *Automatic* and *Check for Updates*. [Does the address not open?](#problems)
 4. **Leave it alone for ten minutes.** It restarts twice. In between, `http://192.168.1.1` tells what it is doing. When the light is steady amber it is ready.
 5. Open **`http://192.168.77.1`**, and sign in with **admin** / **admin**. It asks for a password of your own at once. (No page? Take the cable out of the computer and put it back.)
 
@@ -173,7 +176,17 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
 
 ## Problems
 
-- **Linksys's page does not accept the file.** Try once more with another browser, and with the file under its own name. Still not? Then tell it in an issue. Nothing has changed on the router.
+- **`/fwupdate.html` does not open.** Try it with `http://` in front. Or sign in on Linksys's usual page, scroll to the very bottom, and click on the small link **CA**. *Connectivity* then has a **Choose File**
+  button too. A router that has never been set up can answer on `https://192.168.1.1:52000/fwupdate.html`.
+- **Linksys's page does not accept the file.** Nothing has changed on the router. Try once more with another browser, and with the file under its own name. Still not? Then go by way of OpenWrt's own, smaller file:
+  1. Install [OpenWrt 22.03.7 for the MR8300](https://downloads.openwrt.org/releases/22.03.7/targets/ipq40xx/generic/openwrt-22.03.7-ipq40xx-generic-linksys_mr8300-squashfs-factory.bin) on the same page. **Not a newer
+     version:** that would not start. Wait five minutes.
+  2. In the folder with the file of this project, on your computer (there is no password yet):
+
+         scp -O mr8300-install.bin root@192.168.1.1:/tmp/
+         ssh root@192.168.1.1 sysupgrade -n -F /tmp/mr8300-install.bin
+
+  3. Go on with step 4 of the installation.
 - **`http://192.168.1.1` says *Stopped, and nothing more is written*.** The sentence after it says why. It is a small OpenWrt now, and safe. Restart it to try again.
 - **It says *the router started this installer again*.** The real system was written, but did not start, and the router went back by itself: it has two places for a system. With `ssh root@192.168.1.1` (no password) you
   can try again: `rm /etc/mr8300-tried`, then `reboot`. The same again? `fw_printenv kernsize` must say `500000`; put what `logread` says in an issue.
