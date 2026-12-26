@@ -1,0 +1,43 @@
+#!/bin/sh
+# Both halves of this box, the gateway and the access point, find the UniFi controller by themselves. This is for when that is not
+# possible, and to look at it. What the gateway half does: gateway status
+C=unifi-openwrt.main
+S=/etc/unifi-openwrt/state/state.json
+state() { jsonfilter -i $S -e "@.$1" 2>/dev/null; }
+set_url() {
+	uci set $C.inform_url="$1"; uci set $C.enabled=1; uci commit unifi-openwrt
+	/etc/init.d/unifi-openwrt enable; /etc/init.d/unifi-openwrt restart
+}
+case "$1" in
+""|help)
+	echo "Project UniFied $(cat /etc/ap-version 2>/dev/null)"
+	echo "unifi status                             which controller, and does it answer"
+	echo "unifi auto                               find the controller by itself (that is how it starts)"
+	echo "unifi <IP address of the controller>     use this one, for example in another network"
+	echo "unifi forget                             forget the controller, before another one adopts it"
+	echo "unifi log"; exit 0 ;;
+status)
+	url=$(state inform_url); how=$(uci -q get $C.inform_url); h=${url#http://}; h=${h%%[:/]*}
+	echo "address     $(ip -4 -o addr show br-lan | awk '{print $4; exit}')"
+	pgrep -f "uow -ap" >/dev/null && echo "agent       runs" || echo "agent       does NOT run (unifi log)"
+	[ "$how" = auto ] && how="found by itself" || how="set by hand"
+	if [ -z "$h" ]; then
+		echo "controller  not found yet, it keeps looking. Set it by hand: unifi <IP address>"
+	else
+		echo "controller  $h, $how"
+		uclient-fetch -q -T 4 -O /dev/null "http://$h:8080/status" 2>/dev/null && echo "            answers" || echo "            does NOT answer"
+		[ "$(state adopted)" = true ] && echo "            has adopted the access point half (the other one: gateway status)" || echo "            press Adopt there, under UniFi Devices, at the Gateway Max and at the Access Point XG"
+	fi
+	logread -e uow | tail -5; exit 0 ;;
+forget)
+	/etc/init.d/unifi-openwrt stop; sleep 1
+	rm -f $S /etc/unifi-openwrt/state/system_cfg.txt
+	gateway forget >/dev/null
+	/etc/init.d/unifi-openwrt start
+	echo "Forgotten. It looks for a controller again (unifi status)."; exit 0 ;;
+log) logread | grep -E " (uow|gateway)[:[]" | tail -60; exit 0 ;;
+auto) set_url auto; echo "Done. It looks for the controller now (unifi status)."; exit 0 ;;
+esac
+echo "$1" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || { echo "Give an IP address, like: unifi 192.168.1.10"; exit 1; }
+set_url "http://$1:8080/inform"
+echo "Done. Within a minute the Gateway Max and the Access Point XG are in UniFi, under UniFi Devices: press Adopt at both."

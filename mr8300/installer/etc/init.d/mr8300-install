@@ -1,0 +1,7 @@
+#!/bin/sh /etc/rc.common
+# After everything else, also after bootcount (99): this start counts as a good one.
+START=99
+boot() {
+	( sleep 20; /usr/sbin/mr8300-install ) &
+}
+start() { :; }

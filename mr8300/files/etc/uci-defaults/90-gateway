@@ -1,0 +1,19 @@
+#!/bin/sh
+# The first start, and the first one after an update. This box follows UniFi: OpenWrt's own firewall, DHCP and so on are replaced
+# by the gateway-* services, and the Wi-Fi is that of the access point half (unifi-openwrt).
+for s in firewall dnsmasq odhcpd miniupnpd openvpn xl2tpd radiusd avahi-daemon swanctl ipsec ddns usteer; do
+	[ -x /etc/init.d/$s ] && /etc/init.d/$s disable
+done
+for s in gateway-firewall gateway-services gateway gateway-radios gateway-web unifi-openwrt sqm nlbwmon; do /etc/init.d/$s enable; done
+uci -q batch <<-U
+	set nlbwmon.@nlbwmon[0].commit_interval='24h'
+	set nlbwmon.@nlbwmon[0].refresh_interval='30s'
+	commit nlbwmon
+U
+# Neighbours tell each other over LLDP where they are plugged in; UniFi draws its map with that. Not to the internet side.
+uci -q delete lldpd.config.interface
+for p in lan1 lan2 lan3 lan4; do uci -q add_list lldpd.config.interface=$p; done
+uci -q set lldpd.config.lldp_mgmt_ip=br-lan
+uci -q commit lldpd
+python3 /usr/lib/gateway/firstboot.py 2>&1 | logger -t gateway
+exit 0

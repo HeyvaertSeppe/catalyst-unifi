@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Project UniFied</title>
+<style>body{font:16px system-ui,sans-serif;max-width:36em;margin:12vh auto;padding:0 20px;color:#212327}p{line-height:1.5}</style>
+<h1>Installing Project UniFied</h1>
+<p id="s">Starting. One moment.</p>
+<script>setInterval(async()=>{try{const r=await fetch('state.txt?'+Date.now());if(r.ok)document.getElementById('s').textContent=await r.text()}catch(e){}},2000)</script>
+</html>

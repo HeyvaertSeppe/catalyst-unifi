@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# The box's own page on http://<its address>, for the LAN side only. Off: uci set unifi-openwrt.main.web=0; uci commit; /etc/init.d/gateway-web restart
+START=99
+USE_PROCD=1
+
+start_service() {
+	[ "$(uci -q get unifi-openwrt.main.web)" = 0 ] && return 0
+	procd_open_instance
+	procd_set_param command /usr/bin/uow -web :80 -state /etc/unifi-openwrt/state
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

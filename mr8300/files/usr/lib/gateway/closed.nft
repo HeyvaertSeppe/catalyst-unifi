@@ -1,0 +1,9 @@
+# Only when no other firewall loads: the gateway answers its LAN, and forwards nothing.
+table inet gateway {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname { "lo", "br*" } accept
+		ct state established,related accept
+	}
+	chain forward { type filter hook forward priority filter; policy drop; }
+}

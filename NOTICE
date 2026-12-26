@@ -1,22 +1,23 @@
-Project UniFied: Cisco Catalyst and TP-Link EAP in UniFi
+Project UniFied: Cisco Catalyst, TP-Link EAP and the Linksys MR8300 in UniFi
 
 Everything in this repository is under the GNU General Public License, version 3 (LICENSE), except:
 
   eap245/unifi-openwrt.patch, eap245/files/   GPL-2.0-or-later (licenses/GPL-2.0.txt), as the project that they change
-  dist/eap245/, dist/eap225/                  images of OpenWrt and unifi-openwrt: SOURCES.md has the parts, their licences
+  mr8300/unifi-openwrt.patch                  GPL-2.0-or-later, for the same reason
+  dist/eap245/, dist/eap225/, dist/mr8300/    images of OpenWrt and unifi-openwrt: SOURCES.md has the parts, their licences
                                               and their source code
 
-Project UniFied is not affiliated with, endorsed or supported by Ubiquiti Inc., Cisco Systems, Inc., TP-Link or the OpenWrt
-project. UniFi and Ubiquiti are trademarks of Ubiquiti Inc.; Cisco, Catalyst and IOS of Cisco Systems, Inc.; TP-Link and Omada of
-TP-Link; OpenWrt of its owner. The names are used only to say what this software works with. The web pages are made for this
-project: no text, picture, font or code in them comes from one of these companies. The fronts of the switches and the access point
-in them were drawn for this project after the real devices, without the logos of their makers.
+Project UniFied is not affiliated with, endorsed or supported by Ubiquiti Inc., Cisco Systems, Inc., TP-Link, Linksys or the
+OpenWrt project. UniFi and Ubiquiti are trademarks of Ubiquiti Inc.; Cisco, Catalyst and IOS of Cisco Systems, Inc.; TP-Link and Omada of
+TP-Link; Linksys of its owner, and OpenWrt of its owner. The names are used only to say what this software works with. The web pages are made for this
+project: no text, picture, font or code in them comes from one of these companies. The fronts of the switches, the access point
+and the router in them were drawn for this project after the real devices, without the logos of their makers.
 
 The logo of Project UniFied (logo/), a U with a network port in it, was made for this project; it is no logo of Ubiquiti, and the
 name is that of this project alone. Its letters are outlines from the typeface Jost, Copyright 2020 The Jost Project Authors
 (https://github.com/indestructible-type), SIL Open Font License 1.1; the U was drawn for this project.
 
-No software, firmware or documentation of Ubiquiti, Cisco or TP-Link is in this repository. The address, size and hash of four
+No software, firmware or documentation of Ubiquiti, Cisco, TP-Link or Linksys is in this repository. The address, size and hash of four
 firmware files of TP-Link are; an access point fetches such a file from TP-Link's own server when its owner asks for it.
 
 
@@ -34,7 +35,8 @@ unifi-gateway (https://github.com/amd989/unifi-gateway), MIT
     Read for comparison. It emulates a gateway, not a switch; nothing is taken from it.
 
 unifi-openwrt (https://github.com/antoniocosta/unifi-openwrt), GPL-2.0-or-later
-    The program on the access points, at commit b19a8e0, with the changes in eap245/unifi-openwrt.patch. It in turn uses:
+    The program on the access points and on the MR8300 (its access point half), at commit b19a8e0, with the changes in
+    eap245/unifi-openwrt.patch, and mr8300/unifi-openwrt.patch on top of them. It in turn uses:
       unifi-emu (https://github.com/jamesbraid/unifi-emu), MIT, Copyright (c) 2026 James Braid: the catalogue of models, and
         its documentation of the protocol
       open-unifi (https://github.com/lucavb/open-unifi), MIT, Copyright (c) 2026 Luca Becker: its documentation of the protocol,
@@ -45,10 +47,10 @@ The Go library, golang.org/x/crypto and golang.org/x/sys, BSD-3-Clause, Copyrigh
     Inside the program on the access points. licenses/go-BSD-3-Clause.txt
 
 Firmware of the Wi-Fi chips, Copyright (c) 2015-2017 Qualcomm Atheros, Inc., with changes by Candela Technologies
-    In the access point images, as OpenWrt delivers it, for use with a chip of Qualcomm Atheros only. licenses/ath10k-firmware.txt
+    In the images for the access points and the MR8300, as OpenWrt delivers it, for use with a chip of Qualcomm Atheros only. licenses/ath10k-firmware.txt
 
 OpenWrt (https://openwrt.org), mostly GPL-2.0
-    The access point images. The list of its packages is beside each image; SOURCES.md says where the source code is.
+    The images for the access points and the MR8300. The list of its packages is beside each image; SOURCES.md says where the source code is.
 
 agent/roots.pem
     Public certificates of ISRG (Let's Encrypt), DigiCert and Sectigo, with which GitHub proves who it is.

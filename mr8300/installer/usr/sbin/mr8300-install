@@ -1,0 +1,39 @@
+#!/bin/sh
+# Runs once, in the small OpenWrt that Linksys's own page can install. Linksys's boot loader reads only the first 3 MB of the kernel;
+# the kernel of the real system is larger. So: tell the boot loader to read 5 MB, look whether it took that, and only then write the
+# real system, which lies in this image. It goes to the other half of the flash memory; this half stays, to fall back on.
+# Tests: ROOT puts another folder before every path.
+D=$ROOT/usr/share/mr8300
+MARK=$ROOT/etc/mr8300-tried		# kept in this half: the second start here means that the real system did not start
+PAGE=$ROOT/www/state.txt
+
+say() { echo "$*" > "$PAGE"; logger -s -t mr8300-install "$*"; }
+stop() { say "Stopped, and nothing more is written. $*"; exit 1; }
+
+[ "$(cat "$ROOT/tmp/sysinfo/board_name")" = linksys,mr8300 ] || stop "This is not a Linksys MR8300."
+[ -e "$MARK" ] && stop "The system was written, but the router started this installer again, so it did not start. How to go on: see the guide, under Problems."
+want=$(cut -d' ' -f1 "$D/factory.bin.sha256")
+cp "$D/factory.bin" "$ROOT/tmp/factory.bin" || stop "There is not enough memory for the copy."
+got=$(sha256sum "$ROOT/tmp/factory.bin" | cut -d' ' -f1)
+[ -n "$want" ] && [ "$want" = "$got" ] || stop "The file in this image is damaged. Download the installer again."
+
+part=$(fw_printenv -n boot_part 2>/dev/null); size=$(fw_printenv -n kernsize 2>/dev/null)
+case "$part" in 1|2) ;; *) stop "The settings of the boot loader cannot be read (boot_part is '$part')." ;; esac
+case "$size" in
+500000) ;;
+300000)
+	say "Preparing the boot loader."
+	fw_setenv kernsize 500000
+	size=$(fw_printenv -n kernsize 2>/dev/null)
+	if [ "$size" != 500000 ]; then		# anything else would keep the router from starting: put the old value back
+		fw_setenv kernsize 300000
+		stop "The boot loader did not take the new setting (kernsize is '$size', now '$(fw_printenv -n kernsize 2>/dev/null)')."
+	fi
+	;;
+*) stop "The boot loader has a setting that is not known here (kernsize is '$size')." ;;
+esac
+
+date > "$MARK"; sync
+say "Writing the system. This takes about two minutes. Do not unplug the router. After that its page is at http://192.168.77.1 (user admin, password admin)."
+sleep 3
+sysupgrade -n -F "$ROOT/tmp/factory.bin" || { rm -f "$MARK"; stop "Writing failed. Restart the router to try again."; }

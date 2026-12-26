@@ -13,6 +13,7 @@ This repository is all there is: no server, no GitHub Actions, no Releases page.
 | | Where to choose | What happens at an update |
 | --- | --- | --- |
 | Access points | page, *Settings* | it restarts; Wi-Fi is gone for about four minutes. Password, adoption and settings stay |
+| Linksys MR8300 | page, *Settings* | it restarts; internet and Wi-Fi are gone for about four minutes. Password, adoption and settings stay |
 | Catalyst 3650 | page, *Settings*, or `ctl.py update` | the agent starts again. The network goes on |
 | Catalyst 2960 | page, *Settings*, or `unifi update` | the same, within about five minutes |
 
@@ -34,7 +35,7 @@ There are three choices, for each device:
 - **UniFi's own automatic updates** (*Settings, Control Plane, Updates*) press the same button. Turn them off if you want to decide, or choose *No updates* on the device.
 - **Without internet**, or when the device cannot reach GitHub, everything goes on working. The guide of your device says how to update by hand.
 - **When it goes wrong**: a file that does not match the list is not installed. A switch starts the new agent three times at most; if it never gets as far as reading
-  the switch, the version before comes back, and the page says so. An access point has no second place for its image: for that, its guide has the rescue mode.
+  the switch, the version before comes back, and the page says so. An access point has no second place for its image: for that, its guide has the rescue mode. The MR8300 has one, and its boot program goes back to it after some failed starts.
 - **A device from before these versions** (a 2960-X with 2.3 or older, an access point image without *Software updates* on its page) needs the new
   files by hand once.
 - **A Catalyst 2960 with an IOS before 15.2** has encryption that GitHub probably refuses. Update it [by hand](2960x/README.md#update-by-hand).
@@ -50,6 +51,7 @@ Fork the repository, and let a device look there. The address ends with a `/`:
 | | |
 | --- | --- |
 | Access points, by SSH | `uci set unifi-openwrt.main.update_url=https://raw.githubusercontent.com/<you>/<repository>/main/; uci commit; /etc/init.d/eap245-web restart; /etc/init.d/unifi-openwrt restart` |
+| Linksys MR8300, by SSH | the same, but with `/etc/init.d/gateway-web restart` in the place of `/etc/init.d/eap245-web restart` |
 | 3650 | `"update_url"` in `flash:unifi3650/state/config.json`, after `ctl.py stop` |
 | 2960 | a line `source=https://raw.githubusercontent.com/<you>/<repository>/main/` in `flash:unifi2960x.set` |
 
@@ -64,6 +66,7 @@ The script writes the number into the source, builds the files in `dist/` and wr
 some minutes, so right after a push a device may say that a file does not match the list yet.
 
 - `./release.sh ap 1.1.0 "..."` builds the four access point images: Linux, Go 1.26 or later, `make gawk rsync zstd python3`, and about ten minutes the first time.
+- `./release.sh mr8300 1.1.0 "..."` builds the image for the router and its installer: the same tools, and `xz`.
 - `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page and `install.tcl`, so after a change there release both.
 - `install.tcl` fetches the file that `dist/versions.txt` names, for the switch it is on; a new one works with every later release.
 - A new model: add it to `tests/models.py`, run the tests, and `python3 tests/models.py > MODELS.md`.

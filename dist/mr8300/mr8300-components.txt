@@ -1,0 +1,386 @@
+Every package in this image of version 1.0.0: name, version, licence. Where the source is: SOURCES.md
+
+apk-mbedtls                    3.0.5-r3                                   GPL-2.0-only
+ath10k-board-qca4019           20261019-r3                                see its source
+ath10k-board-qca9888           20261019-r3                                see its source
+ath10k-firmware-qca4019-ct     2023.04.04-r1                              Qualcomm Atheros, see licenses/ath10k-firmware.txt
+ath10k-firmware-qca9888-ct     2023.04.04-r1                              Qualcomm Atheros, see licenses/ath10k-firmware.txt
+avahi-nodbus-daemon            0.9_rc5-r1                                 LGPL-2.1-or-later
+base-files                     1722~be3d18fc70                            GPL-2.0
+busybox                        1.37.0-r8                                  GPL-2.0
+ca-bundle                      20261130-r1                                GPL-2.0-or-later / MPL-2.0
+dnsmasq-full                   2.93-r6                                    GPL-2.0
+dropbear                       2026.95-r2                                 MIT
+flock                          2.41.5-r1                                  MIT
+freeradius3                    3.2.10-r2                                  GPL-2.0
+freeradius3-common             3.2.10-r2                                  GPL-2.0
+freeradius3-default            3.2.10-r2                                  GPL-2.0
+freeradius3-democerts          3.2.10-r2                                  GPL-2.0
+freeradius3-mod-always         3.2.10-r2                                  GPL-2.0
+freeradius3-mod-attr-filter    3.2.10-r2                                  GPL-2.0
+freeradius3-mod-chap           3.2.10-r2                                  GPL-2.0
+freeradius3-mod-detail         3.2.10-r2                                  GPL-2.0
+freeradius3-mod-digest         3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap            3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-gtc        3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-md5        3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-mschapv2   3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-peap       3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-pwd        3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-tls        3.2.10-r2                                  GPL-2.0
+freeradius3-mod-eap-ttls       3.2.10-r2                                  GPL-2.0
+freeradius3-mod-exec           3.2.10-r2                                  GPL-2.0
+freeradius3-mod-expiration     3.2.10-r2                                  GPL-2.0
+freeradius3-mod-expr           3.2.10-r2                                  GPL-2.0
+freeradius3-mod-files          3.2.10-r2                                  GPL-2.0
+freeradius3-mod-logintime      3.2.10-r2                                  GPL-2.0
+freeradius3-mod-mschap         3.2.10-r2                                  GPL-2.0
+freeradius3-mod-pap            3.2.10-r2                                  GPL-2.0
+freeradius3-mod-preprocess     3.2.10-r2                                  GPL-2.0
+freeradius3-mod-radutmp        3.2.10-r2                                  GPL-2.0
+freeradius3-mod-realm          3.2.10-r2                                  GPL-2.0
+freeradius3-mod-unix           3.2.10-r2                                  GPL-2.0
+fstools                        2026.05.23~16718b6e-r1                     GPL-2.0
+fwtool                         2025.10.03~04cd252e-r1                     GPL-2.0
+getrandom                      2025.10.30~6f78fa49-r1                     GPL-2.0
+hostapd-common                 2025.08.26~ca266cc2-r11                    BSD-3-Clause
+hostapd-utils                  2025.08.26~ca266cc2-r11                    BSD-3-Clause
+ip-bridge                      6.18.0-r2                                  GPL-2.0
+ip-full                        6.18.0-r2                                  GPL-2.0
+ip6tables-nft                  1.8.10-r3                                  GPL-2.0
+iptables-mod-ipopt             1.8.10-r3                                  GPL-2.0
+iptables-mod-ipsec             1.8.10-r3                                  GPL-2.0
+iptables-nft                   1.8.10-r3                                  GPL-2.0
+iw                             6.17-r1                                    GPL-2.0
+jansson4                       2.14.1-r1                                  MIT
+jshn                           2026.11.02~ff13b89e-r1                     ISC
+jsonfilter                     2026.03.16~b9034210-r1                     ISC
+kernel                         6.12.122~19475509e7252b203c060e7be9333212-r1 GPL-2.0
+kmod-asn1-decoder              6.12.122-r1                                GPL-2.0-only
+kmod-ath                       6.12.122.6.18.67-r1                        GPL-2.0-only
+kmod-ath10k-ct                 6.12.122.2025.12.01~bb84e159-r1            GPLv2
+kmod-cfg80211                  6.12.122.6.18.67-r1                        GPL-2.0-only
+kmod-crypto-acompress          6.12.122-r1                                GPL-2.0-only
+kmod-crypto-aead               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-authenc            6.12.122-r1                                GPL-2.0-only
+kmod-crypto-cbc                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-ccm                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-chacha20poly1305   6.12.122-r1                                GPL-2.0-only
+kmod-crypto-cmac               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-crc32c             6.12.122-r1                                GPL-2.0-only
+kmod-crypto-ctr                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-deflate            6.12.122-r1                                GPL-2.0-only
+kmod-crypto-des                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-echainiv           6.12.122-r1                                GPL-2.0-only
+kmod-crypto-gcm                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-geniv              6.12.122-r1                                GPL-2.0-only
+kmod-crypto-gf128              6.12.122-r1                                GPL-2.0-only
+kmod-crypto-ghash              6.12.122-r1                                GPL-2.0-only
+kmod-crypto-hash               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-hmac               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-kpp                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-lib-chacha20       6.12.122-r1                                GPL-2.0-only
+kmod-crypto-lib-chacha20poly1305 6.12.122-r1                                GPL-2.0-only
+kmod-crypto-lib-curve25519     6.12.122-r1                                GPL-2.0-only
+kmod-crypto-lib-poly1305       6.12.122-r1                                GPL-2.0-only
+kmod-crypto-manager            6.12.122-r1                                GPL-2.0-only
+kmod-crypto-md5                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-null               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-rng                6.12.122-r1                                GPL-2.0-only
+kmod-crypto-seqiv              6.12.122-r1                                GPL-2.0-only
+kmod-crypto-sha1               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-sha256             6.12.122-r1                                GPL-2.0-only
+kmod-crypto-sha3               6.12.122-r1                                GPL-2.0-only
+kmod-crypto-sha512             6.12.122-r1                                GPL-2.0-only
+kmod-gpio-button-hotplug       6.12.122-r5                                GPL-2.0
+kmod-hwmon-core                6.12.122-r1                                GPL-2.0-only
+kmod-i2c-core                  6.12.122-r1                                GPL-2.0-only
+kmod-ifb                       6.12.122-r1                                GPL-2.0-only
+kmod-ip6tables                 6.12.122-r1                                GPL-2.0-only
+kmod-ipsec                     6.12.122-r1                                GPL-2.0-only
+kmod-ipsec4                    6.12.122-r1                                GPL-2.0-only
+kmod-ipsec6                    6.12.122-r1                                GPL-2.0-only
+kmod-ipt-core                  6.12.122-r1                                GPL-2.0-only
+kmod-ipt-ipopt                 6.12.122-r1                                GPL-2.0-only
+kmod-ipt-ipsec                 6.12.122-r1                                GPL-2.0-only
+kmod-iptunnel4                 6.12.122-r1                                GPL-2.0-only
+kmod-iptunnel6                 6.12.122-r1                                GPL-2.0-only
+kmod-l2tp                      6.12.122-r1                                GPL-2.0-only
+kmod-leds-gpio                 6.12.122-r1                                GPL-2.0-only
+kmod-lib-crc-ccitt             6.12.122-r1                                GPL-2.0-only
+kmod-lib-crc32c                6.12.122-r1                                GPL-2.0-only
+kmod-lib-textsearch            6.12.122-r1                                GPL-2.0-only
+kmod-lib-zlib-deflate          6.12.122-r1                                GPL-2.0-only
+kmod-lib-zlib-inflate          6.12.122-r1                                GPL-2.0-only
+kmod-mac80211                  6.12.122.6.18.67-r1                        GPL-2.0-only
+kmod-nf-conntrack              6.12.122-r1                                GPL-2.0-only
+kmod-nf-conntrack-netlink      6.12.122-r1                                GPL-2.0-only
+kmod-nf-conntrack6             6.12.122-r1                                GPL-2.0-only
+kmod-nf-flow                   6.12.122-r1                                GPL-2.0-only
+kmod-nf-ipt                    6.12.122-r1                                GPL-2.0-only
+kmod-nf-ipt6                   6.12.122-r1                                GPL-2.0-only
+kmod-nf-log                    6.12.122-r1                                GPL-2.0-only
+kmod-nf-log6                   6.12.122-r1                                GPL-2.0-only
+kmod-nf-nat                    6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper              6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-amanda       6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-broadcast    6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-extra        6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-h323         6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-irc          6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-netbios      6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-pptp         6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-sane         6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-sip          6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-snmp         6.12.122-r1                                GPL-2.0-only
+kmod-nf-nathelper-tftp         6.12.122-r1                                GPL-2.0-only
+kmod-nf-reject                 6.12.122-r1                                GPL-2.0-only
+kmod-nf-reject6                6.12.122-r1                                GPL-2.0-only
+kmod-nfnetlink                 6.12.122-r1                                GPL-2.0-only
+kmod-nft-bridge                6.12.122-r1                                GPL-2.0-only
+kmod-nft-compat                6.12.122-r1                                GPL-2.0-only
+kmod-nft-core                  6.12.122-r1                                GPL-2.0-only
+kmod-nft-nat                   6.12.122-r1                                GPL-2.0-only
+kmod-nft-netdev                6.12.122-r1                                GPL-2.0-only
+kmod-nft-offload               6.12.122-r1                                GPL-2.0-only
+kmod-nft-xfrm                  6.12.122-r1                                GPL-2.0-only
+kmod-nls-base                  6.12.122-r1                                GPL-2.0-only
+kmod-ovpn-backports            6.12.122.7.3.0.2026111400-r1               GPL-2.0-only
+kmod-ppp                       6.12.122-r1                                GPL-2.0-only
+kmod-pppoe                     6.12.122-r1                                GPL-2.0-only
+kmod-pppol2tp                  6.12.122-r1                                GPL-2.0-only
+kmod-pppox                     6.12.122-r1                                GPL-2.0-only
+kmod-sched-cake                6.12.122-r1                                GPL-2.0-only
+kmod-sched-core                6.12.122-r1                                GPL-2.0-only
+kmod-slhc                      6.12.122-r1                                GPL-2.0-only
+kmod-tun                       6.12.122-r1                                GPL-2.0-only
+kmod-udptunnel4                6.12.122-r1                                GPL-2.0-only
+kmod-udptunnel6                6.12.122-r1                                GPL-2.0-only
+kmod-usb-common                6.12.122-r1                                GPL-2.0-only
+kmod-usb-core                  6.12.122-r1                                GPL-2.0-only
+kmod-usb-dwc3                  6.12.122-r1                                GPL-2.0-only
+kmod-usb-dwc3-qcom             6.12.122-r1                                GPL-2.0-only
+kmod-usb-ledtrig-usbport       6.12.122-r1                                GPL-2.0-only
+kmod-usb-roles                 6.12.122-r1                                GPL-2.0-only
+kmod-usb-xhci-hcd              6.12.122-r1                                GPL-2.0-only
+kmod-usb3                      6.12.122-r1                                GPL-2.0-only
+kmod-veth                      6.12.122-r1                                GPL-2.0-only
+kmod-wireguard                 6.12.122-r1                                GPL-2.0-only
+libatomic1                     14.3.0-r5                                  GPL-3.0-with-GCC-exception
+libattr                        2.5.2-r3                                   LGPL-2.1-or-later
+libavahi-nodbus-support        0.9_rc5-r1                                 LGPL-2.1-or-later
+libblobmsg-json20260213        2026.11.02~ff13b89e-r1                     ISC
+libbpf1                        1.6.2-r1                                   BSD-2-Clause / LGPL-2.1 / OR
+libbz2-1.0                     1.0.8-r1                                   see its source
+libc                           1.2.5-r5                                   GPL-3.0-with-GCC-exception
+libcap                         2.69-r1                                    GPL-2.0-only
+libcap-ng                      0.8.4-r2                                   GPL-2.0-or-later / LGPL-2.1-or-later
+libdaemon                      0.14-r5                                    see its source
+libelf1                        0.192-r1                                   GPL-2.0-or-later / LGPL-3.0-or-later / OR
+libevent2-7                    2.1.13-r1                                  see its source
+libexpat                       2.11.0-r1                                  MIT
+libgcc1                        14.3.0-r5                                  GPL-3.0-with-GCC-exception
+libgmp10                       6.3.0-r2                                   GPL-2.0-or-later
+libiptext-nft0                 1.8.10-r3                                  GPL-2.0
+libiptext0                     1.8.10-r3                                  GPL-2.0
+libiptext6-0                   1.8.10-r3                                  GPL-2.0
+libiwinfo-data                 2026.12.16~fddb8642-r1                     GPL-2.0
+libiwinfo20230701              2026.12.16~fddb8642-r1                     GPL-2.0
+libjson-c5                     0.18-r1                                    MIT
+libjson-script20260213         2026.11.02~ff13b89e-r1                     ISC
+liblz4-1                       1.10.0-r1                                  see its source
+liblzo2                        2.10-r5                                    GPL-2.0-or-later
+libmbedtls21                   3.6.8-r1                                   GPL-2.0-or-later
+libmnl0                        1.0.5-r1                                   LGPL-2.1+
+libncurses6                    6.4-r3                                     MIT
+libnetfilter-conntrack3        1.1.0-r1                                   GPL-2.0-or-later
+libnettle8                     3.10.2-r1                                  GPL-2.0-or-later
+libnfnetlink0                  1.0.2-r1                                   GPL-2.0+
+libnftnl11                     1.3.1-r1                                   GPL-2.0-or-later
+libnl-core200                  3.12.0-r1                                  LGPL-2.1
+libnl-genl200                  3.12.0-r1                                  LGPL-2.1
+libnl-tiny1                    2025.12.02~40493a65-r1                     LGPL-2.1
+libopenssl-conf                3.5.10-r1                                  Apache-2.0
+libopenssl-legacy              3.5.10-r1                                  Apache-2.0
+libopenssl3                    3.5.10-r1                                  Apache-2.0
+libpcap1                       1.10.7-r1                                  BSD-3-Clause
+libpthread                     1.2.5-r5                                   GPL-3.0-with-GCC-exception
+libpython3-3.13                3.13.18-r1                                 see its source
+libreadline8                   8.3-r1                                     GPL-3.0-or-later
+librt                          1.2.5-r5                                   GPL-3.0-with-GCC-exception
+libtalloc                      2.4.2-r1                                   LGPL-3.0-or-later
+libubox20260213                2026.11.02~ff13b89e-r1                     ISC
+libubus20251202                2026.06.28~24864e78-r2                     LGPL-2.1
+libuci20250120                 2025.12.02~66127cd7-r1                     LGPL-2.1
+libuclient20201210             2026.06.07~daad21fa-r2                     ISC
+libucode20230711               2026.07.09~b885dd0f-r5                     ISC
+libudebug                      2026.01.16~875e1a7a                        GPL-2.0
+libustream-mbedtls20201210     2026.03.01~99f1c0db-r2                     ISC
+libuuid1                       2.41.5-r1                                  BSD-3-Clause
+libxtables12                   1.8.10-r3                                  GPL-2.0
+lldpd                          1.0.22-r1                                  ISC
+logd                           2025.10.30~6f78fa49-r1                     GPL-2.0
+miniupnpd-nftables             2.3.9-r2                                   BSD-3-Clause
+mtd                            27                                         GPL-2.0+
+netifd                         2026.02.26~cbb83a18-r2                     GPL-2.0
+nftables-json                  1.1.6-r2                                   GPL-2.0
+nlbwmon                        2025.06.02~29236be6-r1                     ISC
+odhcp6c                        2026.06.27~10a52220-r3                     GPL-2.0
+openssl-util                   3.5.10-r1                                  Apache-2.0
+openvpn-openssl                2.7.10-r1                                  GPL-2.0
+openwrt-keyring                2025.12.10~f0670054-r1                     GPL-2.0
+ppp                            2.5.2-r5                                   BSD-4-Clause
+ppp-mod-pppoe                  2.5.2-r5                                   BSD-4-Clause
+ppp-mod-pppol2tp               2.5.2-r5                                   BSD-4-Clause
+procd                          2026.03.13~58eb263d-r2                     GPL-2.0
+procd-seccomp                  2026.03.13~58eb263d-r2                     GPL-2.0
+procd-ujail                    2026.03.13~58eb263d-r2                     GPL-2.0
+python3-base                   3.13.18-r1                                 0BSD / Python-2.0.1
+python3-codecs                 3.13.18-r1                                 0BSD / Python-2.0.1
+python3-email                  3.13.18-r1                                 0BSD / Python-2.0.1
+python3-light                  3.13.18-r1                                 0BSD / Python-2.0.1
+python3-logging                3.13.18-r1                                 0BSD / Python-2.0.1
+python3-openssl                3.13.18-r1                                 0BSD / Python-2.0.1
+python3-urllib                 3.13.18-r1                                 0BSD / Python-2.0.1
+resolveip                      2                                          GPL-2.0
+rpcd                           2026.10.04~d99f703e-r1                     ISC
+rpcd-mod-iwinfo                2026.10.04~d99f703e-r1                     ISC
+sqm-scripts                    1.7.2-r1                                   GPL-2.0-only
+strongswan                     6.0.7-r1                                   GPL-2.0-or-later
+strongswan-charon              6.0.7-r1                                   GPL-2.0-or-later
+strongswan-ipsec               6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-aes             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-constraints     6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-des             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-gcm             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-gmp             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-hmac            6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-kdf             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-kernel-netlink  6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-openssl         6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-pem             6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-pkcs1           6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-pubkey          6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-random          6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-sha1            6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-sha2            6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-socket-default  6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-updown          6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-vici            6.0.7-r1                                   GPL-2.0-or-later
+strongswan-mod-x509            6.0.7-r1                                   GPL-2.0-or-later
+strongswan-swanctl             6.0.7-r1                                   GPL-2.0-or-later
+tc-tiny                        6.18.0-r2                                  GPL-2.0
+terminfo                       6.4-r3                                     MIT
+ubi-utils                      2.3.0-r1                                   GPLv2
+uboot-envtools                 2025.10-r2                                 GPL-2.0 / GPL-2.0+
+ubox                           2025.10.30~6f78fa49-r1                     GPL-2.0
+ubus                           2026.06.28~24864e78-r2                     LGPL-2.1
+ubusd                          2026.06.28~24864e78-r2                     LGPL-2.1
+uci                            2025.12.02~66127cd7-r1                     LGPL-2.1
+uclient-fetch                  2026.06.07~daad21fa-r2                     ISC
+ucode                          2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-digest               2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-fs                   2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-nl80211              2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-rtnl                 2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-ubus                 2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-uci                  2026.07.09~b885dd0f-r5                     ISC
+ucode-mod-uloop                2026.07.09~b885dd0f-r5                     ISC
+urandom-seed                   3                                          GPL-2.0-only
+urngd                          2025.10.03~f17e33d9-r1                     BSD-3-Clause / GPL-2.0
+usign                          2025.10.03~c4c72b1b-r1                     ISC
+usteer                         2026.12.16~e6549816-r1                     GPL-2.0-only
+wifi-scripts                   1.0-r2                                     GPL-2.0
+wireguard-tools                1.0.20260223-r1                            GPL-2.0
+wireless-regdb                 2026.09.03-r1                              ISC
+wpad-mbedtls                   2025.08.26~ca266cc2-r11                    BSD-3-Clause
+xl2tpd                         1.3.18-r2                                  GPL-2.0
+xtables-nft                    1.8.10-r3                                  GPL-2.0
+zlib                           1.3.2-r2                                   Zlib
+uow (unifi-openwrt, changed)   b19a8e0 with two patches                   GPL-2.0-or-later; Go and golang.org/x: BSD-3-Clause
+
+
+The installer (mr8300-install.bin) is OpenWrt 22.03.7 with the image above in it, and has these packages:
+
+ath10k-board-qca4019           20230804-1                                 see its source
+base-files                     1506-r20341-591b7e93d3                     GPL-2.0
+busybox                        1.35.0-5                                   GPL-2.0
+ca-bundle                      20230311-1                                 GPL-2.0-or-later / MPL-2.0
+dnsmasq                        2.86-16                                    see its source
+dropbear                       2022.82-4                                  MIT
+firewall4                      2022-10-18-7ae5e14b-1                      see its source
+fstools                        2022-06-02-93369be0-2                      GPL-2.0
+fwtool                         2019-11-12-8f7fe925-1                      GPL-2.0
+getrandom                      2021-08-03-205defb5-2                      GPL-2.0
+jansson4                       2.13.1-2                                   MIT
+jshn                           2022-05-15-d2223ef9-1                      ISC
+jsonfilter                     2024-01-23-594cfa86-1                      ISC
+kernel                         5.10.221-1-c779aea00de3d1954d4bc5d79f33318c GPL-2.0
+kmod-crypto-crc32c             5.10.221-1                                 GPL-2.0-only
+kmod-crypto-hash               5.10.221-1                                 GPL-2.0-only
+kmod-gpio-button-hotplug       5.10.221-3                                 GPL-2.0
+kmod-leds-gpio                 5.10.221-1                                 GPL-2.0-only
+kmod-lib-crc32c                5.10.221-1                                 GPL-2.0-only
+kmod-nf-conntrack              5.10.221-1                                 GPL-2.0-only
+kmod-nf-conntrack6             5.10.221-1                                 GPL-2.0-only
+kmod-nf-flow                   5.10.221-1                                 GPL-2.0-only
+kmod-nf-log                    5.10.221-1                                 GPL-2.0-only
+kmod-nf-log6                   5.10.221-1                                 GPL-2.0-only
+kmod-nf-nat                    5.10.221-1                                 GPL-2.0-only
+kmod-nf-reject                 5.10.221-1                                 GPL-2.0-only
+kmod-nf-reject6                5.10.221-1                                 GPL-2.0-only
+kmod-nfnetlink                 5.10.221-1                                 GPL-2.0-only
+kmod-nft-core                  5.10.221-1                                 GPL-2.0-only
+kmod-nft-fib                   5.10.221-1                                 see its source
+kmod-nft-nat                   5.10.221-1                                 GPL-2.0-only
+kmod-nft-offload               5.10.221-1                                 GPL-2.0-only
+kmod-nls-base                  5.10.221-1                                 GPL-2.0-only
+kmod-usb-core                  5.10.221-1                                 GPL-2.0-only
+kmod-usb-dwc3                  5.10.221-1                                 GPL-2.0-only
+kmod-usb-dwc3-qcom             5.10.221-1                                 GPL-2.0-only
+kmod-usb-ledtrig-usbport       5.10.221-1                                 GPL-2.0-only
+kmod-usb-xhci-hcd              5.10.221-1                                 GPL-2.0-only
+kmod-usb3                      5.10.221-1                                 GPL-2.0-only
+libblobmsg-json20220515        2022-05-15-d2223ef9-1                      ISC
+libc                           1.2.3-4                                    GPL-3.0-with-GCC-exception
+libgcc1                        11.2.0-4                                   GPL-3.0-with-GCC-exception
+libjson-c5                     0.15-2                                     MIT
+libjson-script20220515         2022-05-15-d2223ef9-1                      ISC
+libmnl0                        1.0.5-1                                    LGPL-2.1+
+libnftnl11                     1.2.1-2                                    GPL-2.0-or-later
+libnl-tiny1                    2021-11-21-8e0555fb-1                      LGPL-2.1
+libpthread                     1.2.3-4                                    GPL-3.0-with-GCC-exception
+libubox20220515                2022-05-15-d2223ef9-1                      ISC
+libubus20220601                2022-06-01-2bebf93c-1                      LGPL-2.1
+libuci20130104                 2021-10-22-f84f49f0-6                      LGPL-2.1
+libuclient20201210             2023-04-13-007d9454-1                      ISC
+libucode20220812               2022-12-02-46d93c9c-1                      ISC
+libustream-wolfssl20201210     2022-12-08-9217ab46-2                      see its source
+libwolfssl5.7.2.ee39414e       5.7.2-stable-1                             see its source
+logd                           2021-08-03-205defb5-2                      GPL-2.0
+mtd                            26                                         GPL-2.0+
+netifd                         2022-08-25-76d2d41b-1                      GPL-2.0
+nftables-json                  1.0.2-2.1                                  GPL-2.0
+odhcp6c                        2022-08-05-7d21e8d8-18                     GPL-2.0
+odhcpd-ipv6only                2023-01-02-4a673e1c-2                      see its source
+openwrt-keyring                2022-03-25-62471e69-3                      GPL-2.0
+opkg                           2022-02-24-d038e5b6-1                      see its source
+procd                          2022-06-01-7a009685-3                      GPL-2.0
+procd-seccomp                  2022-06-01-7a009685-3                      GPL-2.0
+procd-ujail                    2022-06-01-7a009685-3                      GPL-2.0
+swconfig                       12                                         see its source
+ubi-utils                      2.1.4-1                                    GPLv2
+uboot-envtools                 2022.01-40                                 GPL-2.0 / GPL-2.0+
+ubox                           2021-08-03-205defb5-2                      GPL-2.0
+ubus                           2022-06-01-2bebf93c-1                      LGPL-2.1
+ubusd                          2022-06-01-2bebf93c-1                      LGPL-2.1
+uci                            2021-10-22-f84f49f0-6                      LGPL-2.1
+uclient-fetch                  2023-04-13-007d9454-1                      ISC
+ucode                          2022-12-02-46d93c9c-1                      ISC
+ucode-mod-fs                   2022-12-02-46d93c9c-1                      ISC
+ucode-mod-ubus                 2022-12-02-46d93c9c-1                      ISC
+ucode-mod-uci                  2022-12-02-46d93c9c-1                      ISC
+uhttpd                         2023-06-25-34a8a74d-1                      see its source
+urandom-seed                   3                                          GPL-2.0-only
+urngd                          2023-11-01-44365eb1-1                      BSD-3-Clause / GPL-2.0
+usign                          2020-05-23-f1f65026-1                      ISC

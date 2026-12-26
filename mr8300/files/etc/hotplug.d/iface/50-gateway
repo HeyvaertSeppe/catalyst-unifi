@@ -1,0 +1,2 @@
+#!/bin/sh
+case "$ACTION" in ifup|ifupdate|ifdown) /usr/lib/gateway/addrsets.sh ;; esac

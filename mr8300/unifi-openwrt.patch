@@ -1,0 +1,1433 @@
+diff --git a/cmd/uow/main.go b/cmd/uow/main.go
+index df5d0c0..7c1c646 100644
+--- a/cmd/uow/main.go
++++ b/cmd/uow/main.go
+@@ -77,6 +77,7 @@ func main() {
+ 	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
+ 	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
+ 	firmware := flag.String("firmware-version", "", "firmware version to report until the controller asks for an update (e.g. 99.99.99.99999, so that none is offered); empty = the model's")
++	flag.BoolVar(&asGateway, "gateway", false, "this box is a gateway too, and the gateway's program has the ports, the networks, the VLANs and the system settings: only the Wi-Fi is this one's")
+ 	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
+ 	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
+ 	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
+@@ -172,6 +173,11 @@ func main() {
+ 			}
+ 			return
+ 		}
++		snap.UplinkName, snap.RearUplink = *uplinkName, model.RearUplinkPort()
++		dropJackUplink(snap)
++		if asGateway {
++			snap.InGateway()
++		}
+ 		if !strings.EqualFold(snap.MAC, mac.String()) {
+ 			log.Fatalf("refusing: -mac %s is not the AP's MAC (%s, %q)", mac, snap.MAC, snap.Model)
+ 		}
+@@ -182,8 +188,6 @@ func main() {
+ 		if len(snap.Radios) == 0 && len(snap.OffRadios) == 0 {
+ 			log.Printf("no Wi-Fi radio found: the UniFi will show this AP without radios (is a Wi-Fi driver installed, and rpcd-mod-iwinfo?)")
+ 		}
+-		snap.UplinkName, snap.RearUplink = *uplinkName, model.RearUplinkPort()
+-		dropJackUplink(snap)
+ 		if up := snap.UplinkPortName(); up != "" {
+ 			detectedUplink = up
+ 			switchPorts = snap.DownlinkPorts()
+@@ -222,6 +226,9 @@ func main() {
+ 			log.Fatal("-url auto needs the daemon on the AP (-ap local)")
+ 		}
+ 		seek = newSeeker(lanAddr("br-lan", snap.IP, snap.Netmask))
++		if asGateway {
++			seek.outside = wanNet
++		}
+ 	}
+ 	myIP := ""
+ 	if snap != nil {
+@@ -300,6 +307,9 @@ func main() {
+ 			}
+ 			s.UplinkName, s.RearUplink = *uplinkName, model.RearUplinkPort()
+ 			dropJackUplink(s)
++			if asGateway {
++				s.InGateway()
++			}
+ 			if up := s.UplinkPortName(); up != "" {
+ 				detectedUplink = up
+ 				switchPorts = s.DownlinkPorts()
+@@ -316,6 +326,12 @@ func main() {
+ 			minRSSIKick(ap, s)
+ 			roamAssist(ap, s)
+ 			f := s.Fields(prev, info, radioCaps)
++			if asGateway && !x.S.Adopted {
++				// UniFi adopts over SSH when a device calls from the address it
++				// reports, and over inform when it does not. There is no login
++				// for UniFi here before the adoption.
++				f["ip"] = networkOf(s.IP, s.Netmask)
++			}
+ 			scans.fields(f, s, info)
+ 			prev = s
+ 			return f
+@@ -989,6 +1005,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+ 	f.Force11k = force11k
+ 	f.SwitchUplink = detectedUplink
+ 	f.SwitchPorts = switchPorts
++	f.Gateway = asGateway
+ 	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
+ }
+ 
+@@ -1111,6 +1128,47 @@ var detectedUplink string
+ // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
+ var switchPorts map[int]string
+ 
++// asGateway: -gateway.
++var asGateway bool
++
++// networkOf is the address of the network that ip is in.
++func networkOf(ip, mask string) string {
++	i, m := net.ParseIP(ip).To4(), net.ParseIP(mask).To4()
++	if i == nil || m == nil {
++		return ip
++	}
++	return i.Mask(net.IPMask(m)).String()
++}
++
++// wanNet is the network at the internet side when that is a private one: the
++// box is behind another router, and the controller can be there.
++func wanNet() *net.IPNet {
++	b, _ := os.ReadFile("/proc/net/route")
++	for _, l := range strings.Split(string(b), "\n") {
++		f := strings.Fields(l)
++		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
++			continue
++		}
++		ifc, err := net.InterfaceByName(f[0])
++		if err != nil {
++			continue
++		}
++		addrs, _ := ifc.Addrs()
++		for _, a := range addrs {
++			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsPrivate() {
++				return n
++			}
++		}
++	}
++	return nil
++}
++
++// locating: the gateway half was asked to show itself (its agent.py).
++func locating() bool {
++	_, err := os.Stat("/var/run/gateway-locate")
++	return asGateway && err == nil
++}
++
+ // locateBeepOn: -locate-beep.
+ var locateBeepOn bool
+ 
+@@ -1586,6 +1644,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+ 		return s
+ 	}
+ 	switch {
++	case locating():
++		s := openwrt.LEDBlue
++		s.Blink = openwrt.FastFlash
++		return s
+ 	case !ledStarted && x.S.Adopted:
+ 		s := openwrt.LEDWhite
+ 		s.Blink = openwrt.Flash
+diff --git a/cmd/uow/seek.go b/cmd/uow/seek.go
+index f0d7074..eb157d8 100644
+--- a/cmd/uow/seek.go
++++ b/cmd/uow/seek.go
+@@ -8,6 +8,7 @@ import (
+ 	"net"
+ 	"net/url"
+ 	"os"
++	"slices"
+ 	"strings"
+ 	"time"
+ 
+@@ -45,8 +46,11 @@ type seekResult struct {
+ type seeker struct {
+ 	lan    func() (net.IP, *net.IPNet)
+ 	search func(ctx context.Context, own *net.IPNet, hints []string, id string) []find.Controller
+-	probe  func(ctx context.Context, ip string, timeout time.Duration) (find.Controller, bool)
+-	now    func() time.Time
++	// outside: a second network to search, nil = none (a gateway that is still
++	// behind another router: the controller can be on either side)
++	outside func() *net.IPNet
++	probe   func(ctx context.Context, ip string, timeout time.Duration) (find.Controller, bool)
++	now     func() time.Time
+ 
+ 	results chan seekResult
+ 	busy    bool
+@@ -81,7 +85,13 @@ func (k *seeker) before(x *device.Session) {
+ 		return // no address yet
+ 	}
+ 	own := &net.IPNet{IP: ip, Mask: n.Mask}
+-	if own.String() != k.from { // a new address: maybe another network
++	from, out := own.String(), (*net.IPNet)(nil)
++	if k.outside != nil {
++		if out = k.outside(); out != nil {
++			from += " and " + out.String()
++		}
++	}
++	if from != k.from { // a new address: maybe another network
+ 		k.due, k.pause = time.Time{}, 0
+ 	}
+ 	id := ""
+@@ -93,16 +103,24 @@ func (k *seeker) before(x *device.Session) {
+ 	case x.S.Adopted:
+ 		id = x.S.ControllerID
+ 	}
+-	if own.String() != k.from {
+-		log.Printf("SEARCH: looking for the UniFi controller in %s", &net.IPNet{IP: ip.Mask(n.Mask), Mask: n.Mask})
++	if from != k.from {
++		log.Printf("SEARCH: looking for the UniFi controller from %s", from)
+ 	}
+-	k.busy, k.from = true, own.String()
++	k.busy, k.from = true, from
+ 	hints := []string(nil)
+ 	if b, err := os.ReadFile(option43File); err == nil {
+ 		hints = find.Option43(string(b))
+ 	}
+ 	go func() {
+-		k.results <- seekResult{own: own.String(), found: k.search(context.Background(), own, hints, id)}
++		found := k.search(context.Background(), own, hints, id)
++		if out != nil {
++			for _, c := range k.search(context.Background(), out, nil, id) {
++				if !slices.ContainsFunc(found, func(o find.Controller) bool { return o.IP == c.IP || o.ID != "" && o.ID == c.ID }) {
++					found = append(found, c)
++				}
++			}
++		}
++		k.results <- seekResult{own: from, found: found}
+ 	}()
+ }
+ 
+diff --git a/cmd/uow/seek_test.go b/cmd/uow/seek_test.go
+index 901ba34..876b148 100644
+--- a/cmd/uow/seek_test.go
++++ b/cmd/uow/seek_test.go
+@@ -185,3 +185,39 @@ func TestSeekNewNetwork(t *testing.T) {
+ 		t.Fatal("a seeker that is off")
+ 	}
+ }
++
++// A gateway that is still behind another router: the controller is on the internet side, later on the inside.
++func TestSeekOutside(t *testing.T) {
++	w := newSeekWorld(t, "192.168.77.1/24")
++	var out *net.IPNet
++	w.k.outside = func() *net.IPNet { return out }
++	w.round(true)
++	w.want(w.round(true), "")
++	for range 30 { // the searches get rare
++		w.round(true)
++	}
++	n0 := w.asked
++	if w.round(true); w.asked != n0 {
++		t.Fatal("searches all the time")
++	}
++	ip, n, _ := net.ParseCIDR("192.168.1.60/24")
++	out = &net.IPNet{IP: ip, Mask: n.Mask}
++	w.net["192.168.1.60/24"] = []find.Controller{{IP: "192.168.1.10", ID: "a"}}
++	w.round(true) // the internet port got an address: it does not wait for the next search
++	w.want(w.round(true), inf("192.168.1.10"))
++	// seen from both sides: once in the list
++	w.net["192.168.77.1/24"] = []find.Controller{{IP: "192.168.1.10", ID: "a"}}
++	w.k.from = ""
++	w.round(true)
++	if len(w.k.turns) != 1 {
++		t.Fatalf("turns %v", w.k.turns)
++	}
++	// after the takeover it is inside, and the internet side has nothing
++	w.x.S.Adopted, w.x.S.ControllerID = true, "a"
++	w.ip, out = "192.168.1.1/24", &net.IPNet{IP: net.IP{203, 0, 113, 9}, Mask: net.CIDRMask(24, 32)}
++	w.net = map[string][]find.Controller{"192.168.1.1/24": {{IP: "192.168.1.11", ID: "a"}}}
++	for range 60 {
++		w.round(false)
++	}
++	w.want(w.round(false), inf("192.168.1.11"))
++}
+diff --git a/internal/openwrt/apply.go b/internal/openwrt/apply.go
+index 99b8531..188a606 100644
+--- a/internal/openwrt/apply.go
++++ b/internal/openwrt/apply.go
+@@ -575,6 +575,7 @@ func (cl *Client) Features() translate.Features {
+ 			f.APVLAN[fmt.Sprintf("wifi%d", i)] = radio.Phy != "" && has["ap-vlan:"+radio.Phy]
+ 		}
+ 		f.Phys, f.Sections, f.TxPower = snap.RadioNames(), snap.RadioSections(), snap.RadioTxPower()
++		f.Channels = cl.channelRanges(snap)
+ 	}
+ 	return f
+ }
+diff --git a/internal/openwrt/gateway.go b/internal/openwrt/gateway.go
+new file mode 100644
+index 0000000..07d7d58
+--- /dev/null
++++ b/internal/openwrt/gateway.go
+@@ -0,0 +1,94 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"encoding/json"
++	"os"
++	"strconv"
++	"strings"
++)
++
++// lanBridge is the bridge of the main network.
++const lanBridge = "br-lan"
++
++// InGateway turns the snapshot of a box that is a gateway too into that of an
++// access point: the sockets are the gateway's, and this half hangs on it with
++// one cable that is always there. The traffic of that cable is what goes
++// through the bridge of the main network.
++//
++// The gateway goes by the address of the LAN side, because that is the one
++// that switches in the network hear from this box. This half goes by the
++// other one on the label. LLDP tells UniFi what the cable leads to.
++func (s *Snapshot) InGateway() {
++	gw := s.MAC
++	if own := gatewayMAC(); own != "" {
++		s.MAC = own
++	}
++	s.LLDP = []LLDPNeighbor{{Port: "eth0", ChassisID: gw, PortID: "LAN"}}
++	p := Port{Name: "eth0", MAC: s.MAC, Up: true, Speed: 1000, FullDuplex: true}
++	for f, v := range map[string]*int64{"rx_bytes": &p.RxBytes, "tx_bytes": &p.TxBytes, "rx_packets": &p.RxPkts, "tx_packets": &p.TxPkts} {
++		b, _ := os.ReadFile("/sys/class/net/" + lanBridge + "/statistics/" + f)
++		*v, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
++	}
++	s.Ports, s.UplinkName, s.RearUplink, s.Gateway = []Port{p}, p.Name, 0, s.IP
++}
++
++// gatewayFile: what the box is, by its gateway half.
++var gatewayFile = "/etc/gateway/ports.json"
++
++// gatewayMAC is the factory address of the internet port.
++func gatewayMAC() string {
++	var p struct {
++		MACs map[string]string `json:"macs"`
++	}
++	b, err := os.ReadFile(gatewayFile)
++	if err != nil || json.Unmarshal(b, &p) != nil {
++		return ""
++	}
++	return p.MACs["wan"]
++}
++
++// channelRanges: per reported radio name what its hardware can do, for the
++// radios that share a band (5 GHz low and high). UniFi offers each of them the
++// whole band.
++func (cl *Client) channelRanges(s *Snapshot) map[string][2]int {
++	n := map[string]int{}
++	for _, r := range s.Radios {
++		n[r.Band]++
++	}
++	out := map[string][2]int{}
++	for i, r := range s.Radios {
++		if n[r.Band] < 2 || !sectionOK.MatchString(r.Phy) {
++			continue
++		}
++		b, err := cl.Run("iw phy " + r.Phy + " channels")
++		if err != nil {
++			continue
++		}
++		if lim := channelRange(string(b), r.Band); lim[1] > 0 {
++			out["wifi"+strconv.Itoa(i)] = lim
++		}
++	}
++	return out
++}
++
++// channelRange reads the first and last usable channel of a band.
++func channelRange(iw, band string) (r [2]int) {
++	for _, l := range strings.Split(iw, "\n") {
++		m := iwChannel.FindStringSubmatch(l)
++		if m == nil || strings.Contains(l, "disabled") {
++			continue
++		}
++		mhz, _ := strconv.Atoi(m[1])
++		c, _ := strconv.Atoi(m[2])
++		if (band == "ng") != (mhz < 3000) || mhz > 5900 {
++			continue
++		}
++		if r[0] == 0 || c < r[0] {
++			r[0] = c
++		}
++		r[1] = max(r[1], c)
++	}
++	return r
++}
+diff --git a/internal/openwrt/gateway_test.go b/internal/openwrt/gateway_test.go
+new file mode 100644
+index 0000000..98d51a7
+--- /dev/null
++++ b/internal/openwrt/gateway_test.go
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestInGateway(t *testing.T) {
++	s := &Snapshot{MAC: "02:00:00:00:00:11", IP: "192.168.77.1", Netmask: "255.255.255.0", Gateway: "10.0.0.1",
++		Ports: []Port{{Name: "lan1", MAC: "02:00:00:00:00:11"}, {Name: "wan", MAC: "02:00:00:00:00:10", Up: true}}}
++	gatewayFile = filepath.Join(t.TempDir(), "ports.json")
++	os.WriteFile(gatewayFile, []byte(`{"macs": {"wan": "02:00:00:00:00:10", "lan": "02:00:00:00:00:11"}, "names": {}}`), 0o600)
++	s.LLDP = []LLDPNeighbor{{Port: "lan1", ChassisID: "02:00:00:00:00:99"}} // the gateway half tells that
++	s.InGateway()
++	f := s.Fields(nil, CfgInfo{}, nil)
++	rows := f["port_table"].([]map[string]any)
++	if len(rows) != 1 || rows[0]["is_uplink"] != true || rows[0]["up"] != true || f["gateway_ip"] != "192.168.77.1" {
++		t.Fatalf("%v", f)
++	}
++	if l := f["lldp_table"].([]map[string]any); len(l) != 1 || l[0]["chassis_id"] != "02:00:00:00:00:11" || s.MAC != "02:00:00:00:00:10" {
++		t.Fatalf("%v %v", s.MAC, l)
++	}
++	if s.DownlinkPorts() != nil {
++		t.Fatal("the sockets are the gateway's")
++	}
++}
++
++func TestThreeLights(t *testing.T) {
++	leds := statusLEDs(parseLEDs("amber:programming 255\nblue:power 255\ngreen:usb 255\nred:alarm 255\n"))
++	if len(leds) != 3 {
++		t.Fatal(leds)
++	}
++	off := func(n string) string {
++		return "echo none > /sys/class/leds/" + n + "/trigger; echo 0 > /sys/class/leds/" + n + "/brightness\n"
++	}
++	on := func(n string) string {
++		return "echo none > /sys/class/leds/" + n + "/trigger; echo 255 > /sys/class/leds/" + n + "/brightness\n"
++	}
++	if got := ledScript(leds, LEDBlue); got != off("amber:programming")+on("blue:power")+off("red:alarm") {
++		t.Error(got)
++	}
++	if got := ledScript(leds, LEDWhite); got != on("amber:programming")+off("blue:power")+off("red:alarm") {
++		t.Error(got)
++	}
++	if got := ledScript(leds, LEDDark); got != off("amber:programming")+off("blue:power")+off("red:alarm") {
++		t.Error(got)
++	}
++	if n := len(statusLEDs(parseLEDs("amber:status 1\ngreen:status 1\n"))); n != 2 {
++		t.Error("the EAPs' lights changed", n)
++	}
++}
++
++func TestChannelRange(t *testing.T) {
++	iw := "Band 2:\n\t* 5180 MHz [36] \n\t* 5320 MHz [64] \n\t* 5500 MHz [100] (disabled)\n\t* 5955 MHz [1] \n"
++	if r := channelRange(iw, "na"); r != [2]int{36, 64} {
++		t.Error(r)
++	}
++	if r := channelRange("\t* 2412 MHz [1] \n\t* 2472 MHz [13] \n\t* 5180 MHz [36] \n", "ng"); r != [2]int{1, 13} {
++		t.Error(r)
++	}
++}
+diff --git a/internal/openwrt/led.go b/internal/openwrt/led.go
+index a570e21..a0988a9 100644
+--- a/internal/openwrt/led.go
++++ b/internal/openwrt/led.go
+@@ -67,6 +67,9 @@ type LED struct {
+ // statusLEDs picks the LEDs that show device status: "*:status*", else
+ // "*:power*", else "*:system*", else all.
+ func statusLEDs(all []LED) []LED {
++	if own := threeLights(all); own != nil {
++		return own
++	}
+ 	for _, f := range []string{"status", "power", "system"} {
+ 		var out []LED
+ 		for _, l := range all {
+@@ -81,6 +84,24 @@ func statusLEDs(all []LED) []LED {
+ 	return all
+ }
+ 
++// threeLights: one window with a red, an amber and a blue light behind it
++// (Linksys MR8300: red:alarm, amber:programming, blue:power). Amber stands for
++// UniFi's white, blue is blue, and red stays for OpenWrt's failsafe mode.
++func threeLights(all []LED) []LED {
++	role := map[string]string{"blue:power": "blue", "amber:programming": "white", "red:alarm": "none"}
++	var out []LED
++	for _, l := range all {
++		if c := role[l.Color+":"+l.Func]; c != "" {
++			l.Color, l.Func = c, "status"
++			out = append(out, l)
++		}
++	}
++	if len(out) != len(role) {
++		return nil
++	}
++	return out
++}
++
+ // parseLEDs reads "name max" lines.
+ func parseLEDs(out string) []LED {
+ 	var leds []LED
+@@ -124,6 +145,8 @@ func channel(l LED, s LEDState, hasRGB, hasColor map[string]bool) (int, bool) {
+ 	// single-colour LEDs: light the ones of the wanted colour, else any
+ 	white := s.R > 0 && s.G > 0 && s.B > 0
+ 	switch {
++	case l.Color == "none":
++		return 0, false
+ 	case white && hasColor["white"]:
+ 		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
+ 	case !white && s.B > 0 && hasColor["blue"]:
+diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
+index 78752e2..c90d6d8 100644
+--- a/internal/openwrt/mesh.go
++++ b/internal/openwrt/mesh.go
+@@ -38,7 +38,23 @@ socket() {
+ 	return 2
+ }
+ BOARD=/etc/board.json
++# This box is the gateway too: everything is behind it, so it never needs an uplink over Wi-Fi.
++GATEWAY=$([ -e /etc/gateway/ports.json ] && echo 1)
++# There br-lan is VLAN 1 only. An AP that meshes to this one sends its other VLANs with tags, so its link belongs in the switch.
++links() {
++	for i in $(ls /sys/class/net 2>/dev/null | grep '\.sta'); do
++		if [ "$(basename "$(readlink /sys/class/net/$i/master)")" != switch0 ]; then
++			ip link set "$i" master switch0 || continue
++			bridge vlan add dev "$i" vid 1 pvid untagged
++		fi
++		has=" $(bridge vlan show dev "$i" | grep -o '[0-9][0-9]*' | tr '\n' ' ')"
++		for v in $(ls /sys/class/net | sed -n 's/^switch0\.//p'); do
++			case "$has" in *" $v "*) ;; *) bridge vlan add dev "$i" vid "$v" ;; esac
++		done
++	done
++}
+ wired() {
++	[ -z "$GATEWAY" ] || return 0
+ 	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
+ 		case "$p" in phy*|wlan*|mesh*) continue ;; esac
+ 		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
+@@ -131,6 +147,7 @@ while :; do
+ 		continue
+ 	fi
+ 	MESH_ACCEPT= MESH_SERVE=
++	[ -z "$GATEWAY" ] || links
+ 	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
+ 	if wired; then
+ 		lost=0 down=0 wait=60
+diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
+index 3873765..6e747e4 100644
+--- a/internal/translate/enterprise.go
++++ b/internal/translate/enterprise.go
+@@ -129,6 +129,9 @@ func planEnterprise(cfg Cfg, a, k, enc, tagged string, cur UCI, f Features, r *R
+ // br-lan.<vid> has the AP's own part. A VLAN device on the cable port would
+ // take the frames before the bridge sees them, and other APs would get none.
+ func taggedDevice(cfg Cfg, cur UCI, f Features) string {
++	if f.Gateway {
++		return "switch0"
++	}
+ 	br, port := "", f.UplinkPort
+ 	for k, v := range cur {
+ 		sec, ok := strings.CutSuffix(k, ".name")
+diff --git a/internal/translate/gateway_test.go b/internal/translate/gateway_test.go
+new file mode 100644
+index 0000000..2aa2617
+--- /dev/null
++++ b/internal/translate/gateway_test.go
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package translate
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestInGateway(t *testing.T) {
++	cfg := ParseCfg(`radio.status=enabled
++radio.1.phyname=wifi1
++radio.1.ieee_mode=11naht40
++radio.1.channel=36
++radio.1.status=enabled
++radio.2.phyname=wifi2
++radio.2.ieee_mode=11naht40
++radio.2.channel=44
++radio.2.status=enabled
++aaa.1.devname=ath0
++aaa.1.ssid=Kids
++aaa.1.wpa=2
++aaa.1.wpa.psk=test-pass-123
++aaa.1.wpa.key.1.mgmt=WPA-PSK
++wireless.1.devname=ath0
++wireless.1.parent=wifi1
++wireless.1.ssid=Kids
++wireless.1.status=enabled
++bridge.1.devname=br0.20
++bridge.1.port.1.devname=ath0
++netconf.1.devname=br0
++netconf.1.ip=192.168.1.9
++system.timezone=CET-1CEST`)
++	cur := ParseUCI("wireless.radio1=wifi-device\nwireless.radio1.band='5g'\nwireless.radio2=wifi-device\nwireless.radio2.band='5g'\nnetwork.lan=interface\nnetwork.lan.device='br-lan'")
++	r := Plan(cfg, cur, Features{Gateway: true, Phys: map[string]string{"wifi1": "5g", "wifi2": "5g"},
++		Sections: map[string]string{"wifi1": "radio1", "wifi2": "radio2"}, Channels: map[string][2]int{"wifi1": {36, 64}, "wifi2": {100, 165}}})
++	got := map[string]string{}
++	for _, o := range r.Ops {
++		if strings.HasPrefix(o.Key, "network.") || strings.HasPrefix(o.Key, "system.") {
++			t.Errorf("not this half's: %s", o)
++		}
++		got[o.Key] = o.Value
++	}
++	if got["wireless.radio1.channel"] != "36" || got["wireless.radio2.channel"] != "auto" {
++		t.Errorf("channels: %v", got)
++	}
++	net := false
++	for k, v := range got {
++		net = net || strings.HasSuffix(k, ".network") && v == "uow20"
++	}
++	if !net || !strings.Contains(strings.Join(r.Notes, "\n"), "vlan 20: the gateway does not have this network yet") {
++		t.Errorf("network: %v\n%v", got, r.Notes)
++	}
++	if d := taggedDevice(cfg, cur, Features{Gateway: true}); d != "switch0" {
++		t.Error(d)
++	}
++}
+diff --git a/internal/translate/translate.go b/internal/translate/translate.go
+index 0a139dd..0b6d7da 100644
+--- a/internal/translate/translate.go
++++ b/internal/translate/translate.go
+@@ -124,6 +124,13 @@ type Features struct {
+ 	SwitchUplink string         // trusted uplink port (-uplink-port or gateway FDB) for switch-port / bridge-vlan management
+ 	SwitchPorts  map[int]string // UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports (switch section)
+ 	K, V, R      bool
++	// Gateway: the box is a gateway too, and that half has made the networks
++	// (network.uow<vid>, bridge br-uow<vid>, over the VLAN-aware bridge
++	// switch0) and the system settings.
++	Gateway bool
++	// Channels: per reported radio name the lowest and highest channel it can
++	// do, for a box with two 5 GHz radios that share the band.
++	Channels map[string][2]int
+ 	// Force11k: 802.11k on for every WLAN, whatever the controller sends
+ 	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
+ 	// in its UI, so system_cfg says 11k.status=disabled unless it was set
+@@ -216,6 +223,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 		}
+ 		if ch := cfg[p+"channel"]; ch != "" {
+ 			want["channel"] = ch // "auto" or a number
++			if n, err := strconv.Atoi(ch); err == nil && n > 0 {
++				if lim, ok := f.Channels[phy]; ok && (n < lim[0] || n > lim[1]) {
++					want["channel"] = "auto"
++					r.Notes = append(r.Notes, fmt.Sprintf("radio %s: channel %d is not one of this radio's (%d to %d): automatic", sec, n, lim[0], lim[1]))
++				}
++			}
+ 		}
+ 		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
+ 			want["htmode"] = ht
+@@ -489,9 +502,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 		}
+ 	}
+ 
+-	r.Ops = append(r.Ops, planSystem(cfg, cur, &r)...)
+-	r.Ops = append(r.Ops, planNetwork(cfg, cur, f.APAddr, &r)...)
+-	r.Ops = append(r.Ops, planVLAN(cfg, cur, f, &r)...)
++	if f.Gateway {
++		_, ids := vlanNetworks(cfg, f)
++		for _, id := range ids {
++			if id != "1" && cur["network.uow"+id] != "interface" {
++				r.Notes = append(r.Notes, fmt.Sprintf("vlan %s: the gateway does not have this network yet; its Wi-Fi works as soon as it has", id))
++			}
++		}
++	} else {
++		r.Ops = append(r.Ops, planSystem(cfg, cur, &r)...)
++		r.Ops = append(r.Ops, planNetwork(cfg, cur, f.APAddr, &r)...)
++		r.Ops = append(r.Ops, planVLAN(cfg, cur, f, &r)...)
++	}
+ 
+ 	seen := map[string]bool{}
+ 	for k := range cfg {
+diff --git a/internal/update/update.go b/internal/update/update.go
+index 10e8177..c8e1e2d 100644
+--- a/internal/update/update.go
++++ b/internal/update/update.go
+@@ -86,7 +86,7 @@ var (
+ 	number  = regexp.MustCompile(`^[0-9]{1,5}(\.[0-9]{1,5}){1,3}$`)
+ 	sum     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+ 	place   = regexp.MustCompile(`^dist/[A-Za-z0-9_./-]+$`)
+-	maxSize = int64(24 << 20)
++	maxSize = int64(64 << 20)
+ )
+ 
+ // Newer tells whether version a is newer than b.
+diff --git a/internal/webui/gateway.go b/internal/webui/gateway.go
+new file mode 100644
+index 0000000..fe8592c
+--- /dev/null
++++ b/internal/webui/gateway.go
+@@ -0,0 +1,163 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"bytes"
++	"context"
++	_ "embed"
++	"errors"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"os"
++	"regexp"
++	"strconv"
++	"strings"
++	"syscall"
++	"time"
++)
++
++// A box that is a gateway and an access point in one (Linksys MR8300). Its
++// page is that of the access points with more on it: gateway.html has the
++// pieces and where they go. What the gateway half knows and does comes from
++// its own program, over a socket (web.py there).
++
++const (
++	gatewayFile   = "/etc/gateway/ports.json" // only such a box has it
++	gatewaySocket = "/var/run/gateway.sock"
++)
++
++//go:embed gateway.html
++var pieces string
++
++var gatewayPage = []byte(assemble(string(page), pieces))
++
++var piece = regexp.MustCompile(`(?m)^<!-- (before|after|instead of|words): ?(.*) -->\n`)
++
++// assemble puts the pieces in the page: each begins with a line that says
++// before, after or in the place of which text of the page. Under "words" are
++// pairs of lines: a word of the page and the one that it becomes. A text that
++// is not there exactly once is a mistake, found by the tests.
++func assemble(page, pieces string) string {
++	marks := piece.FindAllStringSubmatchIndex(pieces, -1)
++	for i, m := range marks {
++		end := len(pieces)
++		if i+1 < len(marks) {
++			end = marks[i+1][0]
++		}
++		how, where, text := pieces[m[2]:m[3]], pieces[m[4]:m[5]], pieces[m[1]:end]
++		if how == "words" {
++			l := strings.Split(strings.TrimSpace(text), "\n")
++			for n := 0; n+1 < len(l); n += 2 {
++				if !strings.Contains(page, l[n]) {
++					panic("gateway.html: not in the page: " + l[n])
++				}
++				page = strings.ReplaceAll(page, l[n], l[n+1])
++			}
++			continue
++		}
++		if strings.Count(page, where) != 1 {
++			panic("gateway.html: not once in the page: " + where)
++		}
++		switch how {
++		case "before":
++			text += where
++		case "after":
++			text = where + "\n" + text
++		}
++		page = strings.Replace(page, where, text, 1)
++	}
++	return page
++}
++
++func (s *Server) gateway() bool {
++	_, err := os.Stat(s.path(gatewayFile))
++	return err == nil
++}
++
++// half passes a question or a button on to the gateway half.
++func (s *Server) half(w http.ResponseWriter, r *http.Request) {
++	c := http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
++		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
++			var d net.Dialer
++			return d.DialContext(ctx, "unix", s.path(gatewaySocket))
++		}}}
++	var a *http.Response
++	var err error
++	if r.Method == http.MethodPost {
++		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16)) // whole, so that its length goes along: Python's server needs that
++		a, err = c.Post("http://gateway/do", "application/json", bytes.NewReader(b))
++	} else {
++		a, err = c.Get("http://gateway/state")
++	}
++	if err != nil {
++		log.Printf("WEB: the gateway half: %v", err)
++		fail(w, http.StatusBadGateway, "The gateway part does not answer yet. After a start it takes about a minute.")
++		return
++	}
++	defer a.Body.Close()
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(a.StatusCode)
++	io.Copy(w, a.Body)
++}
++
++var linksysFoot = regexp.MustCompile(`^\.LINKSYS\.(\d{8})(\S+) *([0-9A-F]{8})`)
++
++// inspectLinksys looks at the end of a file, where Linksys writes for which
++// model it is, and a sum. theirs: it is a file of that kind.
++func (s *Server) inspectLinksys(b []byte, u *upload, file string) (why string, theirs bool) {
++	if len(b) < 4096 {
++		return "", false
++	}
++	body := b[:len(b)-256]
++	m := linksysFoot.FindSubmatch(b[len(body):])
++	if m == nil {
++		return "", false
++	}
++	_, model, _ := strings.Cut(s.board(), ",")
++	switch {
++	case !strings.EqualFold(string(m[2]), model):
++		return "This is firmware for a Linksys " + string(m[2]) + ". This is a Linksys " + strings.ToUpper(model) + ".", true
++	case bytes.Contains(b[:min(len(b), 8192)], []byte("OpenWrt")):
++		return "This is the file for installing from Linksys's firmware. Choose the one whose name ends in -update.bin.", true
++	case !bytes.HasPrefix(b, []byte{0xd0, 0x0d, 0xfe, 0xed}):
++		return "This version of Linksys's firmware is packed in a way that only Linksys's own firmware can read. Take an older version.", true
++	}
++	if want, _ := strconv.ParseUint(string(m[3]), 16, 32); uint32(want) != cksum(body) {
++		return "This file is damaged. Download it again.", true
++	}
++	if err := os.WriteFile(file, b, 0o600); err != nil {
++		if errors.Is(err, syscall.ENOSPC) {
++			os.Remove(file)
++		}
++		return noRoom, true
++	}
++	u.Kind, u.path = "linksys", file
++	return "", true
++}
++
++// cksum is the sum of the POSIX command cksum, which Linksys uses.
++func cksum(b []byte) uint32 {
++	var table [256]uint32
++	for i := range table {
++		c := uint32(i) << 24
++		for range 8 {
++			if c&(1<<31) != 0 {
++				c = c<<1 ^ 0x04c11db7
++			} else {
++				c <<= 1
++			}
++		}
++		table[i] = c
++	}
++	var c uint32
++	for _, x := range b {
++		c = c<<8 ^ table[byte(c>>24)^x]
++	}
++	for n := len(b); n > 0; n >>= 8 {
++		c = c<<8 ^ table[byte(c>>24)^byte(n)]
++	}
++	return ^c
++}
+diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
+new file mode 100644
+index 0000000..38ae7a0
+--- /dev/null
++++ b/internal/webui/gateway.html
+@@ -0,0 +1,327 @@
++<!-- words:  -->
++access point
++router
++Access point
++Router
++The Wi-Fi is gone for about 4 minutes.
++The internet and the Wi-Fi are gone for about 4 minutes.
++Wi-Fi is gone for about 2 minutes.
++The internet and the Wi-Fi are gone for about 2 minutes.
++without Wi-Fi.'
++without internet and Wi-Fi.'
++TP-Link
++Linksys
++'tplink'
++'linksys'
++.bin,.zip
++.bin,.img,.zip
++.bin or .zip
++.bin or .img
++<b>Forget the controller</b><br><span class="soft">Then another one can adopt it. Remove it in the old UniFi too.</span>
++<b>Forget UniFi</b><br><span class="soft">Then it can be adopted again. Both halves, the gateway and the access point. The settings stay in use until then.</span>
++aspect-ratio:186/206;height:auto;color:#ff9a1f
++aspect-ratio:360/250;height:auto;color:#ff9a1f
++.disc.ok{color:#35c759}
++.disc.ok{color:#2f7bff}
++<h2>Details</h2>
++<h2>Internet</h2>
++<h2>Ports</h2><dl id="ports">
++<h2>In UniFi</h2><dl id="ports">
++.hero .disc{width:128px
++.hero .disc{width:230px
++.hero .disc{width:92px}
++.hero .disc{width:130px}
++<!-- before: @media (max-width:760px){ -->
++.tag{display:inline-block;background:var(--field);border-radius:5px;padding:1px 7px;margin:1px 4px 1px 0;font-size:13px}
++.tag.own{background:var(--tint);color:var(--blue);font-weight:600}
++td.wrap{white-space:normal;min-width:110px}
++td.wrap+td.wrap{min-width:340px}
++.cells{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:14px}
++.cell{border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
++.cell b{display:flex;align-items:center;gap:7px}
++.cell.on{border-color:var(--ok)}.cell.on .dot{background:var(--ok)}
++.checks{margin-top:12px}
++.checks>div{display:grid;grid-template-columns:14px 200px 1fr;gap:4px 10px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline}
++.checks .dot{align-self:center}
++select,input[type=number]{display:block;width:100%;margin-top:5px;font:inherit;font-size:15px;color:var(--text);background:var(--field);border:1px solid transparent;border-radius:6px;padding:9px 11px}
++.key{font:15px ui-monospace,Consolas,Menlo,monospace;background:var(--field);border-radius:5px;padding:2px 8px}
++ul.plain{margin:10px 0 0;padding-left:18px;max-width:72ch}
++h3{font-size:13px;margin:20px 0 0;font-weight:700}
++.big{font-size:15px}
++@media (max-width:760px){.cells{grid-template-columns:repeat(2,1fr)}.checks>div{grid-template-columns:14px 1fr}.checks>div span:last-child{grid-column:2}.hero{flex-wrap:wrap}}
++<!-- before:  <symbol id="logo" -->
++ <symbol id="box" viewBox="0 0 360 250">
++  <g fill="#26282c" stroke="#4b4f56" stroke-width="1.5" stroke-linejoin="round">
++   <path d="M6 22Q4 20 5 14L27 4Q31 3 31 8V198Q31 202 27 201L8 196Q6 195 6 192Z"/><path d="M354 22Q356 20 355 14L333 4Q329 3 329 8V198Q329 202 333 201L352 196Q354 195 354 192Z"/>
++   <path d="M31 176H39V192H31ZM329 176H321V192H329Z"/>
++   <path d="M77 4Q78 1 81 1T85 4L92 178H69ZM275 4Q276 1 279 1T283 4L290 178H267Z"/>
++   <path d="M35 160Q34 151 43 151H317Q326 151 325 160L322 170 302 222Q301 225 297 225H63Q59 225 58 222L38 170Z"/>
++   <path d="M35 162H325" fill="none"/><path d="M88 225H117Q115 233 102 233T88 225ZM243 225H272Q270 233 257 233T243 225Z"/>
++  </g>
++  <ellipse cx="180" cy="152" rx="17" ry="3.4" fill="currentColor"/><ellipse cx="180" cy="152" rx="34" ry="8" fill="currentColor" opacity=".22"/>
++  <path d="M82 222V190Q82 183 89 183H270Q277 183 277 190V222Z" fill="#1b1d20" stroke="#4b4f56"/>
++  <circle cx="95" cy="199" r="4" fill="#0d0e10" stroke="#6b7078"/><circle cx="95" cy="199" r="1.4" fill="#b03a3a"/>
++  <rect x="106" y="196" width="18" height="7" rx="1" fill="#0d0e10" stroke="#8a8f97"/><rect x="108" y="198" width="14" height="2.2" fill="#3f7fd9"/>
++  <g stroke="#8a8f97" stroke-width="1"><path id="jack" d="M137 190H153V206H137Z" fill="#0d0e10"/><use href="#jack" x="19"/><use href="#jack" x="38"/><use href="#jack" x="57"/><use href="#jack" x="79"/></g>
++  <g><path id="hole" d="M139 192H151V203H148V205H142V203H139Z" fill="var(--p1,#33363b)"/><path d="M158 192H170V203H167V205H161V203H158Z" fill="var(--p2,#33363b)"/><path d="M177 192H189V203H186V205H180V203H177Z" fill="var(--p3,#33363b)"/><path d="M196 192H208V203H205V205H199V203H196Z" fill="var(--p4,#33363b)"/><path d="M218 192H230V203H227V205H221V203H218Z" fill="var(--p5,#33363b)"/></g>
++  <rect x="136" y="209" width="75" height="8" rx="1" fill="#2d62b3"/><rect x="215" y="209" width="18" height="8" rx="1" fill="#e6b800"/>
++  <g font-family="sans-serif" font-size="6.5" font-weight="700" text-anchor="middle" fill="#fff"><text x="145" y="215.4">1</text><text x="164" y="215.4">2</text><text x="183" y="215.4">3</text><text x="202" y="215.4">4</text></g>
++  <circle cx="246" cy="198" r="6.5" fill="#0d0e10" stroke="#8a8f97"/><circle cx="246" cy="198" r="2" fill="#8a8f97"/><rect x="259" y="191" width="8" height="14" rx="1.5" fill="#0d0e10" stroke="#8a8f97"/><path d="M263 194V197" stroke="#cfd3d9"/>
++ </symbol>
++<!-- instead of:      <svg class="disc" id="disc" aria-hidden="true"><use href="#ap"/></svg> -->
++     <svg class="disc" id="disc" role="img" aria-label="The back of the router, with its light and its sockets"><use href="#box"/></svg>
++<!-- instead of: <div><svg class="disc flash" aria-hidden="true"><use href="#ap"/></svg> -->
++<div><svg class="disc flash" aria-hidden="true"><use href="#box"/></svg>
++<!-- after:    <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2.8"/></svg>Overview</button> -->
++   <button data-p="ports2"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 4h14v12h-3v-3H6v3H3zM7 4v3M10 4v3M13 4v3"/></svg>Ports</button>
++   <button data-p="networks"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7.5 3h5v4h-5zM3 13h5v4H3zM12 13h5v4h-5zM10 7v3M5.5 13v-3h9v3"/></svg>Networks</button>
++   <button data-p="test"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 8 14.5 16 5.5"/></svg>Test it</button>
++   <button data-p="take"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h13M13 4l3 3-3 3M17 13H4M7 10l-3 3 3 3"/></svg>Take over</button>
++<!-- after:     <div class="card offer" id="offer" hidden><div><b id="oname"></b><p class="soft" id="onews"></p></div><button id="oshow">Show update</button></div> -->
++    <p class="note bad" id="gerr" role="alert" hidden style="margin:0 0 16px"></p>
++<!-- before:    <section id="firmware" hidden> -->
++   <section id="ports2" hidden>
++    <h1>Ports</h1>
++    <div class="card"><div class="cells" id="cells" style="margin-top:0"></div></div>
++    <div class="card"><h2>Networks on each port</h2><p class="soft" id="pwhere"></p>
++     <div class="scroll"><table><thead><tr><th>Port<th>Link<th>Own network<th>Also, with a VLAN tag<th class="n">Devices</tr></thead><tbody id="ptable"></tbody></table></div></div>
++   </section>
++
++   <section id="networks" hidden>
++    <h1>Networks</h1>
++    <div class="card"><div class="scroll" style="margin-top:0"><table><thead><tr><th>Name<th>VLAN<th>Address of the gateway<th>Addresses it gives<th class="n">Devices</tr></thead><tbody id="ntable"></tbody></table></div></div>
++    <div class="card"><h2>Devices</h2><div class="scroll"><table><thead><tr><th>Name<th>Address<th>MAC address<th>Network<th>Where</tr></thead><tbody id="ctable"></tbody></table></div></div>
++   </section>
++
++   <section id="test" hidden>
++    <h1>Test it</h1>
++    <div class="card" id="tcard">
++     <h2>Without changing anything in your network</h2>
++     <ol><li>Put a cable from a LAN port of your present network (a switch, or a free port of your gateway) into the yellow <b>Internet</b> port of this router. It is then an ordinary device in your network.</li><li>Put a computer in port <b>1</b>.</li><li>Press Start. The router then makes test networks, and checks itself.</li></ol>
++     <div class="row"><button id="tgo">Start the test</button><button class="quiet" id="tlisten" hidden>Listen for Wi-Fi</button></div>
++     <div class="note" id="twifi" hidden></div>
++     <p class="err" id="terr" role="alert"></p>
++    </div>
++    <div class="card"><h2>What works</h2><div class="checks" id="checks"></div></div>
++    <p class="soft">In UniFi two new devices can appear, a Gateway Max and an Access Point XG. Leave them alone during the test: nothing happens as long as you do not press Adopt.</p>
++   </section>
++
++   <section id="take" hidden>
++    <h1>Take over from your gateway</h1>
++    <div class="card" id="kform">
++     <h2>1. Read the settings of your present gateway</h2>
++     <p class="soft">They are in your UniFi controller. This router reads them there and shows them here. Nothing changes in UniFi or in your network. The password is used once and not kept.</p>
++     <form id="read" class="narrow">
++      <label class="f">Address of the controller<input type="text" id="kaddr" autocomplete="off" spellcheck="false" placeholder="192.168.1.10" required></label>
++      <label class="f">Username of an administrator<input type="text" id="kuser" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
++      <label class="f">Password<input type="password" id="kpw" autocomplete="off" required></label>
++      <label class="f">Code, if this account asks for one<input type="text" id="kcode" inputmode="numeric" autocomplete="one-time-code"></label>
++      <label class="f" id="ksitel" hidden>Site<select id="ksite"></select></label>
++      <p class="err" role="alert"></p>
++      <div class="row"><button>Read the settings</button><button type="button" class="quiet" id="kkeep" hidden>Cancel</button></div>
++     </form>
++    </div>
++    <div class="card" id="kgo" hidden><h2 id="ktitle"></h2><div id="ksteps"></div><p class="err" id="kerr" role="alert"></p><div class="row" id="kbuttons"></div></div>
++    <div id="kplan" hidden>
++     <form class="card" id="kppp" hidden><h2>Your internet provider</h2><p class="soft">Your line needs a user name and a password (PPPoE), and UniFi did not give the password. It is in the letter or mail of your provider.</p>
++      <div class="narrow"><label class="f">User name<input type="text" id="kpu" autocomplete="off" required></label><label class="f">Password<input type="password" id="kpp" autocomplete="off" required></label><p class="err" role="alert"></p><div class="row"><button>Save</button></div></div></form>
++     <div class="card"><h2>What this router takes over</h2><p class="soft" id="kfrom"></p>
++      <h3>Internet</h3><dl id="kwan" class="narrow"></dl><label class="check"><input type="checkbox" id="kclone"><span>Use the MAC address of the old gateway on the internet side<br><span class="soft">Many modems only talk to the device that they know, until they are restarted. Then this saves you that.</span></span></label>
++      <h3>Networks</h3><div class="scroll"><table><thead><tr><th>Name<th>VLAN<th>Address<th>Addresses it gives<th class="n">Fixed</tr></thead><tbody id="knets"></tbody></table></div>
++      <h3>Ports</h3><div class="scroll"><table><thead><tr><th>Port<th>Own network<th>Also, with a VLAN tag</tr></thead><tbody id="kports"></tbody></table></div>
++      <div id="kmore"></div>
++     </div>
++     <div class="card" id="klater"><h2>What comes when you adopt it</h2><p class="soft">These parts UniFi sends itself, as soon as this router is adopted.</p><ul class="plain" id="kl"></ul></div>
++     <div class="card" id="knotes"><h2>Good to know</h2><ul class="plain" id="kn"></ul></div>
++    </div>
++   </section>
++
++<!-- before:     <div class="card" id="back" hidden> -->
++    <div class="card">
++     <h2>Back to Linksys's firmware</h2>
++     <p class="soft">Download the firmware for the MR8300 from <a href="https://support.linksys.com/kb/article/583-en/" target="_blank" rel="noreferrer noopener">Linksys's page</a> on your computer, and choose that file above, under Install a file. This software and its settings go. Remove the router in UniFi first.</p>
++    </div>
++<!-- before:     <div class="card" id="ucard" hidden> -->
++    <div class="card" id="scard" hidden>
++     <h2>Start settings</h2>
++     <p class="soft">What this router does as long as nothing else tells it what to do. The settings of your old gateway or of UniFi take their place.</p>
++     <form id="sform" class="narrow">
++      <label class="f">Internet<select id="swan"><option value="dhcp">Automatic (DHCP)</option><option value="pppoe">User name and password (PPPoE)</option><option value="static">Fixed address</option></select></label>
++      <div data-for="pppoe"><label class="f">User name<input type="text" id="s_pppoe_user" autocomplete="off"></label><label class="f">Password<input type="password" id="s_pppoe_password" autocomplete="off"></label></div>
++      <div data-for="static"><label class="f">Address<input type="text" id="s_wan_ip" placeholder="203.0.113.5/24"></label><label class="f">Gateway<input type="text" id="s_wan_gateway" placeholder="203.0.113.1"></label></div>
++      <label class="f">VLAN of the provider, if there is one<input type="text" id="s_wan_vlan" inputmode="numeric" autocomplete="off"></label>
++      <label class="f">DNS servers, if you want others<input type="text" id="s_wan_dns" placeholder="1.1.1.1,9.9.9.9" autocomplete="off"></label>
++      <label class="f">Address of this router<input type="text" id="s_lan_ip" placeholder="192.168.77.1/24" autocomplete="off"></label>
++      <p class="err" role="alert"></p>
++      <div class="row"><button>Save</button><span class="soft" id="sok" role="status"></span></div>
++     </form>
++    </div>
++<!-- instead of:  try{s=await api('status')}catch(e){if(!$('#app').hidden){$('#dot').className='dot bad';$('#state').textContent=e.message}return} -->
++ full()
++ try{[s,gw]=await Promise.all([full.last||api('status?quick'),api('gateway').catch(e=>({down:e.message}))])}catch(e){if(!$('#app').hidden){$('#dot').className='dot bad';$('#state').textContent=e.message;gone()}return}
++<!-- instead of:  $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about -->
++<!-- instead of:  d.classList.toggle('ok',dot=='ok');d.classList.toggle('flash',dot=='bad') -->
++ drawGateway(s,gw,d)
++<!-- instead of:  rows($('#details'),[['IP address',s.ip||'None yet'],['MAC address',s.mac||''],['Gateway',s.gateway||'None'],['Running for',s.uptime?span(s.uptime):''],['Software',s.build||'']]) -->
++<!-- instead of:  rows($('#ports'),(s.ports||[]).map(p=>[p.name,p.up?(p.speed>=1000?p.speed/1000+' Gbps':p.speed+' Mbps'):'Not connected'])) -->
++<!-- instead of:  $('#radios').replaceChildren(...(s.radios||[]).map(r=>{ -->
++ if(s.radios)$('#radios').replaceChildren(...s.radios.map(r=>{
++<!-- instead of: act('#forget','Forget the controller? The router then looks for one again.',async()=>{await api('controller',{address:'',forget:true});ctouched=false;show('overview')}) -->
++act('#forget','Forget UniFi? Remove both devices in UniFi too; then they can be adopted again.',async()=>{await api('gateway',{do:'forget'});await api('controller',{address:'',forget:true});full.at=0;ctouched=false;show('overview')})
++<!-- instead of: const installing=tp=>tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes open Linksys's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240) -->
++const installing=tp=>tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes hold the reset button for 10 seconds, so that Linksys's firmware starts fresh. Its page is then on 192.168.1.1.",300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
++<!-- before: // updates: what is going on may have been started in UniFi or by the clock -->
++// the gateway half
++let gw={}, gwfast=0, before=''
++const speed=p=>p.up?(p.speed>=1000?p.speed/1000+' Gbps':p.speed+' Mbps'):'Not connected'
++const put=(id,...n)=>$(id).replaceChildren(...n)
++const tr=(...c)=>{const t=el('tr');c.forEach((x,i)=>{if(x instanceof Node){const d=el('td',null,'wrap');d.append(x);t.append(d)}else{t.append(el('td',x==null?'':x,Array.isArray(x)?'n':''))}});return t}
++const tag=(t,own)=>el('span',t,own?'tag own':'tag')
++const span2=(...n)=>{const s=el('span');s.append(...n);return s}
++const gives=n=>n.relay===true||Array.isArray(n.relay)?'From another server':n.first?n.first+' \u2013 '+n.last:'None'
++const bare=c=>(c||'').split('/')[0]
++// The radios take seconds to ask. They are fetched on their own, and drawn when they come, so that the rest does not wait for them.
++async function full(){
++ if(full.busy||Date.now()-(full.at||0)<7000)return
++ full.busy=true
++ try{full.last=await api('status')}catch(e){full.last=null}finally{full.busy=false;full.at=Date.now()}
++ status()
++}
++async function half(o){const r=await api('gateway',o);setTimeout(status,400);return r}
++
++function drawGateway(s,g,d){
++ clearTimeout(gwfast)
++ const c=s.controller,w=g.wan||{},apOn=!!c.adopted,box=$('#disc')
++ const both=g.adopted&&apOn,old=g.plan&&(g.plan.from.name||g.plan.from.model)||'your old gateway'
++ let [dot,text,about]=
++  g.down?['seek','Starting',g.down]:
++  g.clash?['bad','The internet side has the same network','The Internet port is in the network '+g.clash+', which is also the network of this router. '+(g.stage=='active'?'The cable of the Internet port is still in your old network. It belongs in the modem.':'Choose another address in Settings, under Start settings.')]:
++  both?(g.contact=='connected'&&c.answers?['ok','Adopted','UniFi on '+g.controller+' manages the gateway and the access point.']:['bad','UniFi does not answer','Internet, networks and Wi-Fi keep working. '+cap(g.contact)+'.']):
++  g.adopted?['warn','The gateway is adopted, the access point not yet','Open UniFi, go to UniFi Devices and press Adopt at the Access Point XG too.']:
++  g.stage=='armed'?['seek','Ready to take over','It waits for the moment that you pull the cable out of its Internet port. See Take over.']:
++  g.stage=='active'?(w.ip?['warn','It does the work of '+old+' now','The internet works. Now remove the old gateway in UniFi, and adopt this router there: the Gateway Max and the Access Point XG.']:['bad','It took over, but there is no internet yet','Is the cable of the modem in the Internet port? Restart the modem when it stays like this for two minutes.']):
++  g.stage=='left'&&!apOn?['warn','No longer in UniFi','It works on with the last settings of UniFi. Adopt it again there, or go back to the start settings under Take over.']:
++  apOn?['warn','The access point is adopted, the gateway not yet','Open UniFi, go to UniFi Devices and press Adopt at the Gateway Max too.']:
++  ['warn','Not in use yet',g.plan?'It has the settings of '+old+'. See Take over.':'Test it first, or let it take over the settings of your present gateway.']
++ $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about
++ box.classList.toggle('ok',both||g.adopted&&dot=='ok');box.classList.toggle('flash',dot=='bad'&&both)
++ if(g.down){before='';gwfast=setTimeout(status,3000);return}
++ $('#gerr').hidden=!g.error;$('#gerr').textContent=g.error||''
++ if(g.error&&/UniFi sent settings|could not be reached/.test(g.error)){const b=el('button','Try them again','quiet');b.style.marginLeft='12px';b.onclick=()=>half({do:'retry'});$('#gerr').append(b)}
++ ;(g.ports||[]).forEach((p,i)=>box.style.setProperty('--p'+(i+1),p.up?'#35c759':'#33363b'))
++ const wp=(g.ports||[]).find(p=>p.wan)||(g.ports||[]).slice(-1)[0]||{}
++ rows($('#details'),[['Connection',speed(wp)],['Address',w.ip||'None yet'],['Gateway',(w.gateways||[]).join(', ')||'None'],['DNS',(w.dns||[]).join(', ')||'None'],['Answers in',w.good?w.latency+' ms':'No answer']])
++ rows($('#ports'),[['Gateway Max',g.adopted?'Adopted':cap(g.contact)],['Access Point XG',apOn?'Adopted':c.address?'Waiting: press Adopt in UniFi':'Looking for the controller'],['Controller',g.controller||'Not found yet'],['MAC of the gateway',g.mac||''],['MAC of the access point',s.mac||'\u2026'],['This router',bare(g.lan_ip)],['Running for',s.uptime?span(s.uptime):'\u2026'],['Software',s.build||'']])
++ if(!s.radios)put('#radios',tr('Reading the radios\u2026'))
++ const by={};g.networks.forEach(n=>by[n.vlan]=n)
++ const name=v=>by[v]&&by[v].name!='VLAN '+v?by[v].name+(v>1?' ('+v+')':''):'VLAN '+v
++ put('#cells',...g.ports.map(p=>{const e=el('div',null,p.up?'cell on':'cell'),b=el('b');b.append(el('span',null,'dot'),p.label);e.append(b,el('div',speed(p),'soft'),el('div',p.dev==w.port?'To the modem':!p.on?'Off':p.own?name(p.own):''));return e}))
++ $('#pwhere').textContent=g.adopted?'Change them in UniFi: UniFi Devices, Gateway Max, Port Manager.':g.stage=='active'?'As on the ports of the old gateway. After the adoption you set each port in UniFi.':'After the adoption you set each port in UniFi: UniFi Devices, Gateway Max, Port Manager.'
++ put('#ptable',...g.ports.filter(p=>p.dev!=w.port).map(p=>tr(p.label,speed(p),span2(p.on&&p.own?tag(name(p.own),1):'Off'),span2(...(p.on&&p.tagged.length?p.tagged.map(v=>tag(name(v))):['None'])),[p.clients])))
++ put('#ntable',...g.networks.map(n=>tr(n.name,n.vlan,n.ip||'None here',n.ip?gives(n):'None',[n.clients])))
++ const lab={};g.ports.forEach(p=>lab[p.dev]=p.label)
++ put('#ctable',...(g.clients.length?g.clients.map(k=>tr(k.hostname||'Unknown',k.ip,k.mac,name(k.vlan),k.air?'Wi-Fi':lab[k.port]||'')):[tr('None yet')]))
++ // the test
++ const t=g.test,can=!!g.checks
++ $('#tgo').textContent=t?'Stop the test':'Start the test';$('#tgo').disabled=!!g.doing||!can;$('#tgo').className=t?'quiet':'';$('#tlisten').hidden=!t;$('#tlisten').disabled=!!g.doing
++ $('#tlisten').textContent=g.doing=='scan'?'Listening\u2026':'Listen for Wi-Fi'
++ $('#twifi').hidden=!t;if(t)put('#twifi','Test Wi-Fi: ',el('span',t.ssid,'key'),' in the main network, and ',el('span',t.ssid+'-VLAN','key'),' in VLAN 20. Password of both: ',el('span',t.key,'key'),'. Port 4 is in VLAN 20 during the test. They go when you stop the test, and when the router takes over or is adopted.')
++ put('#checks',...(can?g.checks.map(k=>{const e=el('div');e.append(el('span',null,'dot '+({ok:'ok',bad:'bad'}[k.state]||'')),el('b',k.name),el('span',k.text,k.state=='bad'?'':'soft'));return e}):[el('p','This router does real work now, so there is nothing to test. See Overview.','soft')]))
++ // start settings
++ $('#scard').hidden=g.own_settings||!['start','ready'].includes(g.stage)
++ if(!stouched){const o=g.start||{};$('#swan').value=o.wan||'dhcp';for(const k of ['pppoe_user','wan_ip','wan_gateway','wan_vlan','wan_dns','lan_ip'])$('#s_'+k).value=o[k]||'';swan()}
++ drawTake(g)
++ if(!ktouched&&g.controller&&!$('#kaddr').value)$('#kaddr').value=g.controller
++ if(g.doing||g.stage=='armed'||page=='test')gwfast=setTimeout(status,g.stage=='armed'?1500:2500)
++}
++const cap=t=>t?t[0].toUpperCase()+t.slice(1):''
++
++// the test
++$('#tgo').onclick=async()=>{$('#tgo').disabled=true;$('#terr').textContent='';try{await half({do:'test',on:!gw.test})}catch(e){$('#terr').textContent=e.message;status()}}
++$('#tlisten').onclick=async()=>{$('#tlisten').disabled=true;$('#terr').textContent='';try{await half({do:'listen'})}catch(e){$('#terr').textContent=e.message}}
++
++// taking over
++let ktouched=false, again=false
++$('#read').addEventListener('input',()=>ktouched=true)
++form('#read',async()=>{
++ const r=await api('gateway',{do:'read',address:$('#kaddr').value,user:$('#kuser').value,password:$('#kpw').value,code:$('#kcode').value,site:$('#ksitel').hidden?'':$('#ksite').value})
++ if(r.sites){
++  put('#ksite',...r.sites.map(s=>{const o=el('option',s.name);o.value=s.id;return o}))
++  $('#ksitel').hidden=false;$('#kcode').value='';throw Error('This controller has more than one site. Choose the one of your gateway, and press the button again.')
++ }
++ clear('#kpw','#kcode');$('#ksitel').hidden=true;again=false;before='';await status()
++})
++$('#kkeep').onclick=()=>{again=false;before='';status()}
++form('#kppp',async()=>{await half({do:'plan',pppoe_user:$('#kpu').value,pppoe_password:$('#kpp').value});clear('#kpp');before=''})
++$('#kclone').onchange=e=>half({do:'plan',clone:e.target.checked}).catch(x=>$('#kerr').textContent=x.message)
++function steps(...l){const o=el('ol');l.forEach(x=>{const i=el('li');i.append(...[].concat(x));o.append(i)});return o}
++const B=t=>el('b',t)
++function drawTake(g){
++ const p=g.plan,s=g.stage,sig=JSON.stringify([p,s,g.clone,again,g.doing,!!g.wan.ip,g.clash])
++ $('#kplan').hidden=!p||again||s=='left';$('#kgo').hidden=!(p&&!again||s=='unifi'||s=='left')
++ $('#kform').hidden=!!(p&&!again)||s=='unifi'||s=='active'||s=='left'
++ $('#kkeep').hidden=!again
++ if(sig==before)return
++ before=sig;$('#kerr').textContent=''
++ if(s=='unifi'){$('#ktitle').textContent='UniFi manages this router';put('#ksteps',el('p','There is nothing left to take over: the settings come from UniFi now.'+(p?' Below is what it took over before that.':''),'soft'));put('#kbuttons')}
++ const go=(t,o,cls,ask)=>{const b=el('button',t,cls);b.onclick=async()=>{if(ask&&!confirm(ask))return;b.disabled=true;try{await half(o)}catch(e){$('#kerr').textContent=e.message}b.disabled=false};return b}
++ if(s=='left'){$('#ktitle').textContent='No longer in UniFi';put('#ksteps',el('p','This router works on with the last settings that UniFi gave it, so that your internet stays. Adopt it again in UniFi, or go back to the start settings, for example because your old gateway does the work again.','soft'))
++  put('#kbuttons',go('Back to the start settings',{do:'back'},'danger','Go back to the start settings? Do this when this router is out of your network again. Its page moves to 192.168.77.1.'));return}
++ if(!p)return
++ const old=p.from.name||p.from.model||'the old gateway',home='http://'+bare(p.networks[0].cidr)
++ if(s=='ready'||s=='start'){
++  $('#ktitle').textContent='2. Get ready'
++  put('#ksteps',el('p','Look below if this is your network. Then press the button. From that moment this router watches the cable in its Internet port: when you pull it out, it has the settings of '+old+' within some seconds.','soft'))
++  const r=el('button','Read again','quiet');r.onclick=()=>{again=true;before='';status()}
++  put('#kbuttons',go('Get ready',{do:'arm',on:true}),go('Switch over now',{do:'switch'},'quiet','Use the settings of '+old+' now? Do this when both cables are already in their new place. This page moves to '+home+'.'),r,go('Delete these settings',{do:'drop'},'danger','Delete what was read from UniFi?'))
++ }else if(s=='armed'){
++  $('#ktitle').textContent='3. Move the cables'
++  put('#ksteps',steps(['Pull the cable out of the ',B('Internet'),' port of this router. The settings change now.'],['Take the cable of the ',B('modem'),' out of '+old+' and put it in the ',B('Internet'),' port.'],['Take the cable of your ',B('network'),' (the switch) out of '+old+' and put it in port ',B('1'),'.'],['Open ',link(home),' and sign in with the same password.']),el('p','Leave '+old+' switched on but without cables, until everything works. Going back is putting the two cables back.','note'))
++  put('#kbuttons',go('Not now',{do:'arm',on:false},'quiet'))
++ }else if(s=='active'){
++  $('#ktitle').textContent=g.wan.ip&&!g.clash?'4. Adopt it in UniFi':'3. Check the cables'
++  put('#ksteps',g.wan.ip&&!g.clash?steps(['The internet works, with address '+g.wan.ip+'. Try a website and your Wi-Fi first.'],['Open UniFi, go to ',B('UniFi Devices'),', choose '+old+' and press ',B('Forget'),' (or Remove).'],['Press ',B('Adopt'),' at the ',B('Gateway Max'),', wait until it is online, and then at the ',B('Access Point XG'),'.']):
++   steps(['The cable of the ',B('modem'),' belongs in the ',B('Internet'),' port, and that of your network in port ',B('1'),'.'],['No internet after two minutes? Take the power off the modem for ten seconds.'],['Still nothing? Put both cables back in '+old+': your network is as it was.']))
++  put('#kbuttons',go('Back to the start settings',{do:'back'},'danger','Stop using the settings of '+old+'? Do this when this router is out of your network again. Its page moves to 192.168.77.1.'))
++ }
++ $('#kfrom').textContent=(p.from.model?({UGW3:'USG-3P',UGW4:'USG-Pro-4',UGWXG:'USG-XG-8'}[p.from.model]||p.from.model)+' \u201c'+(p.from.name||'')+'\u201d, ':'')+'site '+p.from.site+', read on '+new Date(p.from.time*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+'.'
++ $('#kppp').hidden=!(p.missing||[]).includes('pppoe');if(!$('#kpu').value)$('#kpu').value=p.pppoe_user||''
++ const kind={dhcp:'Automatic (DHCP)',pppoe:'User name and password (PPPoE)',static:'Fixed address'}[p.wan]
++ rows($('#kwan'),[['Kind',kind],p.wan=='pppoe'&&['User name',p.pppoe_user||'Missing'],p.wan=='pppoe'&&['Password',p.pppoe_password_set?'Taken over':'Missing'],p.wan_vlan&&['VLAN',p.wan_vlan],p.wan_ip&&['Address',p.wan_ip],p.wan_gateway&&['Gateway',p.wan_gateway],['DNS',p.wan_dns?p.wan_dns.split(',').join(', '):'From the provider'],p.wan_mac&&['MAC address',p.wan_mac]].filter(Boolean))
++ $('#kclone').checked=g.clone;$('#kclone').closest('label').hidden=!p.wan_mac||g.adopted
++ const kinds=n=>[n.name,n.guest&&'guest',n.apart&&'kept apart',n.offline&&'no internet'].filter(Boolean)
++ put('#knets',...p.networks.map(n=>{const k=kinds(n),d=n.dhcp;return tr(span2(k[0]+' ',...k.slice(1).map(x=>tag(x))),n.vlan||1,n.cidr||'None here',n.relay?'From '+n.relay.join(', '):d?(d.start||'')+' \u2013 '+(d.stop||''):'None',[(n.fixed||[]).length||''])}))
++ const own=p.port_vlan||{},nm=v=>{const n=p.networks.find(n=>(n.vlan||1)==v);return n?n.name+(v>1?' ('+v+')':''):'VLAN '+v},ids=p.networks.map(n=>n.vlan||1)
++ put('#kports',...g.ports.map(x=>x.dev==g.wan.port?tr(x.label,'The modem',''):(o=>tr(x.label,span2(tag(nm(o),1)),span2(...(ids.filter(v=>v!=o).map(v=>tag(nm(v)))))))(own[x.id]||1)))
++ const more=[],list=(h,head,r)=>{if(!r.length)return;const a=el('div',null,'scroll'),t=el('table'),k=el('thead'),b=el('tbody'),q=el('tr');head.forEach(x=>q.append(el('th',x)));k.append(q);b.append(...r);t.append(k,b);a.append(t);more.push(el('h3',h),a)}
++ list('Port forwards',['Name','From','To'],p.forwards.map(f=>tr(f.name,f.proto.replace('tcp_udp','tcp and udp')+' '+f.port+(f.from?', only from '+f.from:''),f.to+' port '+f.toport)))
++ list('Fixed addresses',['Name','Address','MAC address'],p.networks.flatMap(n=>(n.fixed||[]).map(f=>tr(f.name||'Unknown',f.ip,f.mac))))
++ list('Firewall rules',['Name','Where','What'],p.rules.map(r=>tr(r.name,r.chain.replace('_',' ').toLowerCase(),r.action)))
++ list('Routes',['Name','To','Over'],p.routes.map(r=>tr(r.name,r.to,r.blackhole?'Nowhere (blocked)':r.via)))
++ list('Names (DNS)',['Name','Address'],p.dns_records.map(r=>tr(r.name,r.ip)))
++ if(p.upnp)more.push(el('h3','UPnP'),el('p','On, in '+(p.networks.filter(n=>n.upnp).map(n=>n.name).join(', ')||'no network')+'.','soft'))
++ put('#kmore',...more)
++ const wl=p.wifi.filter(w=>w.on),later=[wl.length&&'Your Wi-Fi: '+wl.map(w=>w.name).join(', ')+'. Your other access points keep sending them in the meantime.',...p.later.map(cap)].filter(Boolean)
++ $('#klater').hidden=!later.length;put('#kl',...later.map(x=>el('li',x)))
++ const notes=['Is there a config.gateway.json for your old gateway? A Gateway Max does not use that file.',...p.notes]
++ put('#kn',...notes.map(x=>el('li',x)))
++}
++const link=u=>{const a=el('a',u);a.href=u;return a}
++// the router got another address while this page was open
++function gone(){
++ if(gw.stage!='armed'||!gw.plan)return
++ const u='http://'+bare(gw.plan.networks[0].cidr)
++ $('#ktitle').textContent='It has taken over';put('#ksteps',steps(['Put the cable of the modem in the ',B('Internet'),' port, and that of your network in port ',B('1'),'.'],['Open ',link(u),' and sign in with the same password. If your computer does not get there, take its cable out and put it back.']));put('#kbuttons')
++}
++
++// start settings
++let stouched=false
++function swan(){all('#sform [data-for]').forEach(d=>d.hidden=d.dataset.for!=$('#swan').value)}
++$('#sform').addEventListener('input',()=>{stouched=true;$('#sok').textContent=''});$('#swan').addEventListener('change',swan)
++form('#sform',async()=>{
++ const o={wan:$('#swan').value};for(const k of ['pppoe_user','pppoe_password','wan_ip','wan_gateway','wan_vlan','wan_dns','lan_ip'])if(!$('#s_'+k).closest('[data-for]')||!$('#s_'+k).closest('[data-for]').hidden)o[k]=$('#s_'+k).value
++ const now=bare(gw.lan_ip),to=bare(o.lan_ip)||'192.168.77.1'
++ await half({do:'start',settings:o});stouched=false
++ if(now!=to){put('#sok','The address changes now. Open ',link('http://'+to),' within 5 minutes, or the old settings come back.')}else $('#sok').textContent='Saved.'
++})
++
+diff --git a/internal/webui/gateway_test.go b/internal/webui/gateway_test.go
+new file mode 100644
+index 0000000..5b37321
+--- /dev/null
++++ b/internal/webui/gateway_test.go
+@@ -0,0 +1,106 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"encoding/json"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestGatewayPage(t *testing.T) { // assemble panics when a piece has no place
++	for _, w := range []string{"TP-Link", "'tplink'", "Wi-Fi is gone", "<!-- before", "<!-- instead"} {
++		if strings.Contains(string(gatewayPage), w) {
++			t.Errorf("still in the page: %s", w)
++		}
++	}
++	for _, id := range []string{`id="ports2"`, `id="take"`, `id="scard"`, "drawGateway(s,gw,d)"} {
++		if strings.Count(string(gatewayPage), id) != 1 {
++			t.Errorf("not once: %s", id)
++		}
++	}
++	if strings.Contains(string(page), "gateway half") {
++		t.Error("the page of the access points changed")
++	}
++}
++
++func TestHalf(t *testing.T) {
++	root := t.TempDir()
++	for _, d := range []string{"/etc/gateway", "/var/run"} {
++		os.MkdirAll(filepath.Join(root, d), 0o755)
++	}
++	s := &Server{Root: root}
++	w := httptest.NewRecorder()
++	s.half(w, httptest.NewRequest("GET", "/api/gateway", nil))
++	if w.Code != 502 || !strings.Contains(w.Body.String(), "does not answer yet") {
++		t.Fatal(w.Code, w.Body)
++	}
++	l, err := net.Listen("unix", filepath.Join(root, gatewaySocket))
++	if err != nil {
++		t.Skip(err)
++	}
++	defer l.Close()
++	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		b, _ := io.ReadAll(r.Body)
++		if r.Method == "POST" {
++			if r.ContentLength != int64(len(b)) {
++				t.Error("the length does not go along:", r.ContentLength)
++			}
++			w.WriteHeader(422)
++		}
++		fmt.Fprintf(w, `{"asked":%q}`, r.Method+r.URL.Path+string(b))
++	}))
++	for _, c := range [][3]string{{"GET", "", "GET/state"}, {"POST", `{"do":"arm"}`, `POST/do{"do":"arm"}`}} {
++		w := httptest.NewRecorder()
++		s.half(w, httptest.NewRequest(c[0], "/api/gateway", strings.NewReader(c[1])))
++		var a struct{ Asked string }
++		json.Unmarshal(w.Body.Bytes(), &a)
++		if a.Asked != c[2] || (w.Code == 422) != (c[0] == "POST") {
++			t.Error(w.Code, a.Asked)
++		}
++	}
++}
++
++func TestLinksys(t *testing.T) {
++	if c := cksum([]byte("123456789")); c != 930766865 { // what the command cksum says
++		t.Fatal(c)
++	}
++	s := &Server{Root: t.TempDir()}
++	os.MkdirAll(s.path("/tmp/sysinfo"), 0o755)
++	os.WriteFile(s.path("/tmp/sysinfo/board_name"), []byte("linksys,mr8300\n"), 0o644)
++	make1 := func(head, model string, off uint32) []byte {
++		b := append([]byte(head), make([]byte, 10000)...)
++		foot := fmt.Sprintf(".LINKSYS.01000409%-15s%08X%-8s%-16s", model, cksum(b)+off, "0", "K0000000F0246434")
++		return append(append(b, foot...), make([]byte, 256-len(foot))...)
++	}
++	file := s.path("/tmp/firmware.bin")
++	for _, c := range []struct {
++		b     []byte
++		why   string
++		their bool
++	}{
++		{make1("\xd0\x0d\xfe\xed", "MR8300", 0), "", true},
++		{make1("\xd0\x0d\xfe\xed", "MR8300", 1), "damaged", true},
++		{make1("\xd0\x0d\xfe\xed", "EA8300", 0), "for a Linksys EA8300", true},
++		{make1("\xd0\x0d\xfe\xed ARM OpenWrt FIT", "MR8300", 0), "-update.bin", true},
++		{make1("\x85\x02", "MR8300", 0), "only Linksys's own", true},
++		{make([]byte, 9000), "", false},
++		{[]byte("x"), "", false},
++	} {
++		u := &upload{}
++		why, their := s.inspectLinksys(c.b, u, file)
++		if their != c.their || (c.why == "") != (why == "") || !strings.Contains(why, c.why) {
++			t.Errorf("%q: %v %q", c.why, their, why)
++		}
++		if c.their && c.why == "" && (u.Kind != "linksys" || u.path != file) {
++			t.Error(u)
++		}
++	}
++}
+diff --git a/internal/webui/webui.go b/internal/webui/webui.go
+index 78819df..3d90651 100644
+--- a/internal/webui/webui.go
++++ b/internal/webui/webui.go
+@@ -49,7 +49,7 @@ const (
+ 	idle       = 30 * time.Minute
+ 	tries      = 5 // wrong passwords, then a pause
+ 	lockout    = time.Minute
+-	maxUpload  = 24 << 20
++	maxUpload  = 64 << 20
+ 	reserveRAM = 16 << 20 // what sysupgrade needs besides the file
+ 
+ 	noRoom = "Not enough free memory. Restart the access point and try again."
+@@ -95,10 +95,20 @@ type upload struct {
+ 	path    string
+ }
+ 
++func collect(ap *openwrt.Client) func() (*openwrt.Snapshot, error) {
++	return func() (*openwrt.Snapshot, error) {
++		n, err := ap.Collect()
++		if _, e := os.Stat(gatewayFile); e == nil && n != nil {
++			n.InGateway()
++		}
++		return n, err
++	}
++}
++
+ // New gives the page of the access point it runs on.
+ func New(stateDir string) *Server {
+ 	ap := openwrt.NewClient(openwrt.Target{Addr: "local"})
+-	return &Server{StateDir: stateDir, Snapshot: ap.Collect,
++	return &Server{StateDir: stateDir, Snapshot: collect(ap),
+ 		Run: func(name string, args ...string) ([]byte, error) {
+ 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+ 			defer cancel()
+@@ -121,6 +131,10 @@ func (s *Server) Handler() http.Handler {
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+ 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
++		if s.gateway() {
++			w.Write(gatewayPage)
++			return
++		}
+ 		w.Write(page)
+ 	})
+ 	mux.HandleFunc("GET /api/hello", s.hello)
+@@ -135,6 +149,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
+ 	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
+ 	mux.HandleFunc("POST /api/original", s.with(false, s.original))
++	mux.HandleFunc("/api/gateway", s.with(false, s.half))
+ 	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
+ 	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+@@ -233,6 +248,9 @@ func (s *Server) product() string {
+ 	b := s.read("/tmp/sysinfo/board_name")
+ 	_, b, _ = strings.Cut(b, ",")
+ 	b, _, _ = strings.Cut(b, "-v")
++	if s.gateway() {
++		return "Linksys " + strings.ToUpper(b)
++	}
+ 	if b == "" {
+ 		return "Access point"
+ 	}
+@@ -442,7 +460,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
+ 		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
+-	if n := s.snapshot(); n != nil {
++	var n *openwrt.Snapshot
++	if !r.URL.Query().Has("quick") { // asking the radios takes seconds
++		n = s.snapshot()
++	}
++	if n != nil {
+ 		radios, ports := []radio{}, []port{}
+ 		for _, x := range n.Radios {
+ 			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
+@@ -483,7 +505,11 @@ func (s *Server) state() (st struct {
+ }
+ 
+ func (s *Server) log(w http.ResponseWriter, r *http.Request) {
+-	b, _ := s.Run("logread", "-e", "uow", "-l", "200")
++	what := "uow"
++	if s.gateway() {
++		what = `uow\|gateway`
++	}
++	b, _ := s.Run("logread", "-e", what, "-l", "200")
+ 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+ 	w.Write(b)
+ }
+@@ -667,6 +693,11 @@ func binIn(z *zip.Reader) []byte {
+ }
+ 
+ func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
++	if s.gateway() {
++		if why, theirs := s.inspectLinksys(b, u, file); theirs {
++			return why
++		}
++	}
+ 	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
+ 	m, err := tplink.Parse(b)
+ 	switch {
+@@ -766,7 +797,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	args := []string{}
+ 	switch {
+-	case u.Kind == "tplink": // has none of OpenWrt's description; it was checked here
++	case u.Kind == "tplink", u.Kind == "linksys": // has none of OpenWrt's description; it was checked here
+ 		args = append(args, "-F", "-n")
+ 	case !in.Keep:
+ 		args = append(args, "-n")
+diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt
+index 7490bd6..fcdd63f 100644
+--- a/packaging/files/etc/config/unifi-openwrt
++++ b/packaging/files/etc/config/unifi-openwrt
+@@ -9,6 +9,9 @@ config unifi 'main'
+ 	#option hostname 'OpenWrt'
+ 	# 1 = apply the controller's settings (0 = log the plan only)
+ 	option apply '1'
++	# 1 = this box is a gateway too, with a program of its own for the ports,
++	# networks and system settings: only the Wi-Fi follows the controller here
++	option gateway '0'
+ 	# claim the UniFi model's full capabilities (U7PG2 profile)
+ 	option profile_caps '1'
+ 	# beep on Locate (APs with a speaker)
+@@ -19,7 +22,7 @@ config unifi 'main'
+ 	# firmware version to report ('' = the model's), and with 99.99.99.99999 no
+ 	# update is offered. An update is never installed, only acknowledged.
+ 	option firmware_version ''
+-	# port of the adoption SSH responder (the controller adopts over SSH)
++	# port of the adoption SSH responder (the controller adopts over SSH); 0 = none
+ 	option ssh_port '2222'
+ 	# LED hardware bits to claim (2 = colour, 16384 = brightness); 0 = the model's (AC Pro: none)
+ 	option hw_caps '0'
+diff --git a/packaging/files/etc/init.d/unifi-openwrt b/packaging/files/etc/init.d/unifi-openwrt
+index 93324f5..f15ddb4 100755
+--- a/packaging/files/etc/init.d/unifi-openwrt
++++ b/packaging/files/etc/init.d/unifi-openwrt
+@@ -34,15 +34,22 @@ start_service() {
+ 	local ft_relay ft_verbose
+ 	config_get_bool ft_relay main ft_relay 1
+ 	config_get_bool ft_verbose main ft_verbose 0
++	local gateway mac
++	config_get_bool gateway main gateway 0
++	mac="$(cat /sys/class/net/br-lan/address)"
++	# the gateway has the address of the LAN side, and the access point the other one
++	[ "$gateway" = 1 ] && mac="$(jsonfilter -i /etc/gateway/ports.json -e '@.macs.wan')"
++	[ "$ssh_port" = 0 ] && ssh_port= || ssh_port=":$ssh_port"
+ 	mkdir -p "$STATE"; chmod 700 /etc/unifi-openwrt "$STATE"
+ 
+ 	procd_open_instance
+ 	procd_set_param command "$PROG" -ap local \
+-		-mac "$(cat /sys/class/net/br-lan/address)" \
++		-mac "$mac" \
+ 		-model "$model" -hostname "${hostname:-OpenWrt}" -url "$inform_url" -state "$STATE" \
+-		-health-every 0 -ssh-listen ":$ssh_port" -stop-on-reset=false -portal-listen :8882 \
++		-health-every 0 -ssh-listen "$ssh_port" -stop-on-reset=false -portal-listen :8882 \
+ 		-locate-beep=$([ "$locate_beep" = 1 ] && echo true || echo false)
+ 	[ "$apply" = 1 ] && procd_append_param command -apply
++	[ "$gateway" = 1 ] && procd_append_param command -gateway
+ 	[ "$profile_caps" = 1 ] && procd_append_param command -profile-caps
+ 	[ "$mesh_uplink" = 1 ] && procd_append_param command -mesh-uplink
+ 	[ "$hw_caps" != 0 ] && procd_append_param command -hw-caps "$hw_caps"

@@ -1,0 +1,15 @@
+# the gateway half; instead of OpenWrt's own choice
+-dnsmasq -odhcpd-ipv6only -firewall4
+dnsmasq-full ip-full ip-bridge nftables-json flock openssl-util
+python3-light python3-codecs python3-logging python3-openssl python3-urllib python3-email
+ppp-mod-pppoe nlbwmon sqm-scripts miniupnpd-nftables avahi-nodbus-daemon
+wireguard-tools openvpn-openssl xl2tpd
+strongswan-swanctl strongswan-charon strongswan-ipsec strongswan-mod-aes strongswan-mod-gcm strongswan-mod-gmp strongswan-mod-hmac
+strongswan-mod-kernel-netlink strongswan-mod-openssl strongswan-mod-random strongswan-mod-sha1 strongswan-mod-sha2
+strongswan-mod-socket-default strongswan-mod-updown strongswan-mod-vici strongswan-mod-des strongswan-mod-pem strongswan-mod-pkcs1
+strongswan-mod-x509 strongswan-mod-pubkey strongswan-mod-constraints strongswan-mod-kdf
+freeradius3-default freeradius3-mod-eap-peap freeradius3-mod-eap-ttls freeradius3-mod-eap-mschapv2 freeradius3-mod-mschap freeradius3-mod-chap
+kmod-nft-offload kmod-nft-nat kmod-nft-netdev kmod-nft-xfrm kmod-nf-nathelper kmod-nf-nathelper-extra
+kmod-wireguard kmod-tun kmod-l2tp kmod-pppol2tp kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-sched-cake kmod-ifb kmod-crypto-sha256 kmod-crypto-gcm
+# the access point half
+-wpad-basic-mbedtls wpad-mbedtls hostapd-utils kmod-nft-bridge kmod-veth usteer tc-tiny kmod-sched-core lldpd rpcd rpcd-mod-iwinfo

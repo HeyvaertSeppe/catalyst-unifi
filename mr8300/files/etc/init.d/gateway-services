@@ -1,0 +1,39 @@
+#!/bin/sh /etc/rc.common
+# DHCP/DNS, UPnP, mDNS and the VPN daemons. On reload procd restarts only those whose files changed.
+START=60
+USE_PROCD=1
+E=/etc/gateway
+
+one() {	# name, file, command...
+	local n=$1 f=$2; shift 2
+	[ -f "$f" ] || return
+	procd_open_instance "$n"
+	procd_set_param command "$@"
+	procd_set_param file "$f"
+	procd_set_param respawn 60 5 0
+	procd_set_param stderr 1
+}
+
+start_service() {
+	mkdir -p /var/run /tmp/resolv.conf.d; touch /tmp/resolv.conf.d/resolv.conf.auto
+	rm -f /tmp/resolv.conf	# a link to the list from the provider, which dnsmasq reads
+	printf 'nameserver 127.0.0.1\n' > /tmp/resolv.conf
+	one dns $E/dnsmasq.conf /usr/sbin/dnsmasq -k -C $E/dnsmasq.conf && procd_close_instance
+	one upnp $E/miniupnpd.conf /usr/sbin/miniupnpd -d -f $E/miniupnpd.conf && procd_close_instance
+	one mdns $E/avahi.conf /usr/sbin/avahi-daemon -s -f $E/avahi.conf --no-drop-root --no-rlimits && procd_close_instance
+	one l2tp $E/xl2tpd.conf /usr/sbin/xl2tpd -D -c $E/xl2tpd.conf -p /var/run/xl2tpd.pid && {
+		mkdir -p /var/run/xl2tpd; procd_append_param file $E/l2tp.options; procd_close_instance; }
+	one ipsec /etc/swanctl/conf.d/gateway.conf /usr/lib/ipsec/charon && {
+		mkdir -p /var/ipsec
+		procd_set_param env STRONGSWAN_CONF=/usr/lib/gateway/strongswan.conf; procd_close_instance; }
+	for f in $E/openvpn/*.conf; do
+		one "ovpn-$(basename "$f" .conf)" "$f" /usr/sbin/openvpn --config "$f" && procd_close_instance
+	done
+	if [ -f $E/radius/clients.conf ]; then
+		/usr/lib/gateway/radius.sh
+		one radius $E/radius/clients.conf /usr/sbin/radiusd -f -d /tmp/radius && {
+			procd_append_param file $E/radius/users $E/radius/ports; procd_close_instance; }
+	fi
+	return 0
+}
+reload_service() { start; }
