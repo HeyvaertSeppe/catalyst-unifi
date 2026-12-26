@@ -1114,15 +1114,23 @@ proc install_2960x {model v} {
     }
 
     puts "\n2. The address of the switch"
-    set ip ""
-    regexp {\n\S+\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s[^\n]*up\s+up} "\n[exec {show ip interface brief}]" x ip
+    # A switch can have an address in more than one VLAN. The one to show is the one that you are signed in on.
+    set ip ""; set all {}; set on ""
+    foreach l [split [exec {show ip interface brief}] "\n"] {
+        if {[regexp {^\s*(\S+)\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s.*up\s+up} $l x n a]} { lappend all $a; set where($a) $n } }
+    catch { foreach l [split [exec "show tcp brief"] "\n"] {
+        if {[regexp {\s([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\.(22|23)\s.*ESTAB} $l x a] && [lsearch -exact $all $a] >= 0 && [lsearch -exact $on $a] < 0} { lappend on $a } } }
+    if {[llength $on] == 1} { set ip [lindex $on 0] } elseif {[llength $all]} { set ip [lindex $all 0] }
     if {[string equal $ip ""]} {
         puts "It has none. Asking your router for one, on VLAN 1..."
         ios_config "interface Vlan1" "ip address dhcp" "no shutdown"
         for {set i 0} {$i < 12 && [string equal $ip ""]} {incr i} { after 5000; regexp {Vlan1\s+([0-9]+\.[0-9.]+)\s} [exec "show ip interface brief"] x ip }
         if {[string equal $ip ""]} { stop "no address received. Connect the switch to your network, or set an address, and run this again." }
     }
-    puts "   $ip"
+    puts "   $ip[expr {[llength $on] == 1 ? "   (you are signed in on this one)" : ""}]"
+    set others {}
+    foreach a $all { if {![string equal $a $ip]} { lappend others $a; puts "   $a   (another one, on $where($a))" } }
+    if {[llength $others]} { puts "   They come from the settings that the switch had already: one for each VLAN interface with an address. Nothing changes there." }
 
     puts "\n3. The version for this switch goes to its flash"
     set me [agent_file 2960x unifi2960x.tcl]
@@ -1183,10 +1191,10 @@ for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
     set text ""; set old ""
     if {[file exists flash:unifi2960x.set]} { set f [open flash:unifi2960x.set r]; set text [read $f]; close $f; regexp {inform=http://([0-9.]+):} $text x old }
     if {![string length $text]} { set f [open flash:unifi2960x.set w]; puts $f "apply=auto\ninform=\nuplink=\nreset=0\nrestart=off\nupdate=offer"; close $f }
-    set known 0
+    set known $::ST(adopted)
     if {[string length $old]} { puts "   $old, as it was. To have it found by itself: unifi controller auto" } else {
         uplevel #0 { load_set; load_state }
-        if {$::ST(adopted)} { set known 1; puts "   This switch is adopted already, through $::ST(url)" } else {
+        if {$known} { puts "   This switch is adopted already, through $::ST(url)" } else {
             puts "   Looking for it in the network of this switch. This takes up to three minutes..."
             if {[catch {uplevel #0 {read_version; read_macs; find_uplink; seek "" 170}} found]} { puts "   $found"; set found "" }
             if {[llength $found]} { puts "   Found: [join $found {, }]"; uplevel #0 [list take_found $found]
@@ -1220,9 +1228,11 @@ for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
         puts "   This IOS does not start HTTPS (see: show ip http server secure status), so the page is on port 80, without encryption." }
     if {!$buttons} { puts "   The page can show everything, but its buttons do not work on this IOS: use the commands of `unifi` instead." }
     puts "   Cisco's page is gone. The new one:  $url   (your browser warns once about the certificate of the switch)"
+    if {[llength $others]} { puts "   It is on the other address of the switch too: [join $others {, }]" }
 
-    if {$known} { puts "\nDone. The switch stays adopted." } else { puts "\nDone. Within five minutes this switch appears in UniFi: press Adopt there." }
-    puts "Then let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
+    if {$known} { puts "\nDone. The switch stays adopted: there is nothing to press in UniFi. If UniFi took over its settings before, that stays too."
+        puts "If not, do it now:" } else { puts "\nDone. Within five minutes this switch appears in UniFi: press Adopt there. Then:" }
+    puts "Let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
     puts "Until UniFi has exactly the same settings, nothing changes on the switch. To see how far it is: unifi plan"
     puts "When all is well, keep it for after a restart: write memory"
 }

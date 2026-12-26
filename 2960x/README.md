@@ -313,6 +313,10 @@ The page of the switch is in `install.tcl`, so take both files, also when only o
 
 - **It does not appear in UniFi.** `unifi status` says which controller it found. None? It must be in the same network, or be given:
   `unifi controller <address>`. Does `telnet <controller> 8080` connect?
+- **The switch has an address that you did not expect, or two of them.** `show ip interface brief` shows them all. Every `interface VlanN` with `ip address dhcp` gets
+  one from your router, in the network of that VLAN. The installer leaves them as they are; only a switch without any address gets one. The page and SSH answer on each of them, and
+  UniFi shows the one in the network of the controller. You may take one away (`interface Vlan2`, `no ip address`), but first look at `show running-config | include ip route`: when the
+  router in there is in the same network as that address, the switch needs it to reach the internet and other networks.
 - **The page does not open.** Use `https://`, not `http://`. `show ip http server secure status` must say *Enabled*, and `show ip http server status`
   must show `flash:` as its path. An old switch may offer only encryption that a current browser refuses; then
   `ip http server` puts the same page on `http://<switch>`, without encryption.

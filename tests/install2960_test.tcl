@@ -13,7 +13,7 @@ proc socket {h p} { if {[lsearch $::alive $h] < 0} { error refused }; set f [rea
 proc gets {f args} { if {![string equal $f stdin]} { return [uplevel 1 real_gets [list $f] $args] }; set a [lindex $::typed 0]; set ::typed [lrange $::typed 1 end]; return $a }
 proc puts {args} { if {[llength $args] == 1 || [string equal [lindex $args 0] -nonewline] && [llength $args] == 2} { append ::shown "[lindex $args end]\n" } else { eval real_puts $args } }
 proc flush {f} { if {[string equal $f stdout] && [string length $::conf]} { error {error flushing "stdout": bad file number} }; real_flush $f }
-set eem 1; set kron 1
+set eem 1; set kron 1; set tcp ""
 proc ios_config {args} { if {!$::eem && [string match "event manager*" [lindex $args 0]]} { return "% Invalid input detected at '^' marker." }; append ::conf "[join $args \n]\n" }
 # GitHub, for `copy`: what is there under the present name of the project
 proc copy {from to} {
@@ -30,7 +30,7 @@ proc exec {c} { append ::did "$c\n"; switch -glob -- $c {
     "delete /force *" { real_file delete [real [lindex $c 2]]; return "" }
     "show hosts" { return "Name servers are 255.255.255.255" }
     "dir flash:" { return "122185728 bytes total ($::free bytes free)" }
-    "show version" { return $::version } "show ip interface brief" { return $::brief } "show running-config*" { return "$::have\n$::conf\nend\n" }
+    "show version" { return $::version } "show ip interface brief" { return $::brief } "show tcp brief" { if {![string length $::tcp]} { error "% Invalid input" }; return $::tcp } "show running-config*" { return "$::have\n$::conf\nend\n" }
     "show ip interface |*" { return "Vlan1 is up, line protocol is up\n  Internet address is 192.168.1.2/24" }
     "show ip arp" { return "Protocol\nInternet  192.168.1.2  -  0cd0.f8e4.0000  ARPA  Vlan1\nInternet  192.168.1.10  3  0a0b.0c0d.0e0f  ARPA  Vlan1\nInternet  192.168.1.20  3  0a0b.0c0d.0e10  ARPA  Vlan1" }
     "show interfaces" { return "GigabitEthernet1/0/1 is up, line protocol is up (connected) \n  Hardware is Gigabit Ethernet, address is 0cd0.f8e4.0001 (bia 0cd0.f8e4.0001)\n  Full-duplex, 1000Mb/s, media type is 10/100/1000BaseTX\n" }
@@ -100,7 +100,16 @@ expect "says that the buttons do not work" [has $shown "its buttons do not work"
 set have "enable secret 5 x"; go; expect "enable password" [expr {[has $shown "the enable password"] && ![has $conf "username"]}]
 # adopted already
 set f [real_open $tmp/flash/unifi2960x.a w]; real_puts $f "adopted=1\nurl=http://192.168.1.10:8080/inform\nnr=9\nend"; close $f
-go; expect "adopted already" [expr {[has $shown "adopted already, through http://192.168.1.10"] && [has $shown "Done. The switch stays adopted."]}]
+go; expect "adopted already" [expr {[has $shown "adopted already, through http://192.168.1.10"] && [has $shown "Done. The switch stays adopted: there is nothing to press"] && ![has $shown "press Adopt there"]}]
+# an address in two VLANs: the one to show is the one of the SSH session, and it says so of the other. With a controller that was typed in, it is adopted just the same.
+set f [real_open $tmp/flash/unifi2960x.set w]; real_puts $f "apply=on\ninform=http://192.168.1.10:8080/inform\nuplink=\nreset=0"; close $f
+set was $brief; set brief "Interface  IP-Address  OK? Method Status Protocol\nVlan1   unassigned   YES DHCP  administratively down down\nVlan2   10.1.1.254   YES DHCP  up   up\nVlan10  10.1.2.254   YES DHCP  up   up\nGigabitEthernet1/0/1  unassigned  YES unset  up  up"
+set tcp "TCB       Local Address               Foreign Address             (state)\n0593D2B8  10.1.2.254.22              10.1.1.245.51234            ESTAB\n0593D2B9  10.1.2.254.41022           10.1.2.219.8080             TIMEWAIT"
+go; expect "two addresses" [expr {[has $shown "   10.1.2.254   (you are signed in on this one)\n   10.1.1.254   (another one, on Vlan2)\n"] && [has $shown "The new one:  http://10.1.2.254 "] && [has $shown "other address of the switch too: 10.1.1.254"]}]
+expect "changes no address" [expr {![has $conf "ip address"] && ![has $conf "interface Vlan"]}]
+expect "adopted, with a typed controller" [expr {[has $shown "The switch stays adopted: there is nothing to press"] && ![has $shown "press Adopt there"]}]
+set tcp ""; go; expect "at the console: the first one" [expr {[has $shown "   10.1.1.254\n   10.1.2.254   (another one, on Vlan10)"]}]
+set brief $was
 set brief "Vlan1   unassigned  YES unset  up  down"; go; expect "asks for an address" [expr {[has $conf "ip address dhcp"] && [has $shown "no address received"]}]
 
 # an older one, without EEM: kron starts it
