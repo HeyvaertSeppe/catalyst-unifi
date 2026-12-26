@@ -33,6 +33,7 @@ class Fake2960(fakeios.FakeIos):
         self.repo = ""     # the name of the repository, if only that one is there
         self.refuse = ""     # what IOS says when it cannot fetch
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
+        self.applets, self.booting = {}, 0
         self.eem = model.startswith("WS-C2960X")     # without it there is no `event manager`, and kron starts the agent
         self.image = "C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3" if self.eem else "C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11"
         self.uptime, self.reloads = "1 week, 2 days, 3 hours, 5 minutes", []
@@ -78,6 +79,8 @@ class Fake2960(fakeios.FakeIos):
     def ios_config(self, lines):
         if lines[0].startswith("event manager") and not self.eem:
             return "% Invalid input detected at '^' marker."
+        if lines[0].startswith("event manager applet "):
+            self.applets[lines[0].split()[3]] = lines[1:]
         # tclsh hands each argument over without what makes the mode clear: indent what belongs to a section
         if lines[0].startswith(SECTIONS) and not lines[0].startswith("no "):
             lines = [lines[0]] + [l if l == "exit" else " " + l for l in lines[1:]]
@@ -134,6 +137,13 @@ class Fake2960(fakeios.FakeIos):
                     return "..........Done!\nverify /md5 (%s) = %s\n" % (cmd[12:], hashlib.md5(f.read()).hexdigest())
             except IOError:
                 return "%%Error verifying %s (No such file or directory)" % cmd[12:]
+        if cmd == "show running-config | include event manager applet unifi2960x":
+            return "".join("event manager applet %s\n" % a for a in self.applets if a.startswith("unifi2960x"))
+        if self.booting and (cmd == "show ip interface brief" or cmd.startswith("ping 127.")):
+            self.booting -= 1
+            return "Vlan1    unassigned   YES NVRAM  up    down\n" if cmd[0] == "s" else ".\nSuccess rate is 0 percent (0/1)\n"
+        if cmd.startswith("ping 127."):
+            return "!\nSuccess rate is 100 percent (1/1), round-trip min/avg/max = 1/1/1 ms\n"
         if cmd == "show hosts":
             return "Default domain is not set\nName/address lookup uses domain service\nName servers are %s\n" % self.nameserver
         if cmd == "show clock":

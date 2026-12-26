@@ -468,7 +468,7 @@ class Agent2960(unittest.TestCase):
     def test_damaged_state_file(self):
         self.config("", (1,))
         self.run_agent()
-        names = [n for n in os.listdir(self.d) if not n.endswith(".set")]
+        names = [n for n in os.listdir(self.d) if n[-2:] in (".a", ".b")]
         newest = max(names, key=lambda n: int(self.read(n).split("nr=")[1].split()[0]))
         with open(os.path.join(self.d, newest), "r+") as f:
             f.truncate(300)
@@ -771,6 +771,41 @@ class Agent2960(unittest.TestCase):
         self.assertEqual(last["ip"], "192.168.1.2")       # the one in the controller's VLAN
         self.assertEqual(last["inform_min_interval"], 90)
         self.assertGreater([int(x) for x in last["version"].split(".")], [20])
+
+    # --- the start of the switch ---
+    def test_starts_with_the_switch(self):
+        """Its own applet starts it when IOS is up: it waits for the network, reports at once, and ends before the timer starts the next one."""
+        self.installed(start="eem")
+        self.f.booting = 6
+        self.put("boot.tcl", "set BOOT 1\nsource %s/run.tcl\n" % self.d)
+        began = time.time()
+        self.run_agent(10, script=self.d + "/boot.tcl")
+        self.assertLess(time.time() - began, 10)            # 4/5 of a round of 10 s
+        self.assertEqual(self.f.booting, 0)                 # no report before the network was there
+        self.assertTrue(self.c.seen[0]["default"])
+        self.assertTrue(self.c.seen[-1]["state"], 2)
+
+    def test_start_with_the_switch_comes_with_an_update(self):
+        self.f.applets = {"unifi2960x": [], "unifi-web": []}
+        self.run_agent()
+        self.assertEqual(self.f.applets["unifi2960x-boot"][0], 'event syslog pattern "SYS-5-RESTART" maxrun 900')
+        self.assertIn("unifi2960x-boot.tcl", self.f.applets["unifi2960x-boot"][-1])
+        self.assertEqual(self.read("unifi2960x-boot.tcl"), "set BOOT 1\nsource flash:unifi2960x-run.tcl\n")
+        self.assertEqual(len([l for l in self.f.logged if "write memory" in l]), 1)
+        self.f.applets.pop("unifi2960x-boot")
+        self.run_agent(2)                                   # looks once for each version, because asking takes IOS seconds
+        self.assertNotIn("unifi2960x-boot", self.f.applets)
+
+    def test_what_the_page_reads(self):
+        """A file of its own, in plain letters also when UniFi sends others, and written only when something changes."""
+        self.config("switch.port.5.name=Caf\u00e9")
+        self.run_agent()
+        self.assertEqual(self.read("unifi2960x.now").split("\n")[:3], ["adopted=1", "same=0", "shown=US48PRO"])
+        self.assertTrue(self.read("unifi2960x.now").endswith("\nend\n") and self.read("unifi2960x.now").isascii())
+        self.assertNotIn("key", self.read("unifi2960x.now"))
+        was = os.stat(self.d + "/unifi2960x.now").st_mtime_ns
+        self.run_agent(2)
+        self.assertEqual(os.stat(self.d + "/unifi2960x.now").st_mtime_ns, was)
 
     # --- the older ones, without EEM: kron starts the agent every two minutes, also while it runs ---
     def by_kron(self, model="WS-C2960-24PC-L", on="-\n"):

@@ -21,6 +21,12 @@ const backend = (() => {
       form = (form + 1) % forms.length;
     }
   }
+  // IOS shows a file as numbers when it finds anything but plain letters in it: "00000010: 6164 ...   ad.."
+  async function file(name) {
+    const t = await run("more flash:unifi2960x." + name), rows = [...t.matchAll(/^\s*[0-9A-F]{8}: +((?:[0-9A-F]{2,8} ?){1,4})/gm)];
+    if (!rows.length || !/^\s*0{8}: /m.test(t)) return t;
+    return new TextDecoder().decode(new Uint8Array(rows.flatMap(r => (r[1].match(/[0-9A-F]{2}/g) || []).map(x => parseInt(x, 16))))).replace(/\r/g, "");
+  }
   const mac = m => m.replace(/[^0-9a-f]/gi, "").toLowerCase().replace(/(..)(?=.)/g, "$1:");
   const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
   // like "model" in agent.tcl; an adopted switch stays what it was adopted as
@@ -94,7 +100,7 @@ const backend = (() => {
     const u = slow.upd || {}, best = seen && newer(seen.version, u.version) ? seen : { version: u.version, news: u.news }, some = mode !== "off" && own && newer(best.version, own) ? best : null;
     return { mode, checked: +u.checked || 0, error: some || mode !== "off" ? u.error : "", new: some, hand: some && u.error ? "The switch has to reach GitHub for this. If it cannot: take install.tcl and unifi2960x.tcl from the folder dist/2960x of github.com/HeyvaertSeppe/project-unified, put them on a USB stick in the switch, and type: tclsh usbflash0:install.tcl" : "" };
   }
-  const files = t => { const s = pairs(t); return /^\s*end\s*$/m.test(t) && s.nr ? s : null; };
+  const whole = t => /^\s*end\s*$/m.test(t) ? pairs(t) : null;
 
   function make() {
     const v = slow.version || {}, set = slow.set || {}, st = slow.state || {}, ports = slow.ports || [], log = slow.log || [], said = [...log].reverse();
@@ -105,7 +111,7 @@ const backend = (() => {
     return {
       name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name && ports.length ? shownAs(v.model, ports, adopted && (st.shown || "old")) : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
       controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
-      problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
+      problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent is not running yet. It starts by itself within a minute or two. Does this stay here? Look at the page Log."].filter(Boolean),
       update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
       cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
     };
@@ -116,7 +122,7 @@ const backend = (() => {
     await put([id, what, word(a), word(b)]);
     for (let i = 0; i < 90; i++) {
       await wait(i < 10 ? 1500 : 3000);
-      const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
+      const t = await file("out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
       if (at >= 0) { const m = /id=\d+[^\n]*\n([\s\S]*?)\n\s*end\s*(\n|$)/.exec(t.slice(at)); if (m) { const said = m[1].trim(); slowAt = 0; if (/^(Not done|No such|No backup|First set|Give the)/.test(said)) throw Error(said.replace(/^Not done: /, "")); return said; } }
     }
     throw Error("The agent did not answer. See the page Log.");
@@ -132,12 +138,10 @@ const backend = (() => {
       slow.ports = ports; slow.poe = poe;
       if (Date.now() - slowAt > 45000) {
         if (!slow.set) part(make());
-        slow.set = pairs(await run("more flash:unifi2960x.set"));
-        const a = files(await run("more flash:unifi2960x.a")), b = files(await run("more flash:unifi2960x.b"));
-        const upd = await run("more flash:unifi2960x.upd"); slow.upd = /^\s*end\s*$/m.test(upd) ? pairs(upd) : null;
+        slow.set = pairs(await file("set")); slow.state = whole(await file("now")) || {}; slow.upd = whole(await file("upd"));
         if (!asked && slow.set.update !== "off") { asked = true; look().then(() => part(make())); }
-        slow.state = a && b ? (+a.nr > +b.nr ? a : b) : a || b || {}; slow.none = !a && !b;
         slow.log = (await run("show logging")).split("\n").filter(l => /UNIFI: /.test(l)).map(l => l.replace(/%SYS-\d-USERLOG_\w+: Message from tty\d+\(user id:[^)]*\): /, "").trim());
+        slow.none = !slow.state.ver && !slow.log.length;
         if (!slow.macs) part(make());
         slow.macs = await run("show mac address-table dynamic"); ports.forEach(p => { p.macs = []; p.clients = 0; }); clients(slow.macs, ports);
         // the way to the network: the port behind which the default gateway is
@@ -172,7 +176,7 @@ const backend = (() => {
         const said = await request("update", "install");
         for (let i = 0; i < 60 && / is in place/.test(said); i++) {
           await wait(8000);
-          const t = await run("more flash:unifi2960x.try").catch(() => "");
+          const t = await file("try").catch(() => "");
           if (/^\s*ok\s*$/m.test(t)) { location.reload(); break; }
           if (/^\s*bad /m.test(t)) throw Error("The new version did not work on this switch, so the one before is back.");
         }

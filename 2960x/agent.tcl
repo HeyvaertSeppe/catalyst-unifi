@@ -5,9 +5,11 @@
 #
 # Files: flash:unifi2960x.set   what you choose (written by `unifi` only)
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
+#        flash:unifi2960x.now   the few things of those that the page of the switch shows
+#        flash:unifi2960x-boot.tcl  starts the agent right after a restart of the switch
 #        and those of update.tcl
 
-set VERSION 2.6.1
+set VERSION 2.6.2
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required one
 # (UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has, and requires what no
 # version is, until there is a new version of the agent.
@@ -110,6 +112,12 @@ proc state_text {} {
     foreach l [split $ST(cfg) "\n"] { append t "c $l\n" }
     return $t
 }
+# The page reads a small file with plain letters only: IOS shows a file with anything else in it, like a name from UniFi, as numbers.
+proc tell_page {} {
+    global ST FLASH VERSION
+    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\nend\n"
+    if {![string equal $t [read_file ${FLASH}unifi2960x.now]]} { catch {write_file ${FLASH}unifi2960x.now $t} }
+}
 proc save_state {} {
     global ST FLASH STEXT
     set t [state_text]
@@ -117,6 +125,7 @@ proc save_state {} {
     set ST(nr) [expr {$ST(nr) + 1}]
     if {[catch {write_file ${FLASH}unifi2960x.[lindex {a b} [expr {$ST(nr) % 2}]] "${t}last=$ST(last)\nnr=$ST(nr)\nend\n"} e]} { log "cannot write to flash: $e"; return }
     set STEXT $t
+    tell_page
 }
 
 # --- JSON --------------------------------------------------------------------------------------------------------------
@@ -1884,6 +1893,36 @@ proc questions {} {
     return $n
 }
 
+# --- the start of the switch ----------------------------------------------------------------------------------------------
+# The timer of EEM would start the agent only five minutes after a restart. This applet does it as soon as IOS says that it is
+# up; and at any other moment when a message with the same word in it comes along, which is how the installer starts it.
+proc boot_applet {} {
+    global FLASH
+    write_file ${FLASH}unifi2960x-boot.tcl "set BOOT 1\nsource flash:unifi2960x-run.tcl\n"
+    type [list "event manager applet unifi2960x-boot" "event syslog pattern \"SYS-5-RESTART\" maxrun 900" "action 1.0 cli command \"enable\"" \
+        "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-boot.tcl\""]
+}
+# A switch that got this version as an update does not have it yet.
+proc boot_too {} {
+    if {[info exists ::KRON]} return
+    set l [show? "show running-config | include event manager applet unifi2960x"]
+    if {[string first "applet unifi2960x" $l] < 0 || [string first "unifi2960x-boot" $l] >= 0} return
+    boot_applet; log "after a restart of the switch the agent now starts at once. To keep that: write memory"
+}
+# Then the ports, the addresses and the way to the controller come one after the other. A report before that takes long to fail.
+proc wait_net {secs} {
+    set began [clock seconds]; set up 0
+    set ip [lindex [split [string range [inform_url] 7 end] :/] 0]
+    while {[set now [clock seconds]] - $began < $secs} {
+        if {[ip? $ip]} { if {[regexp {Success rate is [1-9]} [show? "ping $ip repeat 1 timeout 1"]]} return }
+        if {[regexp {\s[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\s[^\n]*up\s+up} [show? "show ip interface brief"]]} {
+            if {!$up} { set up $now }
+            if {![ip? $ip] || $now - $up >= 30} return       ;# not every controller answers a ping
+        }
+        after 1000
+    }
+}
+
 # --- the round ---------------------------------------------------------------------------------------------------------
 proc start {} {
     global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START HEARD ASKED
@@ -1907,10 +1946,13 @@ proc pause {secs} {
 }
 proc run {} {
     global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK AGAIN
-    global PROVEN; catch {unset PROVEN}
+    global PROVEN BOOT; catch {unset PROVEN}
     set START [clock seconds]
     crypto_init
+    # the timer counts from the start of the switch, so this first round is shorter: it ends before the next one begins
+    if {[info exists BOOT]} { unset BOOT; set ROUND [expr {$ROUND * 4 / 5}]; load_set; load_state; wait_net 60 }
     start
+    tell_page
     set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
@@ -1920,7 +1962,7 @@ proc run {} {
         set how [catch {
             load_set; load_upd
             # an older agent kept less of what UniFi sent: have it sent again
-            if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
+            if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state; boot_too }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
             if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget; set ST(url) ""; set ST(found) ""; save_state }

@@ -84,7 +84,8 @@ class Demo:
         f = cmd.split()
         if f[:2] == ["more", "flash:" + f[-1].replace("flash:", "")]:
             try:
-                out = open(os.path.join(self.flash, os.path.basename(f[1][6:]))).read()
+                with open(os.path.join(self.flash, os.path.basename(f[1][6:])), "rb") as raw:
+                    out = more(raw.read())
             except OSError:
                 out = "%%Error opening %s (No such file or directory)" % f[1]
         elif f[:4] == ["event", "manager", "run", "unifi-web"]:
@@ -99,6 +100,14 @@ class Demo:
                 out = "%% Invalid input detected: %s" % exc
         return ("<HTML><HEAD><TITLE>Switch %s</TITLE></HEAD>\n<BODY><H1>Switch</H1><PRE><HR>\n<FORM METHOD=POST ACTION=\"%s\"><DL>\n<DT>Command<DD>"
                 "<INPUT NAME=command></DL></FORM><HR>\nCommand was:  %s\n\n%s\n\ncommand completed.\n</PRE></BODY></HTML>" % (path, path, html.escape(cmd), html.escape(out)))
+
+
+def more(b):
+    """As IOS shows a file: as numbers when there is anything but plain letters in it."""
+    if not re.search(rb"[^\t\r\n -~]", b):
+        return b.decode()
+    rows = [b[i:i + 16] for i in range(0, len(b), 16)]
+    return "".join("%08X: %-36s  %s\n" % (i * 16, " ".join(r[k:k + 4].hex().upper() for k in range(0, len(r), 4)), re.sub(rb"[^ -~]", b".", r).decode()) for i, r in enumerate(rows))
 
 
 def release(version, news, folder=ROOT + "/dist/2960x/"):

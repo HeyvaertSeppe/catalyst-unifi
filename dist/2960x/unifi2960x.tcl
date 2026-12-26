@@ -460,7 +460,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.1
+set VERSION 2.6.2
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -549,6 +549,11 @@ proc state_text {} {
     foreach l [split $ST(cfg) "\n"] { append t "c $l\n" }
     return $t
 }
+proc tell_page {} {
+    global ST FLASH VERSION
+    set t "adopted=$ST(adopted)\nsame=$ST(same)\nshown=$ST(shown)\nurl=$ST(url)\nver=$VERSION\nend\n"
+    if {![string equal $t [read_file ${FLASH}unifi2960x.now]]} { catch {write_file ${FLASH}unifi2960x.now $t} }
+}
 proc save_state {} {
     global ST FLASH STEXT
     set t [state_text]
@@ -556,6 +561,7 @@ proc save_state {} {
     set ST(nr) [expr {$ST(nr) + 1}]
     if {[catch {write_file ${FLASH}unifi2960x.[lindex {a b} [expr {$ST(nr) % 2}]] "${t}last=$ST(last)\nnr=$ST(nr)\nend\n"} e]} { log "cannot write to flash: $e"; return }
     set STEXT $t
+    tell_page
 }
 proc js {s} {
     regsub -all {[^ -~]} $s " " s
@@ -2185,6 +2191,30 @@ proc questions {} {
         incr n; if {[catch {web $id $what $a $b} e]} { log "a question of the page: $e" } } }
     return $n
 }
+proc boot_applet {} {
+    global FLASH
+    write_file ${FLASH}unifi2960x-boot.tcl "set BOOT 1\nsource flash:unifi2960x-run.tcl\n"
+    type [list "event manager applet unifi2960x-boot" "event syslog pattern \"SYS-5-RESTART\" maxrun 900" "action 1.0 cli command \"enable\"" \
+        "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-boot.tcl\""]
+}
+proc boot_too {} {
+    if {[info exists ::KRON]} return
+    set l [show? "show running-config | include event manager applet unifi2960x"]
+    if {[string first "applet unifi2960x" $l] < 0 || [string first "unifi2960x-boot" $l] >= 0} return
+    boot_applet; log "after a restart of the switch the agent now starts at once. To keep that: write memory"
+}
+proc wait_net {secs} {
+    set began [clock seconds]; set up 0
+    set ip [lindex [split [string range [inform_url] 7 end] :/] 0]
+    while {[set now [clock seconds]] - $began < $secs} {
+        if {[ip? $ip]} { if {[regexp {Success rate is [1-9]} [show? "ping $ip repeat 1 timeout 1"]]} return }
+        if {[regexp {\s[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\s[^\n]*up\s+up} [show? "show ip interface brief"]]} {
+            if {!$up} { set up $now }
+            if {![ip? $ip] || $now - $up >= 30} return       ;# not every controller answers a ping
+        }
+        after 1000
+    }
+}
 proc start {} {
     global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START HEARD ASKED
     if {![info exists START]} { set START [clock seconds] }
@@ -2206,10 +2236,12 @@ proc pause {secs} {
 }
 proc run {} {
     global SET ST ROUND START VERSION TAKEN MACS PORTS CHECK AGAIN
-    global PROVEN; catch {unset PROVEN}
+    global PROVEN BOOT; catch {unset PROVEN}
     set START [clock seconds]
     crypto_init
+    if {[info exists BOOT]} { unset BOOT; set ROUND [expr {$ROUND * 4 / 5}]; load_set; load_state; wait_net 60 }
     start
+    tell_page
     set slow $START; set first 1; set quick 0; set clients ""; set told 0; set macs $START; set hot 0; set CHECK 0
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
@@ -2217,7 +2249,7 @@ proc run {} {
         if {[relieved]} return
         set how [catch {
             load_set; load_upd
-            if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
+            if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state; boot_too }
             if {$SET(retry) != $ST(retry)} { set ST(retry) $SET(retry); set ST(noroute) ""; save_state }
             if {$SET(auto) != $ST(auto)} { set ST(auto) $SET(auto); set ST(same) 0; set ST(cfg) ""; set ST(cfgversion) ?; save_state }
             if {$SET(reset) != $ST(reset)} { set ST(reset) $SET(reset); forget; set ST(url) ""; set ST(found) ""; save_state }

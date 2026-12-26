@@ -55,16 +55,18 @@ set free 654321; go; expect "a full flash" [has $shown "flash: is full: 638 KB f
 set f [real_open $tmp/usbflash0/unifi2960x.tcl w]; real_puts $f "half a file"; close $f
 set net ""; set cut 1; go; expect "half a download is not used" [expr {[has $shown "usbflash0:unifi2960x.tcl is damaged"] && [has $shown "the file did not arrive whole"] && ![llength [glob -nocomplain $tmp/flash/*]]}]
 # without a file, or with a damaged one, the right one comes from GitHub
-set cut 0; go; expect "gets the right version by itself" [expr {[has $shown "and its checksum is right"] && [has $shown "Done. Within five minutes"] && [string equal [slurp $tmp/flash/unifi2960x.tcl] [slurp $dir/dist/2960x/unifi2960x.tcl]]}]
+set cut 0; go; expect "gets the right version by itself" [expr {[has $shown "and its checksum is right"] && [has $shown "Done. Within a minute or two"] && [string equal [slurp $tmp/flash/unifi2960x.tcl] [slurp $dir/dist/2960x/unifi2960x.tcl]]}]
 expect "with the certificates" [expr {[has $conf "crypto pki trustpoint unifi-"] && ![llength [glob -nocomplain $tmp/flash/unifi-get*]]}]
 real_file delete -force $tmp/flash; real_file mkdir $tmp/flash
 real_file copy -force $dir/dist/2960x/unifi2960x.tcl $tmp/usbflash0/unifi2960x.tcl
 
 # a new switch: nothing is asked
 go nobody asks; set told $shown
-expect done [has $shown "Done. Within five minutes"]
+expect done [has $shown "Done. Within a minute or two"]
 expect "asks nothing" [expr {[llength $::typed] == 2}]
 expect applet [has $conf "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""]
+expect "starts with the switch, and now" [expr {[has $conf "event manager applet unifi2960x-boot\nevent syslog pattern \"SYS-5-RESTART\" maxrun 900\naction 1.0 cli command \"enable\"\naction 2.0 cli command \"terminal length 0\"\naction 3.0 cli command \"tclsh flash:unifi2960x-boot.tcl\"\n"] && [has [slurp $tmp/flash/unifi2960x-boot.tcl] "set BOOT 1"] && [has $did "send log 5 UNIFI: starting now, as after SYS-5-RESTART"]}]
+expect "the page knows that it is there" [has [slurp $tmp/flash/unifi2960x.now] "\nver="]
 expect "no traces of the test for EEM" [has $conf "no event manager applet unifi-try"]
 expect "a backup" [regexp {before-unifi-[0-9-]+\.cfg} $shown]
 expect "says how to save, and does not do it" [expr {[has $shown "after a restart: write memory"] && ![has $did "write memory"]}]
@@ -94,7 +96,7 @@ real_file delete $tmp/flash/unifi2960x.set $tmp/flash/unifi2960x.a $tmp/flash/un
 set have "hostname x"; set alive {}; set https 0; set way nothing
 go "" short "a password" goodpassword
 expect "makes a user" [has $conf "username admin privilege 15 secret goodpassword\nip http authentication local"]
-expect "goes on without a controller" [expr {[has $shown "Not found yet"] && [has $shown "Done. Within five minutes"]}]
+expect "goes on without a controller" [expr {[has $shown "Not found yet"] && [has $shown "Done. Within a minute or two"]}]
 expect "says that there is no HTTPS" [expr {[has $conf "\nip http server\n"] && [has $shown "The new one:  http://192.168.1.2 "] && ![has $shown "Type https://"]}]
 expect "says that the buttons do not work" [has $shown "its buttons do not work"]
 set have "enable secret 5 x"; go; expect "enable password" [expr {[has $shown "the enable password"] && ![has $conf "username"]}]

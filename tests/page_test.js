@@ -33,6 +33,12 @@ function front(model, ports, budget) {
   same(model + " front", wrong, []);
 }
 const same = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.log("FAIL", what, "\n ", JSON.stringify(a), "\n ", JSON.stringify(b)); } };
+// a file with a letter like \u00e9 in it comes as numbers from IOS, and the page reads it all the same
+const reader = new Function("run", part("  async function file(name)", "  const mac = m =>") + "return file;"), numbers = b => {
+  let o = ""; for (let i = 0; i < b.length; i += 16) { const r = b.subarray(i, i + 16), g = []; for (let k = 0; k < r.length; k += 4) g.push(r.subarray(k, k + 4).toString("hex").toUpperCase());
+    o += i.toString(16).toUpperCase().padStart(8, "0") + ": " + g.join(" ").padEnd(36) + "  " + r.toString("latin1").replace(/[^ -~]/g, ".") + "\n"; } return o; };
+const files = []; for (const t of ["adopted=1\nname=Caf\u00e9\nend\n", "a", "\u00e9 ABCD 1234 DEAD BEEF 00112233\nend\n"]) for (let n = 0; n < 17; n++) files.push("x".repeat(n) + t);
+const asked = Promise.all(files.map(async s => same("a file as numbers", await reader(async () => "Command was:  more\n\n" + numbers(Buffer.from(s)) + "\ncommand completed.\n")("now"), s)));
 for (const [w, version, status] of all) {
   const v = read.version(version.replace(/\r/g, "")), ports = read.portList(status.replace(/\r/g, ""), v.model), short = p => p.slice(0, 2) + p.replace(/^[A-Za-z]+/, "");
   same("model", v.model, w.model);
@@ -52,5 +58,7 @@ for (const [model, name] of [["WS-C2960-24TC-L", "Gi0/1"], ["WS-C2960G-24TC-L", 
   const line = status.replace(/\r/g, "").split("\n").find(l => l.startsWith(name + " "));
   same(model + " " + name + " with a cable, with a module", [high(status.replace(/\r/g, "")), high(status.replace(/\r/g, "").replace(line, line.replace(/\S+( SFP)?\s*$/, "1000BaseSX SFP")))], [26, 22]);
 }
-console.log(bad ? bad + " wrong" : "ok   the page of the 2960 reads " + new Set(all.map(x => x[0].model)).size + " models, and each port has its place on the front of " + (new Set(all.map(x => x[0].model)).size + others.length));
-process.exit(bad ? 1 : 0);
+asked.then(() => {
+  console.log(bad ? bad + " wrong" : "ok   the page of the 2960 reads " + new Set(all.map(x => x[0].model)).size + " models, and each port has its place on the front of " + (new Set(all.map(x => x[0].model)).size + others.length));
+  process.exit(bad ? 1 : 0);
+});

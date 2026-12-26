@@ -60,7 +60,7 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
    want to go on. It checks the switch, **makes a backup of the configuration** (`flash:before-unifi-<date>.cfg`), looks for your UniFi controller, starts
    the agent, and puts its page on `https://<switch>`. The files come from the USB stick, else from the flash, else from this project on GitHub, checked against the list of versions. It asks for a name and password only if the switch has no login yet. **It changes none of
    your ports.** Some steps take minutes.
-3. **Adopt.** Within five minutes the switch is in UniFi, *UniFi Devices*: press **Adopt**.
+3. **Adopt.** Within a minute or two (a 2960 without X: five) the switch is in UniFi, *UniFi Devices*: press **Adopt**.
 4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
    - Open UniFi Network in the browser of a computer, at its own address (`https://192.168...`, not `unifi.ui.com`).
    - Press **F12** and choose **Console**.
@@ -76,7 +76,7 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
 
 | | 2960-X and XR | The others |
 | --- | --- | --- |
-| What starts the agent | the Embedded Event Manager (EEM), every five minutes | `kron`, the scheduler of IOS, because these [have no EEM that can run scripts](https://community.cisco.com/t5/network-management/eem-on-2960s-lanbase/td-p/2535184). It looks every two minutes whether the agent still runs |
+| What starts the agent | the Embedded Event Manager (EEM): right after a restart of the switch, and then every five minutes | `kron`, the scheduler of IOS, because these [have no EEM that can run scripts](https://community.cisco.com/t5/network-management/eem-on-2960s-lanbase/td-p/2535184). It looks every two minutes whether the agent still runs |
 | The buttons of the page | at once, through EEM | the page leaves a small file on the flash, and the agent reads it within some seconds |
 | The clock | needed for updates | needed for the start too: `kron` does nothing until the clock is set. Use `ntp server`, because these switches forget the time at a restart |
 | The page | HTTPS only | with an IOS before 15.2 also on `http://`, because its encryption is too old for today's browsers. **Your password then goes over the network readable**: see [Security](#security) for letting in only your own computer |
@@ -321,6 +321,9 @@ The page of the switch is in `install.tcl`, so take both files, also when only o
   must show `flash:` as its path. An old switch may offer only encryption that a current browser refuses; then
   `ip http server` puts the same page on `http://<switch>`, without encryption.
 - **The page keeps asking for the password.** The user needs privilege 15: `show running-config | include username`.
+- **UniFi shows the switch as online, but its page says that the agent is not running.** That was a fault in version 2.6.1 and older: a name in UniFi with a letter like é was enough. Install the newest version.
+- **After a restart it takes five minutes before the switch is online in UniFi.** Then the applet that starts the agent at once is missing. `show running-config | include unifi2960x-boot` must
+  show it. Not there? Run the installer again, and then `write memory`. After an update from 2.6.1 or older the agent makes it itself, and there too it needs `write memory` once.
 - **The page shows everything, but its buttons do nothing.** Run the installer again and read what step 7 and 8 say.
 - **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running, or without EEM `show kron schedule` when it is started.
 - **"!! It has not started yet"** on a 2960 without X. Is the clock right (`show clock`)? Then type `tclsh flash:unifi2960x-run.tcl`: it says what is wrong, or goes on working (stop it with Ctrl+Shift+6).
@@ -339,6 +342,7 @@ The page of the switch is in `install.tcl`, so take both files, also when only o
 
     configure terminal
      no event manager applet unifi2960x
+     no event manager applet unifi2960x-boot
      no event manager applet unifi-web
      no kron occurrence unifi2960x
      no kron policy-list unifi2960x

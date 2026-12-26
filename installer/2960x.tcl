@@ -7,6 +7,7 @@ proc answered {id times} {
 proc start_eem {} {
     ios_config "event manager applet unifi2960x" "event timer watchdog time 300 maxrun 900" \
         "action 1.0 cli command \"enable\"" "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""
+    uplevel #0 boot_applet
     # what the page asks for. Not every IOS hands words to a script, so it is tried, and there is a second way
     set began {"event none maxrun 280" "action 1.0 cli command \"enable\""}
     foreach way {
@@ -146,7 +147,7 @@ for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
     }
 
     puts "\n7. Starting it, now and after every restart of the switch"
-    uplevel #0 { load_set }; set ::SET(start) [expr {$eem ? "eem" : "kron"}]; save_set
+    uplevel #0 { load_set }; set ::SET(start) [expr {$eem ? "eem" : "kron"}]; save_set; tell_page
     set buttons [expr {$eem ? [start_eem] : [start_kron]}]
     ios_config "alias exec unifi tclsh flash:unifi2960x.tcl"
     if {$eem && [string first "event manager applet unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take the applet. Look at: show event manager version" }
@@ -175,8 +176,10 @@ for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
     if {[llength $others]} { puts "   It is on the other address of the switch too: [join $others {, }]" }
 
     if {$known} { puts "\nDone. The switch stays adopted: there is nothing to press in UniFi. If UniFi took over its settings before, that stays too."
-        puts "If not, do it now:" } else { puts "\nDone. Within five minutes this switch appears in UniFi: press Adopt there. Then:" }
+        puts "If not, do it now:" } else { puts "\nDone. Within [expr {$eem ? "a minute or two" : "five minutes"}] this switch appears in UniFi: press Adopt there. Then:" }
     puts "Let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
     puts "Until UniFi has exactly the same settings, nothing changes on the switch. To see how far it is: unifi plan"
     puts "When all is well, keep it for after a restart: write memory"
+    # its own applet for the start of the switch hears this and starts the agent now, unless one runs already
+    if {$eem} { catch { if {[string first unifi2960x [exec "show event manager policy active"]] < 0} { exec "send log 5 UNIFI: starting now, as after SYS-5-RESTART" } } }
 }
