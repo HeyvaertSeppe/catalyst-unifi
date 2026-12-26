@@ -1228,6 +1228,7 @@ for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
         puts "   This IOS does not start HTTPS (see: show ip http server secure status), so the page is on port 80, without encryption." }
     if {!$buttons} { puts "   The page can show everything, but its buttons do not work on this IOS: use the commands of `unifi` instead." }
     puts "   Cisco's page is gone. The new one:  $url   (your browser warns once about the certificate of the switch)"
+    if {$https && !$weak} { puts "   Type https:// in front of the address too. Without it the browser says that the connection was refused, because port 80 is closed." }
     if {[llength $others]} { puts "   It is on the other address of the switch too: [join $others {, }]" }
 
     if {$known} { puts "\nDone. The switch stays adopted: there is nothing to press in UniFi. If UniFi took over its settings before, that stays too."

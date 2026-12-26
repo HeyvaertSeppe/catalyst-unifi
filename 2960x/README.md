@@ -302,7 +302,7 @@ the same settings. The page comes with it, and from then on the switch finds new
        tclsh flash:install.tcl
 
    It makes a backup, puts the new version in the place of the old one and starts it. The network goes on working; the adoption and what you chose stay.
-4. Check it: `unifi status` shows the new version within some minutes, and so does the page of the switch, *Settings*. The page is on `https://<address of the switch>`; sign in as with SSH.
+4. Check it: `unifi status` shows the new version within some minutes, and so does the page of the switch, *Settings*. The page is on `https://<address of the switch>`, with `https://` typed too; sign in as with SSH.
 5. All well? `write memory`, so that it is still there after a restart.
 
 The page of the switch is in `install.tcl`, so take both files, also when only one seems to have changed.
@@ -317,7 +317,7 @@ The page of the switch is in `install.tcl`, so take both files, also when only o
   one from your router, in the network of that VLAN. The installer leaves them as they are; only a switch without any address gets one. The page and SSH answer on each of them, and
   UniFi shows the one in the network of the controller. You may take one away (`interface Vlan2`, `no ip address`), but first look at `show running-config | include ip route`: when the
   router in there is in the same network as that address, the switch needs it to reach the internet and other networks.
-- **The page does not open.** Use `https://`, not `http://`. `show ip http server secure status` must say *Enabled*, and `show ip http server status`
+- **The page does not open, *connection refused*.** Type `https://` in front of the address: port 80 is closed on purpose, and that is where a browser goes without it. Still refused? `show ip http server secure status` must say *Enabled*, and `show ip http server status`
   must show `flash:` as its path. An old switch may offer only encryption that a current browser refuses; then
   `ip http server` puts the same page on `http://<switch>`, without encryption.
 - **The page keeps asking for the password.** The user needs privilege 15: `show running-config | include username`.

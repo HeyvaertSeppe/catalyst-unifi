@@ -73,7 +73,7 @@ expect "found the controller" [expr {[has $shown "Found: 192.168.1.10"] && [has 
 expect "waits shorter for dead addresses, only then" [expr {[has $conf "ip tcp synwait-time 5"] && [has $conf "no ip tcp synwait-time"]}]
 
 # its page instead of Cisco's
-expect "its files, HTTPS only" [expr {[has $conf "ip http authentication local\nip http path flash:\nip http secure-server\n"] && [has $conf "\nno ip http server\n"] && [has $shown "The new one:  https://192.168.1.2 "]}]
+expect "its files, HTTPS only" [expr {[has $conf "ip http authentication local\nip http path flash:\nip http secure-server\n"] && [has $conf "\nno ip http server\n"] && [has $shown "The new one:  https://192.168.1.2 "] && [has $shown "Type https:// in front"]}]
 expect "the page is whole" [expr {[string equal [slurp $tmp/flash/home.html] $PAGE] && [has $PAGE "</html>"] && [has $PAGE "/level/15/exec/-/"] && ![has $PAGE "href=\"/ui.css"]}]
 expect "other names lead to it" [expr {[has [slurp $tmp/flash/index.html] "url=/home.html"] && [has [slurp $tmp/flash/home.shtml] "url=/home.html"]}]
 expect "words of the page reach the agent" [has $conf "action 2.0 cli command \"tclsh flash:unifi2960x.tcl web \$_none_arg1 \$_none_arg2 \$_none_arg3 \$_none_arg4\""]
@@ -95,7 +95,7 @@ set have "hostname x"; set alive {}; set https 0; set way nothing
 go "" short "a password" goodpassword
 expect "makes a user" [has $conf "username admin privilege 15 secret goodpassword\nip http authentication local"]
 expect "goes on without a controller" [expr {[has $shown "Not found yet"] && [has $shown "Done. Within five minutes"]}]
-expect "says that there is no HTTPS" [expr {[has $conf "\nip http server\n"] && [has $shown "The new one:  http://192.168.1.2 "]}]
+expect "says that there is no HTTPS" [expr {[has $conf "\nip http server\n"] && [has $shown "The new one:  http://192.168.1.2 "] && ![has $shown "Type https://"]}]
 expect "says that the buttons do not work" [has $shown "its buttons do not work"]
 set have "enable secret 5 x"; go; expect "enable password" [expr {[has $shown "the enable password"] && ![has $conf "username"]}]
 # adopted already
