@@ -26,19 +26,33 @@ import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.
 FIRMWARE, REQUIRES_ANY, REQUIRES_NONE = "99." + VERSION, "4.3.22", "99.99.99"
-# ports the controller draws: (copper, cages) -> (model, name, sysid) from UniFi's public device database
-MODELS = {24: ("USPH24P", "USW-Pro-HD-24-PoE", 0xED72), 48: ("US48PRO", "USW-Pro-48-PoE", 0xEB67)}
-GE_CAPS, SFP_CAPS = 1048623, 1048928
+# Ubiquiti's models with as many ports as a 3650, from UniFi's public device database: model -> (name, sysid)
+MODELS = {"US48PRO": ("USW-Pro-48-PoE", 0xEB67), "US48PRO2": ("USW-Pro-48", 0xEB68), "US24PRO": ("USW-Pro-24-PoE", 0xEB36),
+          "US24PRO2": ("USW-Pro-24", 0xEB37), "USPH24P": ("USW-Pro-HD-24-PoE", 0xED72), "USPH24": ("USW-Pro-HD-24", 0xED73)}
+MOST = 52                     # ports that UniFi draws on one switch
+# what a port can do, in UniFi's bits: 1 Gbps copper; SFP+; multigigabit copper (0.1 to 10); QSFP+ (40, or 10 with an adapter)
+GE_CAPS, SFP_CAPS, FAST_CAPS, QSFP_CAPS = 1048623, 1048928, 1049064, 1065216
 STALE_MAX = 90                # seconds of failed reads after which the agent goes silent, like a dead switch
 SLOW, DRIFT, SEARCH, SILENT = 60, 300, 300, 180
 DEFAULTS = {"inform_url": "", "report_ip": "", "mac": "", "ports": "", "uplink": "", "protected": [], "auto": True, "apply": False,
             "save": False, "allow_restart": False, "web_port": 8880, "web_password": "", "update": "offer", "update_url": ""}
-NO_KEY_STATE = {"authkey": inform.DEFAULT_KEY, "adopted": False, "cfgversion": "?", "last_answer": None}
+NO_KEY_STATE = {"authkey": inform.DEFAULT_KEY, "adopted": False, "cfgversion": "?", "last_answer": None, "shown": ""}
+
+
+def fitting(model, ports):
+    """The one of Ubiquiti's models with as many ports and slots, and with PoE only when the switch has it."""
+    copper = len([p for p in ports if ios.port_key(p)[1] == 0])
+    poe = not re.search(r"-(24|48)T", model or "")
+    if copper > 24:
+        return "US48PRO" if poe else "US48PRO2"
+    if len(ports) - copper <= 2:
+        return "US24PRO" if poe else "US24PRO2"
+    return "USPH24P" if poe else "USPH24"
 
 
 def url_problem(url, literal=False):
@@ -121,7 +135,7 @@ class Agent(object):
         self.state = self.store.load("state.json", dict(NO_KEY_STATE, system_cfg="", blocked=[], own={}, inform_url="", controller=["", ""]))
         self.log_lines, self.lock = collections.deque(maxlen=300), threading.RLock()
         self.jobs, self.wake = collections.deque(), threading.Event()
-        self.ports, self.info, self.rows, self.view = [], {}, [], []
+        self.ports, self.info, self.rows, self.view, self.other = [], {}, [], [], {}
         self.slow, self.slow_t, self.read_ok, self.read_error = {}, 0, 0, "not read yet"
         self.learned, self.links, self.zero, self.last_bytes = {}, {}, {}, {}
         self.poe_budget, self.poe, self.guarded = 0.0, {}, set()
@@ -163,6 +177,9 @@ class Agent(object):
             ports = [p for p in ports if ios.port_key(p)[0] == first]
         if not ports:
             raise ios.IosError("no switch ports found")
+        ports, other, rest = ios.one_each(ports, MOST)      # poll() finds out which name of a slot is in use
+        if rest:
+            self.log("UniFi draws at most %d ports: %s are left out (other ones: the setting `ports`)", MOST, ", ".join(rest))
         if not self.cfg["mac"]:
             # A Ubiquiti prefix (UniFi Protect refuses others) and three bytes that stay with this switch.
             seed = v["serial"] or v["mac"]
@@ -171,14 +188,29 @@ class Agent(object):
             h = hashlib.sha1(seed.encode("ascii")).hexdigest()
             self.cfg["mac"] = "74:83:c2:%s:%s:%s" % (h[:2], h[2:4], h[4:6])
         with self.lock:
-            self.info, self.ports = v, ports
+            self.info, self.ports, self.other = v, ports, other
         self.save()
         self.log("%s, IOS-XE %s, %d ports, shown in UniFi as %s (%s)", v["model"] or "Catalyst", v["version"], len(ports),
                  self.model()[1], self.cfg["mac"])
 
     def model(self):
-        copper = len([p for p in self.ports if ios.port_key(p)[1] == 0])
-        return MODELS[48 if copper > 24 else 24]
+        """(model, name, sysid) for UniFi. An adopted switch stays what it was adopted as (before 1.2.0 there were only two)."""
+        k = fitting(self.info.get("model"), self.ports)
+        if self.state["adopted"]:
+            k = self.state.get("shown") or {"US4": "US48PRO"}.get(k[:3], "USPH24P")
+        return (k,) + MODELS[k]
+
+    def settle_slots(self, ifs):
+        """Take the name of an SFP+ slot that has the module now."""
+        for i, p in enumerate(self.ports):
+            q = self.other.get(p)
+            if q and q not in self.ports and ios.filled(ifs.get(q)) > ios.filled(ifs.get(p)):
+                self.log("port %d is %s now, with the module that is in it", i + 1, q)
+                with self.lock:
+                    self.ports = self.ports[:i] + [q] + self.ports[i + 1:]
+        live = dict((p, q) for p, q in self.other.items() if q in self.ports)
+        self.cfg["uplink"] = live.get(self.cfg["uplink"], self.cfg["uplink"])
+        self.cfg["protected"] = [live.get(p, p) for p in self.cfg["protected"]]
 
     def _try(self, cmd, parse, key):
         """A part of the slow read; a command this IOS lacks, or one that fails, keeps the part's last reading."""
@@ -196,6 +228,7 @@ class Agent(object):
         ifs = ios.parse_interfaces(self.ios.show("show interfaces"))
         if not any(p in ifs for p in self.ports):
             raise ios.IosError("show interfaces lists none of the ports")
+        self.settle_slots(ifs)
         macs = ios.parse_macs(self.ios.show("show mac address-table dynamic"))
         try:
             inline = self.ios.show("show power inline")
@@ -352,11 +385,11 @@ class Agent(object):
                 table.append({"mac": m, "vlan": vlan, "static": False, "age": 0, "uptime": int(now - t)})
             tree = stp.get(name) or {}
             uplink_module = ios.port_key(name)[1] != 0
-            ten = name.startswith("Te") and uplink_module
+            ten, fast, wide = name.startswith("Te") and uplink_module, not uplink_module and not name.startswith("Gi"), name.startswith("Fo")
             row = {
                 "port_idx": idx, "name": name, "enable": bool(i["enable"]), "up": bool(i["up"]), "is_uplink": False,
-                "media": "SFP+" if ten else "SFP" if uplink_module else "GE", "speed": i.get("speed", 0),
-                "speed_caps": SFP_CAPS if ten else GE_CAPS, "port_caps": 0, "autoneg": not uplink_module,
+                "media": "QSFP28" if wide else "SFP+" if ten else "SFP" if uplink_module else "10GE" if fast else "GE", "speed": i.get("speed", 0),
+                "speed_caps": QSFP_CAPS if wide else SFP_CAPS if ten else FAST_CAPS if fast else GE_CAPS, "port_caps": 0, "autoneg": not uplink_module,
                 "full_duplex": bool(i["full_duplex"]), "flowctrl_rx": i["flow_in"], "flowctrl_tx": i["flow_out"],
                 "jumbo": i.get("mtu", 1500) > 1500, "link_down_count": downs, "anomalies": 0,
                 "stp_state": tree.get("state", "forwarding") if i["up"] else "disabled",
@@ -386,7 +419,7 @@ class Agent(object):
             view.append({"idx": idx, "name": name, "label": "", "up": row["up"], "enable": row["enable"],
                          "speed": row["speed"], "duplex": row["full_duplex"], "state": errdis.get(name) and "err-disabled"
                          or i.get("state", ""), "stp": row["stp_state"], "rx": rates[0], "tx": rates[1], "poe": p,
-                         "macs": [t["mac"] for t in table][:50], "clients": len(table), "cage": uplink_module,
+                         "macs": [t["mac"] for t in table][:50], "clients": len(table), "cage": uplink_module, "fast": fast,
                          "errors": errors, "dropped": dropped, "lag": group.get(name)})
         self.learned = seen
         for g, members in channels.items():
@@ -585,7 +618,7 @@ class Agent(object):
             st["inform_url"] = url
         key = mgmt.get("authkey")
         if key and st["authkey"] == inform.DEFAULT_KEY and inform.valid_key(key) and key != inform.DEFAULT_KEY:
-            st.update(authkey=key, adopted=True, cfgversion="?", system_cfg="", last_answer=None)
+            st.update(shown=self.model()[0], authkey=key, adopted=True, cfgversion="?", system_cfg="", last_answer=None)
             # A new controller starts from its own defaults. Nothing of that reaches the switch until someone has
             # seen the plan in the dashboard and turned applying on.
             self.cfg["apply"], self.pending = False, None

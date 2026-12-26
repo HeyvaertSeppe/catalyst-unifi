@@ -91,6 +91,32 @@ def parse_status_ports(text):
     return sorted(names, key=port_key)
 
 
+def slots(names):
+    """{name: its other name} for an SFP+ slot that goes by two: Gi1/1/3 with a module of 1 Gbps in it, Te1/1/3 with one of 10."""
+    out, by = {}, {}
+    for n in names:
+        k = port_key(n)
+        if k[1]:
+            by.setdefault(k[:3], []).append(n)
+    for two in by.values():
+        if len(two) == 2:
+            out[two[0]], out[two[1]] = two[1], two[0]
+    return out
+
+
+def one_each(names, most):
+    """(the ports as UniFi gets them, the two names of a slot, what does not fit). A slot starts under the name for 10 Gbps."""
+    other = slots(names)
+    names = [n for n in names if n not in other or not n.startswith("Gi")]
+    return names[:most], other, names[most:]
+
+
+def filled(row):
+    """How sure it is that a module is in this slot, under this name."""
+    media = (row or {}).get("media", "")
+    return (2 if (row or {}).get("up") else 0) + (1 if media and not re.search(r"not present|no transceiver|unknown|no media", media, re.I) else 0)
+
+
 def expand_ports(spec):
     out = []
     for part in spec.split(","):

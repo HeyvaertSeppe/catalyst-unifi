@@ -2,7 +2,7 @@
 
 ## Switches
 
-`unifi3650.tar`, `install.tcl` and everything in `dist/2960x/` are scripts: the files are their own source, made from [`agent/`](agent), [`install.tcl`](install.tcl) and
+`unifi3650.tar`, `install.tcl` and everything in `dist/2960x/` are scripts: the files are their own source, made from [`agent/`](agent), [`installer/`](installer) and
 [`2960x/`](2960x) by `build.sh` and `2960x/build.sh`.
 
 ## Access point images

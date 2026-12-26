@@ -1,4 +1,4 @@
-"""A pretend Catalyst 3650-48 for tests and the demo: stands in for Guest Shell's `cli` module.
+"""A pretend Catalyst for tests and the demo: stands in for Guest Shell's `cli` module.
 
 It keeps a running config the way IOS does (defaults hidden, `no` forms, pps shown as 2k, long VLAN lists) and prints
 the show commands the agent reads. It is written from IOS documentation and dragoman's notes, not from a real 3650.
@@ -16,7 +16,10 @@ PORT_KEY = [r"description ", r"switchport mode ", r"switchport access vlan ", r"
 HIDDEN = set(["power inline auto", "switchport access vlan 1", "switchport trunk native vlan 1", "speed auto", "duplex auto",
               "switchport port-security maximum 1", "switchport port-security violation shutdown",
               "system mtu 1500", "spanning-tree vlan 1-4094 priority 32768", "spanning-tree mst 0 priority 32768"])
-LONG = {"Gi": "GigabitEthernet", "Te": "TenGigabitEthernet", "Po": "Port-channel", "Vl": "Vlan"}
+import models   # noqa: E402
+
+short = models.short
+LONG = {"Fa": "FastEthernet", "Gi": "GigabitEthernet", "Te": "TenGigabitEthernet", "Fo": "FortyGigabitEthernet", "Po": "Port-channel", "Vl": "Vlan"}
 
 
 NESTED = ("policy-map ", "radius server ", "aaa group server radius ", "ip dhcp pool ", "ip access-list extended ")
@@ -39,17 +42,18 @@ def longname(s):
 
 
 class FakeIos(object):
-    def __init__(self, copper=48, poe=True, ten=True):
-        self.names = ["GigabitEthernet1/0/%d" % n for n in range(1, copper + 1)]
-        self.names += ["GigabitEthernet1/1/%d" % n for n in (1, 2)] + ["%sGigabitEthernet1/1/%d" % ("Ten" if ten else "", n) for n in (3, 4)]
+    def __init__(self, model="WS-C3650-48PD"):
+        self.what = models.ALL[model]
+        self.names, poe = list(self.what["ports"]), bool(self.what["poe"])
+        self.modules = {}     # what is in a slot, by the name it then has: its type
         self.top = ["hostname Switch", "spanning-tree mode rapid-pvst"]
         self.ifs = dict((n, []) for n in self.names)
         self.vlans, self.poe, self.saved, self.sent, self.refuse, self.down = {1: "default"}, poe, 0, [], set(), False
-        self.linked, self.powered = set(self.names[:3] + self.names[-1:]), {"Gi1/0/2": (15.4, 6.2, "4"), "Gi1/0/3": (30.0, 0, "4")}
+        self.linked, self.powered = set(self.names[:3] + self.names[-1:]), {} if not poe else {short(self.names[1]): (15.4, 6.2, "4"), short(self.names[2]): (30.0, 0, "4")}
         self.secs, self.sessions = {}, {}
         self.arp = [(2, "-", "0cd0.f8e4.0000"), (1, "3", "0011.2233.0001")]
         self.start, self.errdis = time.time(), {}
-        self.macs = [("0011.2233.4401", 1, "Gi1/0/1")]
+        self.macs = [("0011.2233.4401", 1, short(self.names[0]))]
 
     # --- config mode ---
     def configure(self, lines):
@@ -227,25 +231,38 @@ class FakeIos(object):
     def version(self):
         up = int(time.time() - self.start) // 60 + 90
         return ("Cisco IOS XE Software, Version 16.12.05b\n%s uptime is 1 week, 2 days, %d hours, %d minutes\n"
-                "cisco WS-C3650-48PD (MIPS) processor (revision L0) with 866270K/6147K bytes of memory.\nProcessor board ID FDO1234X0AB\n"
-                "Base Ethernet MAC Address          : 0c:d0:f8:e4:00:00\nModel Number                       : WS-C3650-48PD\n"
-                "System Serial Number               : FDO1234X0AB\n" % (self.host(), up // 60, up % 60))
+                "cisco %s (MIPS) processor (revision L0) with 866270K/6147K bytes of memory.\nProcessor board ID FDO1234X0AB\n"
+                "Base Ethernet MAC Address          : 0c:d0:f8:e4:00:00\nModel Number                       : %s\n"
+                "System Serial Number               : FDO1234X0AB\n" % (self.host(), up // 60, up % 60, self.what["model"], self.what["model"]))
 
     def host(self):
         return [l for l in self.top if l.startswith("hostname")][0][9:]
 
     def up(self, n):
-        poe = n.replace("GigabitEthernet", "Gi") in self.powered and "power inline never" in self.ifs[n]
+        poe = short(n) in self.powered and "power inline never" in self.ifs[n]
         return n in self.linked and "shutdown" not in self.ifs[n] and not poe and n not in self.errdis
+
+    def media(self, n):
+        """What IOS says is in the port: for a slot its module, or that there is none."""
+        if short(n) in self.modules:
+            return self.modules[short(n)]
+        if n.startswith("Fast"):
+            return "10/100BaseTX"
+        if n in self.what["copper"] and self.what.get("dual") and n not in self.linked:
+            return "Not Present"      # a socket and a slot for one port, and nothing in either
+        if n in self.what["ports"][:self.what["front"]] or n in self.what["copper"]:
+            return "100/1000/2.5G/5G/10GBaseTX" if n.startswith("Ten") else "10/100/1000BaseTX"
+        return {"G": "1000BaseSX SFP", "T": "SFP-10GBase-SR", "F": "QSFP 40G SR BD SFP"}[n[0]] if n in self.linked else "Not Present"
 
     def status(self):
         return "\nPort         Name               Status       Vlan       Duplex  Speed Type\n" + "\n".join(
-            "%-12s %-18s %-12s 1          a-full a-1000 10/100/1000BaseTX" % (
-                n[:2] + re.sub("^[A-Za-z]+", "", n), "my port", "connected" if self.up(n) else "notconnect") for n in self.names)
+            "%-12s %-18s %-12s 1          %s %s" % (
+                short(n), "my port", "connected" if self.up(n) else "disabled" if "shutdown" in self.ifs[n] else "err-disabled" if n in self.errdis else "notconnect",
+                "a-full a-1000" if n[0] == "G" else "a-full  a-100" if n[:2] == "Fa" else "  full    40G" if n[0] == "F" else "  full    10G", self.media(n)) for n in self.names)
 
     def err(self):
         return "\nPort  Name  Status  Reason  Err-disabled Vlans\n" + "\n".join(
-            "%s  lab port  err-disabled %s" % (n[:2] + re.sub("^[A-Za-z]+", "", n), r) for n, r in self.errdis.items())
+            "%s  lab port  err-disabled %s" % (short(n), r) for n, r in self.errdis.items())
 
     def interfaces(self):
         out, t = ["GigabitEthernet0/0 is up, line protocol is up \n  Hardware is RP management port, address is 0cd0.f8e4.0000 (bia x)\n"
@@ -253,7 +270,7 @@ class FakeIos(object):
                   "Vlan1 is up, line protocol is up \n  Hardware is Ethernet SVI, address is 0cd0.f8e4.0047 (bia x)\n"
                   "  Internet address is 192.168.1.2/24\n  MTU 1500 bytes\n"], int((time.time() - self.start) * 10)
         for k, n in enumerate(self.names, 1):
-            up, ten = self.up(n), n.startswith("Ten")
+            up, ten = self.up(n), n[:2] in ("Te", "Fo")
             state = "up, line protocol is up (connected)" if up else "administratively down, line protocol is down (disabled)" \
                 if "shutdown" in self.ifs[n] else "down, line protocol is down (%s)" % ("err-disabled" if n in self.errdis else "notconnect")
             c = (1000 + t * k) if n in self.linked else 0
@@ -264,8 +281,8 @@ class FakeIos(object):
                 "     %d packets input, %d bytes, 0 no buffer\n     Received 30 broadcasts (20 multicasts)\n     0 runts, 0 giants, 0 throttles \n"
                 "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored\n     %d packets output, %d bytes, 0 underruns\n"
                 "     Output 9 broadcasts (4 multicasts)\n     0 output errors, 0 collisions, 1 interface resets\n" % (
-                    n, state, k, k, ("Full-duplex, 10Gb/s" if ten else "Full-duplex, 1000Mb/s") if up else "Auto-duplex, Auto-speed",
-                    ("SFP-10GBase-SR" if up else "Not Present") if "/1/" in n[-5:] and k > 24 else "10/100/1000BaseTX", c, c * 700, c, c * 900))
+                    n, state, k, k, (("Full-duplex, 40Gb/s" if n[0] == "F" else "Full-duplex, 10Gb/s") if ten else "Full-duplex, 100Mb/s" if n[:2] == "Fa" else "Full-duplex, 1000Mb/s") if up else "Auto-duplex, Auto-speed",
+                    self.media(n), c, c * 700, c, c * 900))
         return "".join(out)
 
     def mac(self):
@@ -274,15 +291,17 @@ class FakeIos(object):
 
     def poe_rows(self):
         for n in self.names:
-            if "1/0/" in n:
-                s = "Gi" + n[15:]
+            if n in self.what["poe"]:
+                s = short(n)
                 yield s, "off" if "power inline never" in self.ifs[n] else "auto", self.powered.get(s)
 
     def inline(self):
         if not self.poe:
             raise RuntimeError("% Invalid input detected")
         out = ["\nModule   Available     Used     Remaining\n          (Watts)     (Watts)    (Watts) \n------   ---------   --------   ---------\n"
-               "1           390.0       45.4       344.6\nInterface Admin  Oper       Power   Device              Class Max\n"]
+               "1           %-5.1f       45.4       344.6\n" % self.what["budget"] if "1/0/" in self.names[0] else       # a switch that cannot be in a stack
+               "Available:%.1f(w)  Used:45.4(w)  Remaining:%.1f(w)\n\n" % (self.what["budget"], self.what["budget"] - 45.4),
+               "Interface Admin  Oper       Power   Device              Class Max\n"]
         for s, admin, p in self.poe_rows():
             on = p and admin == "auto"
             out.append("%-9s %-6s %-10s %-7s %-19s %-5s 30.0 \n" % (s, admin, "on" if on else "off", p[0] if on else "0.0", "Ieee PD" if on else "n/a", p[2] if on else "n/a"))
@@ -294,7 +313,7 @@ class FakeIos(object):
 
     def stp(self):
         return "\nVLAN0001\n  Spanning tree enabled protocol rstp\nInterface           Role Sts Cost      Prio.Nbr Type\n" + "\n".join(
-            "%-19s %s FWD %-9d 128.%-4d P2p %s" % (n[:2] + re.sub("^[A-Za-z]+", "", n), "Root" if n.startswith("Ten") else "Desg", 4, k, "Edge" if k < 9 else "")
+            "%-19s %s FWD %-9d 128.%-4d P2p %s" % (short(n), "Root" if n.startswith("Ten") else "Desg", 4, k, "Edge" if k < 9 else "")
             for k, n in enumerate(self.names, 1) if self.up(n))
 
     def lldp(self):
@@ -306,7 +325,7 @@ class FakeIos(object):
         for n in self.names:
             for l in self.ifs[n]:
                 if l.startswith("channel-group"):
-                    groups.setdefault(int(l.split()[1]), []).append("%s(%s)" % (n[:2] + re.sub("^[A-Za-z]+", "", n), "P" if self.up(n) else "D"))
+                    groups.setdefault(int(l.split()[1]), []).append("%s(%s)" % (short(n), "P" if self.up(n) else "D"))
         return "Flags:  D - down\nGroup  Port-channel  Protocol    Ports\n------+-------------+-----------+----\n" + "\n".join(
             "%-6d Po%d(SU)         LACP      %s" % (g, g, "    ".join(m)) for g, m in groups.items())
 

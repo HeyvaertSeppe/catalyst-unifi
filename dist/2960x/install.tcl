@@ -1,8 +1,9 @@
-# On the switch, in enable mode:   tclsh usbflash0:install.tcl      (or flash:install.tcl)
-# Puts the agent and its page on the flash, looks for the UniFi controller and makes IOS start it. Run it again to update.
-# 2960x/build.sh puts the page of the switch in here.
-# IOS has Tcl 8.3.4: no eq, ne, dict or {*}.
-# on a real switch, flush fails once ios_config has been used ("bad file number"); so it may, and nothing is asked after that
+# Project UniFied on a Catalyst switch. On the switch itself, in enable mode:
+#     tclsh usbflash0:install.tcl          (or flash:install.tcl)
+# It finds out which switch this is - a Catalyst 2960 or 3650, whichever model - and puts the version for that switch on
+# it: from the USB stick, else from flash:, else from the project on GitHub. Run it again to repair or update. installer/build.py makes this file.
+# IOS has Tcl 8.3.4: no eq, ne, dict or {*}. On a real switch flush fails once ios_config has been used ("bad file number"); so it
+# may, and nothing is asked after that.
 set PAGE {<!doctype html>
 <html lang="en">
 <head>
@@ -86,9 +87,9 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular
 .front span{position:relative;color:#eef0f3;text-shadow:0 0 2px #000,0 0 2px #000;opacity:0}
 .front button:hover span,.front [aria-pressed=true] span,#portpage .front span{opacity:1}
 .front b{position:absolute;right:0;top:-1px;font-size:9px;line-height:1;color:#ffd83d;text-shadow:0 0 2px #000,0 0 2px #000}
-.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
+.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s2500{color:#2ec4c9}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
 .front .up{outline:2px dotted #fff;outline-offset:-1px}
-.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
+.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s2500{background:#2ec4c9}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
 .legend{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--soft);font-size:12.5px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--hole);margin-right:6px;vertical-align:-1px}
 .scroll{overflow-x:auto}
@@ -173,7 +174,7 @@ a{color:var(--blue)}
 <div class="card offer" id="offer" hidden><div><b></b><p class="soft"></p></div><button id="oshow">Show update</button></div>
 <div class="card">
 <div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p>
-<div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul>
+<div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps<span class="wide" hidden> or more</span></li><li class="fast" hidden><i class="s2500"></i>2.5 or 5 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul>
 </div>
 <div class="two">
 <div class="card"><h2>Details</h2><dl id="details"></dl></div>
@@ -296,25 +297,39 @@ form = (form + 1) % forms.length;
 }
 const mac = m => m.replace(/[^0-9a-f]/gi, "").toLowerCase().replace(/(..)(?=.)/g, "$1:");
 const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
+const MODELS = { US48PRO: "USW-Pro-48-PoE", US48PRO2: "USW-Pro-48", US24PRO: "USW-Pro-24-PoE", US24PRO2: "USW-Pro-24", USPH24P: "USW-Pro-HD-24-PoE", USPH24: "USW-Pro-HD-24", USPM16P: "USW-Pro-Max-16-PoE", USPM16: "USW-Pro-Max-16", USLP8P: "USW-Pro-8-PoE" };
+const front = p => p.fast ? p.name[0] === "F" : !p.te && p.no <= p.copper;
+function shownAs(model, ports, was) {
+const poe = /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?\d+[A-SU-Z]/.test(model), n = ports[0].copper, slots = ports.filter(p => !front(p)).length;
+const k = n > 24 ? (poe ? "US48PRO" : "US48PRO2") : n > 16 ? (slots <= 2 ? (poe ? "US24PRO" : "US24PRO2") : (poe ? "USPH24P" : "USPH24")) : ports.length <= 10 ? "USLP8P" : poe ? "USPM16P" : "USPM16";
+return MODELS[was === "old" ? (n === 48 ? "US48PRO" : "USPH24P") : was || k];
+}
 const host = u => (/^http:\/\/([^:/]+)/.exec(u || "") || [])[1] || "";
 function version(t) {
 const get = r => (r.exec(t) || [])[1] || "";
 let up = 0; const line = get(/uptime is ([^\n]+)/);
 for (const [u, s] of [["year", 31536000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) { const m = new RegExp("(\\d+) " + u).exec(line); if (m) up += m[1] * s; }
-return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960-X", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
+return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
 }
-function portList(t) {
+function portList(t, model) {
 const out = [];
 for (const l of t.split("\n")) {
-const m = /^\s*((?:Gi|Te)(\d+)\/0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l);
+const m = /^\s*((?:Fa|Gi|Te)(?:(\d+)\/)?0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)\s*(.*?)\s*$/.exec(l);
 if (!m) continue;
 const v = /(\d+)(G?)/.exec(m[8]);
-out.push({ member: +m[2], te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up: m[5] === "connected" || m[5] === "monitoring",
+const up = m[5] === "connected" || m[5] === "monitoring";
+out.push({ member: +(m[2] || 0), there: (up ? 2 : 0) + (m[9] && !/not present|no transceiver|unknown|no media/i.test(m[9]) ? 1 : 0), rj: /^10\/100\/1000BaseTX?$/.test(m[9]), te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up,
 vlan: m[6] === "trunk" ? "Trunk" : m[6], duplex: !/half/.test(m[7]), speed: v ? v[1] * (v[2] ? 1000 : 1) : 0, macs: [], clients: 0, poe: null });
 }
-const first = Math.min(...out.map(p => p.member)), list = out.filter(p => p.member === first).sort((a, b) => a.te - b.te || a.no - b.no).slice(0, 52);
-const copper = list.some(p => !p.te && p.no === 40) ? 48 : 24;
-list.forEach((p, i) => { p.idx = i + 1; p.cage = p.te || p.no > copper; });
+const kind = p => "FGT".indexOf(p.name[0]), first = Math.min(...out.map(p => p.member)), all = out.filter(p => p.member === first).sort((a, b) => kind(a) - kind(b) || a.no - b.no);
+let copper = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(\d+)/.exec(model) || [])[1];
+if (!(copper >= 7 && copper <= 48)) copper = all.some(p => !p.te && p.no === 40) ? 48 : 24;
+for (const p of all.filter(p => p.te)) {
+const at = all.findIndex(q => q.name[0] === "G" && q.no === copper + p.no);
+if (at >= 0) { all.splice(all.indexOf(p), 1); if (p.there >= all[at].there) all[at] = p; }
+}
+const list = all.slice(0, 52), fast = list.length > 0 && list[0].name[0] === "F";
+list.forEach((p, i) => { p.idx = i + 1; p.copper = copper; p.fast = fast; p.cage = !front(p) && !(p.rj && (!/^WS-C2960X/.test(model) || /PSQ/.test(model))); });
 return list;
 }
 function power(t, ports) {
@@ -322,6 +337,8 @@ const poe = { budget: 0, used: 0 }, by = Object.fromEntries(ports.map(p => [p.na
 for (const l of t.split("\n")) {
 let m = /^\s*(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*$/.exec(l);
 if (m) { poe.budget += +m[2]; poe.used += +m[3]; continue; }
+m = /^Available:\s*([\d.]+)\s*\(w\)\s+Used:\s*([\d.]+)/.exec(l);
+if (m) { poe.budget = +m[1]; poe.used = +m[2]; continue; }
 m = /^\s*(\S+)\s+(auto|static|off|never)\s+(\S+)\s+([\d.]+)\s+(.*\S)\s+(\S+)\s+[\d.]+\s*$/.exec(l);
 if (m && by[m[1]]) by[m[1]].poe = { admin: m[2], on: m[3] === "on", watts: +m[4], device: m[5], class: m[6] };
 }
@@ -354,16 +371,17 @@ const talk = said.find(l => /: (connected|being adopted|waiting: press|no answer
 const adopted = st.adopted === "1", url = st.url || set.inform, applying = set.apply === "on" || (set.apply === "auto" && st.same === "1"), up = set.uplink || (slow.uplink || "");
 ports.forEach(p => p.uplink = p.name === up);
 return {
-name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
+name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name && ports.length ? shownAs(v.model, ports, adopted && (st.shown || "old")) : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
 controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
 problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
 update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
 cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
 };
 }
+const put = words => run(slow.set && slow.set.start === "kron" ? "show clock | redirect flash:unifi-ask_" + words.join("_") : "event manager run unifi-web " + words.join(" "));
 async function request(what, a, b) {
 const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
-await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
+await put([id, what, word(a), word(b)]);
 for (let i = 0; i < 90; i++) {
 await wait(i < 10 ? 1500 : 3000);
 const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
@@ -375,7 +393,7 @@ return {
 every: 9000, more: false, finds: "Found automatically",
 async status(part) {
 if (!slow.version) { slow.version = version(await run("show version")); }
-const ports = portList(await run("show interfaces status"));
+const ports = portList(await run("show interfaces status"), slow.version.model);
 if (!ports.length) throw Error("The switch does not show its ports to this page.");
 const poe = power(await run("show power inline"), ports);
 if (slow.macs) clients(slow.macs, ports);
@@ -427,7 +445,7 @@ if (/^\s*bad /m.test(t)) throw Error("The new version did not work on this switc
 }
 return said;
 }
-if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
+if (what === "reload") { put([Date.now() % 1e9, "reload", "x", "x"]).catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
 return request(what);
 }
 };
@@ -460,49 +478,63 @@ if (p.poe.on) return p.poe.watts.toFixed(1) + " W";
 return /off|never/.test(p.poe.admin) ? "Off" : "";
 }
 function seats(s) {
-const dark = /3650/.test(s.model), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), te = cages.every(p => /^T/.test(p.name)), big = /-48/.test(s.model) || s.ports.some(p => !p.cage && nr(p) > 24);
-const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map();
+const m = String(s.model || ""), dark = /3650/.test(m), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), old = /^WS-C?2960/.test(m) && !/2960(X|XR|S)-\d/.test(m);
+let front = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(?:\d+X)?(\d+)/.exec(m) || [])[1];
+if (!(front > 6 && front < 49)) front = s.ports.some(p => !p.cage && nr(p) > 24) ? 48 : 24;
+const big = front > 24, skip = 24 - Math.ceil(front / 2), extra = s.ports.length - front;
+const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map(), tens = /-(24|48)[FL]?[PT]D/.test(m) || !m && cages.every(p => /^T/.test(p.name)), eight = /X48UR/.test(m), mixed = /PSQ/.test(m);
+const slot = (k, n) => !dark ? (tens ? [800 + k * 40, 50, 31, 21] : mixed ? [848, 22 + k % 2 * 26, 30, 23] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23])
+: /X48UZ/.test(m) ? [760 + k * 54, 50, 46, 23] : eight ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21];
 for (const p of s.ports) {
-if (p.cage) {
-const k = cages.indexOf(p), n = cages.length;
-at.set(p, dark ? n > 4 ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21] : n === 2 && te ? [800 + k * 40, 50, 31, 21] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23]);
-} else {
-const c = (nr(p) - 1 >> 1) + (big ? 0 : 12);
+const k = p.idx - front - 1;
+if (old && k >= 0) at.set(p, [(extra > 2 ? 806 + (k >> 1) * 42 : 848), (p.cage ? 22 : 21) + (extra === 1 ? 1 : k % 2) * 26, p.cage ? 30 : wide, p.cage ? 23 : 26]);
+else if (p.cage) at.set(p, slot(eight ? nr(p) - 1 : cages.indexOf(p), cages.length));
+else if (mixed && nr(p) > front) at.set(p, [812, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
+else {
+const c = (nr(p) - 1 >> 1) + skip;
 at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
 }
 }
-return { dark, big, left, step, wide, at };
+return { dark, big, left, step, wide, at, eight, mixed, slot, old, skip, some: /PSQ|24L[CT]/.test(m) };
 }
 const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
 const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
 const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
 function body(s, f) {
-const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = s.poe.budget || /-(24|48)[FL]?P/.test(s.model), name = String(s.model || "").replace(/[^\w-]/g, "").replace(/^WS-/, "");
+const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = /WS-C\d/.test(s.model) ? /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?(\d+X)?\d+[A-SU-Z]/.test(s.model) : s.poe.budget, name = String(s.model || "").replace(/[^\w+-]/g, "").replace(/^WS-/, "");
 const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
 const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
 const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
 let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
-if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3) + box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
-for (let g = f.big ? 0 : 2; g < 4; g++) {
-const x = f.left + g * f.step;
-t += box(x - 3, 19, f.wide * 6 + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, f.wide * 6 + 1, 52, "url(#shield)", 1.5);
-if (!f.dark) t += box(x - 1, 75, f.wide * 6 + 2, 9, poe ? "#e3c43c" : "#8f9299", 1.5);
+if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3);
+if (!f.dark && !f.old) t += box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+let start = 0;
+for (let g = Math.floor(f.skip / 6); g < 4; g++) {
+const none = Math.max(0, f.skip - g * 6), x = f.left + g * f.step + none * f.wide, w = f.wide * (6 - none);      // a block of six columns, or what is left of it
+start = start || x;
+t += box(x - 3, 19, w + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, w + 1, 52, "url(#shield)", 1.5);
+if (!f.dark) t += box(x - 1, 75, w + 2, 9, poe && !f.some ? "#e3c43c" : "#8f9299", 1.5) + (f.some && g === 2 ? box(x - 1, 75, f.wide * 4 + 1, 9, "#e3c43c", 1.5) : "");
 }
+if (f.old) for (const [p, [x, y, w, h]] of f.at) if (!p.cage && x > 800) t += box(x - 2, y - 2, w + 4, h + 4, "#54575e", 3) + box(x - .5, y, w + 1, h, "url(#shield)", 1.5);
+if (f.mixed) t += box(809, 19, f.wide + 6, 56, "#54575e", 3) + box(811.5, 21, f.wide + 1, 52, "url(#shield)", 1.5);
+if (f.eight) for (let k = 0; k < 8; k++) { const [x, y, w, h] = f.slot(k); t += box(x + .5, y + .5, w - 1, h - 1, "#c3c5c9", 1) + box(x + 2.5, y + 2.5, w - 5, h - 5, "#0d0e10"); }
 if (f.dark) {
 t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
 for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
-t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (s.ports.filter(p => p.cage).length > 4 ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
+t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (f.eight ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
 if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
 } else {
 t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
 for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
-t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, "#d9dbdf", "end");
-if (!f.big) t += box(58, 21, 362, 52, "url(#holes)");
+t += (f.old ? "" : mini(151, 5) + usb(174, 4) + usb(212, 4)) + text(882, 12.4, "#d9dbdf", "end");
+if (!f.big) t += box(f.old ? 16 : 58, 21, start - (f.old ? 24 : 66), 52, "url(#holes)");
 }
 return t + "</svg>";
 }
 function face(s) {
 const f = seats(s), pct = (v, of) => v / of * 100 + "%";
+for (const e of all(".legend .fast")) e.hidden = !s.ports.some(p => p.fast);
+for (const e of all(".legend .wide")) e.hidden = !s.ports.some(p => /^Fo/.test(p.name));
 for (const place of all(".face")) {
 const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
 front.innerHTML = body(s, f);
@@ -516,7 +548,7 @@ jack(low) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "")
 b.append(el("span", p.idx));
 b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
 b.dataset.idx = p.idx; b.type = "button";
-if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
+if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 2500 ? "s2500" : p.speed >= 1000 ? "s1000" : "s100");
 if (p.uplink) b.classList.add("up");
 if (p.poe && p.poe.on) b.append(el("b", "\u26A1"));
 b.setAttribute("aria-pressed", picked === p.idx);
@@ -679,57 +711,279 @@ refresh();
 </body>
 </html>
 }
+set ROOTS {crypto pki trustpoint unifi-isrg-root-x1
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-isrg-root-x1
+ certificate ca 8210CFB0D240E3594463E0BB63828B00
+  3082056B 30820353 A0030201 02021100 8210CFB0 D240E359 4463E0BB 63828B00 300D0609
+  2A864886 F70D0101 0B050030 4F310B30 09060355 04061302 55533129 30270603 55040A13
+  20496E74 65726E65 74205365 63757269 74792052 65736561 72636820 47726F75 70311530
+  13060355 0403130C 49535247 20526F6F 74205831 301E170D 31353036 30343131 30343338
+  5A170D33 35303630 34313130 3433385A 304F310B 30090603 55040613 02555331 29302706
+  0355040A 1320496E 7465726E 65742053 65637572 69747920 52657365 61726368 2047726F
+  75703115 30130603 55040313 0C495352 4720526F 6F742058 31308202 22300D06 092A8648
+  86F70D01 01010500 0382020F 00308202 0A028202 0100ADE8 2473F414 37F39B9E 2B57281C
+  87BEDCB7 DF38908C 6E3CE657 A078F775 C2A2FEF5 6A6EF600 4F28DBDE 68866C44 93B6B163
+  FD14126B BF1FD2EA 319B217E D1333CBA 48F5DD79 DFB3B8FF 12F1219A 4BC18A86 71694A66
+  666C8F7E 3C70BFAD 292206F3 E4C0E680 AEE24B8F B7997E94 039FD347 977C9948 2353E838
+  AE4F0A6F 832ED149 578C8074 B6DA2FD0 388D7B03 70211B75 F2303CFA 8FAEDDDA 63ABEB16
+  4FC28E11 4B7ECF0B E8FFB577 2EF4B27B 4AE04C12 250C708D 0329A0E1 5324EC13 D9EE19BF
+  10B34A8C 3F89A361 51DEAC87 0794F463 71EC2EE2 6F5B9881 E1895C34 796C76EF 3B906279
+  E6DBA49A 2F26C5D0 10E10EDE D9108E16 FBB7F7A8 F7C7E502 07988F36 0895E7E2 37960D36
+  759EFB0E 72B11D9B BC03F949 05D881DD 05B42AD6 41E9AC01 76950A0F D8DFD5BD 121F352F
+  28176CD2 98C1A809 64776E47 37BACEAC 595E689D 7F72D689 C5064129 3E593EDD 26F524C9
+  11A75AA3 4C401F46 A199B5A7 3A516E86 3B9E7D72 A7120578 59ED3E51 78150B03 8F8DD02F
+  05B23E7B 4A1C4B73 0512FCC6 EAE05013 7C439374 B3CA74E7 8E1F0108 D030D45B 7136B407
+  BAC13030 5C48B782 3B98A67D 608AA2A3 2982CCBA BD83041B A2830341 A1D605F1 1BC2B6F0
+  A87C863B 46A8482A 88DC769A 76BF1F6A A53D198F EB38F364 DEC82B0D 0A28FFF7 DBE21542
+  D422D027 5DE179FE 18E77088 AD4EE6D9 8B3AC6DD 27516EFF BC64F533 434F0203 010001A3
+  42304030 0E060355 1D0F0101 FF040403 02010630 0F060355 1D130101 FF040530 030101FF
+  301D0603 551D0E04 16041479 B459E67B B6E5E401 73800888 C81A58F6 E99B6E30 0D06092A
+  864886F7 0D01010B 05000382 02010055 1F58A9BC B2A850D0 0CB1D81A 69202729 08AC6175
+  5C8A6EF8 82E5692F D5F6564B B9B87310 59D32197 7EE74C71 FBB2D260 AD39A80B EA172156
+  85F1500E 59EBCEE0 59E9BAC9 15EF869D 8F8480F6 E4E99190 DC179B62 1B45F066 95D27C6F
+  C2EA3BEF 1FCFCBD6 AE27F1A9 B0C8AEFD 7D7E9AFA 2204EBFF D97FEA91 2B22B117 0E8FF28A
+  345B58D8 FC01C954 B9B826CC 8A883389 4C2D843C 82DFEE96 5705BA2C BBF7C4B7 C74E3B82
+  BE31C822 737392D1 C280A439 39103323 824C3C9F 86B25598 1DBE2986 8C229B9E E26B3B57
+  3A82704D DC09C789 CB0A074D 6CE85D8E C9EFCEAB C7BBB52B 4E45D64A D026CCE5 72CA086A
+  A595E315 A1F7A4ED C92C5FA5 FBFFAC28 022EBED7 7BBBE371 7B9016D3 075E4653 7C370742
+  8CD3C496 9CD599B5 2AE0951A 8048AE4C 3907CECC 47A45295 2BBAB8FB ADD23353 7DE51D4D
+  6DD5A1B1 C7426FE6 4027355C A328B707 8DE78D33 90E7239F FB509C79 6C46D5B4 15B3966E
+  7E9B0C96 3AB8522D 3FD65BE1 FB08C284 FE24A8A3 89DAAC6A E1182AB1 A843615B D31FDC3B
+  8D76F22D E88D75DF 17336C3D 53FB7BCB 415FFFDC A2D06138 E196B8AC 5D8B37D7 75D533C0
+  9911AE9D 41C17275 84BE0241 425F6724 4894D19B 27BE073F B9B84F81 7451E17A B7ED9D23
+  E2BEE0D5 2804133C 31039EDD 7A6C8FC6 0718C67F DE478E3F 289E0406 CFA55434 77BDEC89
+  9BE91743 DF5BDB5F FE8E1E57 A2CD409D 7E6222DA DE1827
+  quit
+crypto pki trustpoint unifi-digicert-global-root-g2
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-digicert-global-root-g2
+ certificate ca 033AF1E6A711A9A0BB2864B11D09FAE5
+  3082038E 30820276 A0030201 02021003 3AF1E6A7 11A9A0BB 2864B11D 09FAE530 0D06092A
+  864886F7 0D01010B 05003061 310B3009 06035504 06130255 53311530 13060355 040A130C
+  44696769 43657274 20496E63 31193017 06035504 0B131077 77772E64 69676963 6572742E
+  636F6D31 20301E06 03550403 13174469 67694365 72742047 6C6F6261 6C20526F 6F742047
+  32301E17 0D313330 38303131 32303030 305A170D 33383031 31353132 30303030 5A306131
+  0B300906 03550406 13025553 31153013 06035504 0A130C44 69676943 65727420 496E6331
+  19301706 0355040B 13107777 772E6469 67696365 72742E63 6F6D3120 301E0603 55040313
+  17446967 69436572 7420476C 6F62616C 20526F6F 74204732 30820122 300D0609 2A864886
+  F70D0101 01050003 82010F00 3082010A 02820101 00BB37CD 34DC7B6B C9B26890 AD4A75FF
+  46BA210A 088DF519 54C9FB88 DBF3AEF2 3A89913C 7AE6AB06 1A6BCFAC 2DE85E09 2444BA62
+  9A7ED6A3 A87EE054 752005AC 50B79C63 1A6C30DC DA1F19B1 D71EDEFD D7E0CB94 8337AEEC
+  1F434EDD 7B2CD2BD 2EA52FE4 A9B8AD3A D499A4B6 25E99B6B 00609260 FF4F2149 18F76790
+  AB61069C 8FF2BAE9 B4E99232 6BB5F357 E85D1BCD 8C1DAB95 049549F3 352D96E3 496DDD77
+  E3FB494B B4AC5507 A98F95B3 B423BB4C 6D45F0F6 A9B29530 B4FD4C55 8C274A57 147C829D
+  CD7392D3 164A060C 8C50D18F 1E09BE17 A1E621CA FD83E510 BC83A50A C46728F6 7314143D
+  4676C387 14892134 4DAF0F45 0CA649A1 BABB9CC5 B1338329 85020301 0001A342 3040300F
+  0603551D 130101FF 04053003 0101FF30 0E060355 1D0F0101 FF040403 02018630 1D060355
+  1D0E0416 04144E22 54201895 E6E36EE6 0FFAFAB9 12ED0617 8F39300D 06092A86 4886F70D
+  01010B05 00038201 01006067 28946F0E 4863EB31 DDEA6718 D5897D3C C58B4A7F E9BEDB2B
+  17DFB05F 73772A32 13398167 428423F2 456735EC 88BFF88F B0610C34 A4AE204C 84C6DBF8
+  35E176D9 DFA642BB C7440886 7F367424 5ADA6C0D 145935BD F249DDB6 1FC9B30D 472A3D99
+  2FBB5CBB B5D420E1 995F5346 15DB689B F0F330D5 3E31E28D 849EE38A DADA963E 3513A55F
+  F0F97050 70474111 57194EC0 8FAE06C4 9513172F 1B259F75 F2B18E99 A16F13B1 4171FE88
+  2AC84F10 2055D7F3 1445E5E0 44F4EA87 9532930E FE5346FA 2C9DFF8B 22B94BD9 0945A4DE
+  A4B89A58 DD1B7D52 9F8E5943 8881A49E 26D56FAD DD0DC637 7DED0392 1BE5775F 76EE3C8D
+  C45D565B A2D9666E B33537E5 32B6
+  quit
+crypto pki trustpoint unifi-usertrust-rsa-certificat
+ enrollment terminal
+ revocation-check none
+crypto pki certificate chain unifi-usertrust-rsa-certificat
+ certificate ca 01FD6D30FCA3CA51A81BBC640E35032D
+  308205DE 308203C6 A0030201 02021001 FD6D30FC A3CA51A8 1BBC640E 35032D30 0D06092A
+  864886F7 0D01010C 05003081 88310B30 09060355 04061302 55533113 30110603 55040813
+  0A4E6577 204A6572 73657931 14301206 03550407 130B4A65 72736579 20436974 79311E30
+  1C060355 040A1315 54686520 55534552 54525553 54204E65 74776F72 6B312E30 2C060355
+  04031325 55534552 54727573 74205253 41204365 72746966 69636174 696F6E20 41757468
+  6F726974 79301E17 0D313030 32303130 30303030 305A170D 33383031 31383233 35393539
+  5A308188 310B3009 06035504 06130255 53311330 11060355 0408130A 4E657720 4A657273
+  65793114 30120603 55040713 0B4A6572 73657920 43697479 311E301C 06035504 0A131554
+  68652055 53455254 52555354 204E6574 776F726B 312E302C 06035504 03132555 53455254
+  72757374 20525341 20436572 74696669 63617469 6F6E2041 7574686F 72697479 30820222
+  300D0609 2A864886 F70D0101 01050003 82020F00 3082020A 02820201 00801265 17360EC3
+  DB08B3D0 AC570D76 EDCD27D3 4CAD5083 61E2AA20 4D092D64 09DCCE89 9FCC3DA9 ECF6CFC1
+  DCF1D3B1 D67B3728 112B47DA 39C6BC3A 19B45FA6 BD7D9DA3 6342B676 F2A93B2B 91F8E26F
+  D0EC1620 90093EE2 E874C918 B491D462 64DB7FA3 06F18818 6A90223C BCFE13F0 87147BF6
+  E41F8ED4 E451C611 67460851 CB861454 3FBC33FE 7E6C9CFF 169D18BD 518E35A6 A766C872
+  67DB2166 B1D49B78 03C0503A E8CCF0DC BC9E4CFE AF059635 1F575AB7 FFCEF93D B72CB6F6
+  54DDC8E7 123A4DAE 4C8AB75C 9AB4B720 3DCA7F22 34AE7E3B 68660144 E7014E46 539B3360
+  F794BE53 37907343 F332C353 EFDBAAFE 744E69C7 6B8C6093 DEC4C70C DFE132AE CC933B51
+  7895678B EE3D56FE 0CD0690F 1B0FF325 266B336D F76E47FA 7343E57E 0EA566B1 297C3284
+  635589C4 0DC19354 301913AC D37D37A7 EB5D3A6C 355CDB41 D712DAA9 490BDFD8 808A0993
+  628EB566 CF2588CD 84B8B13F A4390FD9 029EEB12 4C957CF3 6B05A95E 1683CCB8 67E2E813
+  9DCC5B82 D34CB3ED 5BFFDEE5 73AC233B 2D00BF35 55740949 D849581A 7F9236E6 51920EF3
+  267D1C4D 17BCC9EC 4326D0BF 415F40A9 4444F499 E757879E 501F5754 A83EFD74 632FB150
+  6509E658 422E431A 4CB4F025 4759FA04 1E93D426 464A5081 B2DEBE78 B7FC6715 E1C95784
+  1E0F63D6 E962BAD6 5F552EEA 5CC62808 042539B8 0E2BA9F2 4C971C07 3F0D52F5 EDEF2F82
+  0F020301 0001A342 3040301D 0603551D 0E041604 145379BF 5AAA2B4A CF5480E1 D89BC09D
+  F2B20366 CB300E06 03551D0F 0101FF04 04030201 06300F06 03551D13 0101FF04 05300301
+  01FF300D 06092A86 4886F70D 01010C05 00038202 01005CD4 7C0DCFF7 017D4199 650C73C5
+  529FCBF8 CF99067F 1BDA4315 9F9E0255 579614F1 523C2787 9428ED1F 3A0137A2 76FC5350
+  C0849BC6 6B4EBA8C 214FA28E 556291F3 6915D8BC 88E3C4AA 0BFDEFA8 E94B552A 06206D55
+  782919EE 5F305C4B 241155FF 249A6E5E 2A2BEE0B 4D9F7FF7 01389414 95430709 FB60A9EE
+  1CAB128C A09A5EA7 986A596D 8B3F08FB C8D145AF 18156490 120F7328 2EC5E224 4EFC58EC
+  F0F445FE 22B3EB2F 8ED2D945 6105C197 6FA87672 8F8B8C36 AFBF0D05 CE718DE6 A66F1F6C
+  A67162C5 D8D08372 0CF16711 890C9C13 4C7234DF BCD571DF AA71DDE1 B96C8C3C 125D65DA
+  BD5712B6 436BFFE5 DE4D6611 51CF99AE EC17B6E8 71918CDE 49FEDD35 71A21527 941CCF61
+  E326BB6F A3672521 5DE6DD1D 0B2E681B 3B82AFEC 836785D4 985174B1 B9998089 FF7F7819
+  5C794A60 2E9240AE 4C372A2C C9C762C8 0E5DF736 5BCAE025 2501B4DD 1A079C77 003FD0DC
+  D5EC3DD4 FABB3FCC 85D66F7F A92DDFB9 02F7F597 9AB535DA C367B087 4AA9289E 238EFF5C
+  276BE1B0 4FF307EE 002ED459 87CB5241 95EAF447 D7EE6441 557C8D59 0295DD62 9DC2B9EE
+  5A287484 A59BB790 C70C07DF F5893674 32D628C1 B0B00BE0 9C4CC31C D6FCE369 B5474681
+  2FA282AB D3634470 C48DFF2D 33BAAD8F 7BB57088 AE3E19CF 4028D8FC C890BB5D 9922F552
+  E658C51F 883143EE 881DD7C6 8E3C436A 1DA718DE 7D3D16F1 62F9CA90 A8FD
+  quit
+end
+}
+set REPO https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/
+set FORMER https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
+
 proc ask {q} { puts -nonewline $q; catch {flush stdout}; return [string trim [gets stdin]] }
 proc stop {why} { puts "\n!! $why"; error "installation stopped" }
-proc find {name} { foreach d {usbflash0: usbflash1: flash:} { if {[file exists $d$name]} { return $d$name } }; return "" }
-proc install {} {
-    puts "\nProject UniFied for the Catalyst 2960-X"
-    set me [find unifi2960x.tcl]
-    foreach d {usbflash0: usbflash1:} { if {[file exists ${d}unifi2960x.tcl]} { set me ${d}unifi2960x.tcl; break } }
-    if {[string equal $me ""]} { stop "unifi2960x.tcl is not on the USB stick and not in flash:" }
-    set v [exec "show version"]
-    if {![regexp {WS-C2960X[A-Z0-9-]*} $v model]} {
-        puts "This does not look like a 2960-X. The agent was made for that model."
-        if {![string match -nocase y* [ask "Go on anyway? (y/n) "]]} { stop "nothing was changed" }
-        set model "this switch"
+# IOS answers with an error of Tcl when a command is not there: then that is the answer
+proc run {cmd} { if {[catch {exec $cmd} out]} { return "FAILED: $out" }; return $out }
+
+# {model, version for it}. In a stack the first model counts: that is the switch this runs on.
+proc which {v} {
+    set model ""
+    foreach rx {{Model number\s*:\s*(WS-C[A-Z0-9+-]+)} {cisco (WS-C[A-Z0-9+-]+)} {(WS-C[A-Z0-9+-]+)} {Model number\s*:\s*(\S+)} {cisco ([A-Z0-9][A-Z0-9-]+) \(}} { if {[regexp -nocase $rx $v x model]} break }
+    set model [string toupper $model]
+    if {[regexp {^WS-C2960[A-Z]*[-+]} $model]} { return [list $model 2960x] }
+    if {[regexp {^WS-C3650-} $model]} { return [list $model 3650] }
+    return [list $model ""]
+}
+# what the name of a model says
+proc about {model} {
+    if {![regexp {^WS-C[0-9]+[A-Z]*[-+](?:SM-)?[A-Z]?(?:([0-9]+)X)?([0-9]+)([A-Z]*)} $model x fast n kind]} { return "" }
+    set t "$n ports, [expr {[string match T* $kind] || [string equal $kind ""] ? "no PoE" : [lsearch {PSQ LC LT} $kind] >= 0 ? "8 of them with PoE" : "with PoE"}]"
+    if {[string length $fast]} { append t ", $fast of them up to 10 Gbps" }
+    return ": $t"
+}
+
+# --- the file for this switch -------------------------------------------------------------------------------------------
+proc good {file} {
+    if {![file exists $file]} { return 0 }
+    if {[string match *.tar $file]} {      # README.md is the last thing in it
+        set t [run "archive tar /table $file"]
+        return [expr {![regexp -nocase {error|premature|checksum} $t] && ([string first agent/agent.py $t] < 0 || [string first README.md $t] >= 0)}]
     }
+    set f [open $file r]; set t [read $f]; close $f
+    return [expr {[string first "proc gcm_open" $t] >= 0 && [string first "proc console" $t] >= 0}]
+}
+# {the first whole one, a damaged one}
+proc find {name} {
+    set bad ""
+    foreach d {usbflash0: usbflash1: flash:} { if {[file exists $d$name]} { if {[good $d$name]} { return [list $d$name $bad] }; set bad $d$name } }
+    return [list "" $bad]
+}
+proc remove {name} { if {[file exists flash:$name]} { catch {exec "delete /force flash:$name"} } }
+
+# One file from GitHub to the flash: "" when it is there, else what IOS says. With the new name of the project first, then the old one.
+proc copy_from {path to} {
+    global REPO FORMER
+    foreach from [list $REPO $FORMER] {
+        set out [run "copy $from$path flash:$to"]
+        if {[regexp {[0-9]+ bytes copied} $out]} { return "" }
+        if {![regexp -nocase {no such file|not found|404} $out]} break
+    }
+    set why ""
+    foreach l [split $out "\n"] { if {[regexp {%\s?(\S.*)$} $l x l]} { set why [string trim $l] } }
+    return [expr {[string length $why] ? $why : [string range [string trim $out] 0 150]}]
+}
+# Gets the newest version for this kind of switch, and gives the name of the file. What was set for it is taken back; only the
+# certificates that GitHub is signed with stay (crypto pki trustpoint unifi-...).
+proc get_file {kind name} {
+    puts "   $name is not on a USB stick or in flash:, so the switch gets it from the project on GitHub..."
+    set by "Or put $name next to install.tcl on the USB stick, and run this again. It is on https://github.com/HeyvaertSeppe/project-unified in the folder dist[expr {[string equal $kind 2960x] ? "/2960x" : ""}]"
+    if {[clock seconds] < 1735689600} { stop "The clock of the switch is wrong, and without the right time no certificate can be checked. Set it:  ntp server pool.ntp.org\n   $by" }
+    set host raw.githubusercontent.com; set ips "185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133"
+    set have [run "show running-config"]
+    set asks alert; regexp -line {^file prompt (\S+)} $have x asks
+    set mine {}; set back [list "file prompt $asks"]
+    if {[string first "ip host $host " $have] < 0 && [regexp {Name servers are 255\.255\.255\.255|static mappings} [run "show hosts"]]} { lappend mine "ip host $host $ips"; lappend back "no ip host $host" }
+    ios_config "file prompt quiet"
+    foreach l $mine { ios_config $l }
+    if {[string first "crypto pki trustpoint unifi-" $have] < 0} {
+        set f [open flash:unifi-get.ca w]; puts -nonewline $f $::ROOTS; close $f
+        run "copy flash:unifi-get.ca running-config"
+        remove unifi-get.ca
+    }
+    set why [copy_from dist/versions.txt unifi-get.lst]
+    if {[string length $why] && [regexp {interface GigabitEthernet0/0\s*\n} $have]} {
+        # a 3650 whose way to the internet is the management port, which has a routing table of its own
+        set was ""; regexp -line {^ip http client source-interface \S+} $have was
+        ios_config "ip http client source-interface GigabitEthernet0/0"
+        lappend back [expr {[string length $was] ? $was : "no ip http client source-interface"}]
+        if {[string first "ip host vrf Mgmt-vrf $host " $have] < 0} { ios_config "ip host vrf Mgmt-vrf $host $ips"; lappend back "no ip host vrf Mgmt-vrf $host" }
+        set why [copy_from dist/versions.txt unifi-get.lst]
+    }
+    set to unifi-get[file extension $name]; set v ""
+    if {![string length $why]} {
+        set f [open flash:unifi-get.lst r]; set list [read $f]; close $f
+        if {![regexp -line "^catalyst-$kind (\\S+) \\S+ (\[0-9\]+) \\S+ (\[0-9a-f\]+) (dist/\\S+) " $list x v size md5 path]} { set why "the list of versions is not complete" } else {
+            set why [copy_from $path $to]
+            if {![string length $why] && [string first $md5 [string tolower [run "verify /md5 flash:$to"]]] < 0} { set why "the file did not arrive whole" }
+        }
+    }
+    remove unifi-get.lst
+    foreach l $back { catch {ios_config $l} }
+    if {[string length $why]} { remove $to; stop "The switch could not get it. IOS says: $why\n   $by" }
+    puts "   Version $v, and its checksum is right"
+    return flash:$to
+}
+# the file for this switch, wherever it is
+proc agent_file {kind name} {
+    foreach {me bad} [find $name] break
+    if {[string length $bad]} { puts "   $bad is damaged, so that one is not used" }
+    if {[string equal $me ""]} { set me [get_file $kind $name] } else { puts "   $me" }
+    return $me
+}
+
+# --- every Catalyst 2960: the agent is a Tcl script. EEM starts it on a 2960-X, and kron on the others, which have no EEM ---
+# waits for the agent's answer to a question of the page
+proc answered {id times} {
+    for {set i 0} {$i < $times} {incr i} { after 2000; set got ""; catch {set f [open flash:unifi2960x.out r]; set got [read $f]; close $f}; if {[regexp "id=$id\n" $got]} { return 1 } }
+    return 0
+}
+proc start_eem {} {
+    ios_config "event manager applet unifi2960x" "event timer watchdog time 300 maxrun 900" \
+        "action 1.0 cli command \"enable\"" "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""
+    # what the page asks for. Not every IOS hands words to a script, so it is tried, and there is a second way
+    set began {"event none maxrun 280" "action 1.0 cli command \"enable\""}
+    foreach way {
+        {"action 2.0 cli command \"tclsh flash:unifi2960x.tcl web $_none_arg1 $_none_arg2 $_none_arg3 $_none_arg4\""}
+        {"action 2.0 cli command \"tclsh\"" "action 3.0 cli command \"set argv {web $_none_arg1 $_none_arg2 $_none_arg3 $_none_arg4}\"" "action 4.0 cli command \"source flash:unifi2960x.tcl\"" "action 5.0 cli command \"tclquit\""}
+    } {
+        catch {ios_config "no event manager applet unifi-web"}
+        set cmd [list ios_config "event manager applet unifi-web"]
+        foreach x [concat $began $way] { lappend cmd $x }
+        eval $cmd
+        set id [expr {[clock seconds] % 1000000}]; catch {exec "event manager run unifi-web $id test x x"}
+        if {[answered $id 20]} { return 1 }
+    }
+    return 0
+}
+proc start_kron {} {
+    puts "   This IOS has no EEM. So its scheduler, kron, starts the agent: every two minutes, when it does not run already."
+    ios_config "kron policy-list unifi2960x" "cli tclsh flash:unifi2960x-run.tcl"
+    ios_config "kron occurrence unifi2960x in 2 recurring" "policy-list unifi2960x"
+    catch {ios_config "scripting tcl low-memory 4194304"}        ;# when memory runs out, the switch comes before the agent
+    if {[string first "kron occurrence unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take that either. Look at: show kron schedule" }
+    if {[clock seconds] < 1735689600} { puts "   !! The clock of the switch is wrong, and kron needs it:  ntp server <address of a time server>" }
+    puts "   Waiting for it to start (up to 5 minutes)..."
+    # a question like those of the page shows that kron has started it, and that the buttons will work
+    set id [expr {[clock seconds] % 1000000}]; catch {exec "show clock | redirect flash:unifi-ask_${id}_test_x_x"}
+    if {[answered $id 150]} { return 1 }
+    puts "   !! It has not started yet. Look at:  show kron schedule   and   show logging | include UNIFI"
+    return 0
+}
+proc install_2960x {model v} {
     foreach c {socket binary fconfigure clock ios_config} { if {![llength [info commands $c]]} { stop "the Tcl of this IOS has no '$c'. Use IOS 15.2(7)E or later; the agent cannot run without it." } }
 
-    puts "\n1. The agent goes to the flash of $model"
-    if {![string equal $me flash:unifi2960x.tcl]} {
-        set f [open $me r]; set text [read $f]; close $f
-        if {[string first "proc gcm_open" $text] < 0 || [string first "proc console" $text] < 0} { stop "$me is damaged; copy it again" }
-        set f [open flash:unifi2960x.tcl w]; puts -nonewline $f $text; close $f
-    }
-    # a file of its own, because not every IOS hands words after the file name to a script. It also puts the version before an
-    # update back, when the new one was started three times and never got through a round
-    set f [open flash:unifi2960x-run.tcl w]
-    puts $f {proc slurp {n} { set t ""; catch {set f [open flash:$n r]; set t [read $f]; close $f}; return $t }
-proc spit {n t} { set f [open flash:$n w]; puts -nonewline $f $t; close $f }
-set AGAIN 1
-for {set i 0} {$AGAIN && $i < 2} {incr i} {
-    set AGAIN 0
-    if {[regexp {^([0-9]+) ([0-9.]+)} [slurp unifi2960x.try] x n v]} {
-        if {$n < 3} { spit unifi2960x.try "[expr {$n + 1}] $v" } elseif {[string length [set t [slurp unifi2960x.old]]] > 9999} { spit unifi2960x.tcl $t; spit unifi2960x.try "bad $v" }
-    }
-    set argv run
-    if {[catch {source flash:unifi2960x.tcl} e]} { catch {exec "send log 5 UNIFI: the agent does not start: $e"} }
-}}
-    close $f
-    set f [open flash:unifi2960x.try w]; puts $f ok; close $f
-
-    puts "\n2. The address of the switch"
-    set ip ""
-    regexp {\n\S+\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s[^\n]*up\s+up} "\n[exec {show ip interface brief}]" x ip
-    if {[string equal $ip ""]} {
-        puts "It has none. Asking your router for one, on VLAN 1..."
-        ios_config "interface Vlan1" "ip address dhcp" "no shutdown"
-        for {set i 0} {$i < 12 && [string equal $ip ""]} {incr i} { after 5000; regexp {Vlan1\s+([0-9]+\.[0-9.]+)\s} [exec "show ip interface brief"] x ip }
-        if {[string equal $ip ""]} { stop "no address received. Connect the switch to your network, or set an address, and run this again." }
-    }
-    puts "   $ip"
-
-    puts "\n3. The page of the switch: who may sign in"
+    puts "\n1. The page of the switch: who may sign in"
     set run [exec "show running-config"]
     set login ""; set auth ""
     regexp -line {^ip http authentication (.*)$} $run x auth
@@ -746,6 +1000,60 @@ for {set i 0} {$AGAIN && $i < 2} {incr i} {
         set new [list "username $login privilege 15 secret $word" "ip http authentication local"]
     }
 
+    puts "\n2. The address of the switch"
+    set ip ""
+    regexp {\n\S+\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s[^\n]*up\s+up} "\n[exec {show ip interface brief}]" x ip
+    if {[string equal $ip ""]} {
+        puts "It has none. Asking your router for one, on VLAN 1..."
+        ios_config "interface Vlan1" "ip address dhcp" "no shutdown"
+        for {set i 0} {$i < 12 && [string equal $ip ""]} {incr i} { after 5000; regexp {Vlan1\s+([0-9]+\.[0-9.]+)\s} [exec "show ip interface brief"] x ip }
+        if {[string equal $ip ""]} { stop "no address received. Connect the switch to your network, or set an address, and run this again." }
+    }
+    puts "   $ip"
+
+    puts "\n3. The version for this switch goes to its flash"
+    set me [agent_file 2960x unifi2960x.tcl]
+    if {![string equal $me flash:unifi2960x.tcl]} {
+        set f [open $me r]; set text [read $f]; close $f
+        set f [open flash:unifi2960x.tcl w]; puts -nonewline $f $text; close $f
+        remove unifi-get.tcl
+    }
+    # an applet that does nothing tells whether this IOS really has EEM: older ones know the word only
+    catch {ios_config "event manager applet unifi-try" "event none" "action 1.0 syslog msg \"unifi\""}
+    set eem [expr {[string first "event manager applet unifi-try" [exec "show running-config"]] >= 0}]
+    catch {ios_config "no event manager applet unifi-try"}
+    # a file of its own, because not every IOS hands words after the file name to a script. It also puts the version before an
+    # update back, when the new one was started three times and never got through a round.
+    # Without EEM, kron starts it every two minutes, also while it runs. Who runs says so in unifi2960x.on, and then there is nothing
+    # to do, unless that was before the switch restarted
+    set f [open flash:unifi2960x-run.tcl w]
+    puts $f {proc slurp {n} { set t ""; catch {set f [open flash:$n r]; set t [read $f]; close $f}; return $t }
+proc spit {n t} { set f [open flash:$n w]; puts -nonewline $f $t; close $f }
+set AGAIN 1
+if {[string length [set on [slurp unifi2960x.on]]]} {
+    set now [clock seconds]; set KRON $now-[expr {abs([clock clicks]) % 100000}]
+    if {[regexp {^\S+ ([0-9]+)} $on x t] && $now >= $t && $now - $t < 600} {
+        set v [exec "show version"]; set up 0
+        foreach {u s} {year 31536000 week 604800 day 86400 hour 3600 minute 60} { if {[regexp "uptime is\[^\n\]*?(\[0-9\]+) $u" $v x n]} { incr up [expr {$n * $s}] } }
+        set AGAIN [expr {$now - $up > $t}]
+    }
+    if {$AGAIN} { spit unifi2960x.on "$KRON $now\n" }
+}
+for {set i 0} {$AGAIN && ($i < 2 || [info exists KRON])} {incr i} {
+    set AGAIN 0; set BEGAN [clock seconds]; set bad 0
+    if {[regexp {^([0-9]+) ([0-9.]+)} [slurp unifi2960x.try] x n v]} {
+        if {$n < 3} { spit unifi2960x.try "[expr {$n + 1}] $v" } elseif {[string length [set t [slurp unifi2960x.old]]] > 9999} { spit unifi2960x.tcl $t; spit unifi2960x.try "bad $v" }
+    }
+    set argv run
+    if {[catch {source flash:unifi2960x.tcl} e]} { set bad 1; catch {exec "send log 5 UNIFI: the agent does not start: $e"} }
+    if {[info exists KRON] && [string match "$KRON *" [slurp unifi2960x.on]]} {
+        if {$bad} { set AGAIN 0; spit unifi2960x.on "-\n" } else { set AGAIN 1; if {[clock seconds] - $BEGAN < 20} { after 15000 } }
+    } elseif {[info exists KRON]} { set AGAIN 0 }
+}}
+    close $f
+    set f [open flash:unifi2960x.try w]; puts $f ok; close $f
+    if {$eem} { remove unifi2960x.on } elseif {![file exists flash:unifi2960x.on]} { set f [open flash:unifi2960x.on w]; puts $f -; close $f }
+
     puts "\n4. How fast this switch does UniFi's encryption (this takes some seconds)"
     set ::argv test; set ::words {}
     if {[catch {uplevel #0 {source flash:unifi2960x.tcl}} e]} { stop "the agent does not run on this IOS: $e" }
@@ -756,6 +1064,8 @@ for {set i 0} {$AGAIN && $i < 2} {incr i} {
     puts "   flash:$b"
 
     puts "\n6. The UniFi controller"
+    uplevel #0 { load_set; load_state }
+    if {![catch {uplevel #0 { read_version; lindex [model] 1 }} m]} { puts "   In UniFi this switch is a $m" }
     # what was typed earlier stays; else the agent looks for it, now and later
     set text ""; set old ""
     if {[file exists flash:unifi2960x.set]} { set f [open flash:unifi2960x.set r]; set text [read $f]; close $f; regexp {inform=http://([0-9.]+):} $text x old }
@@ -772,24 +1082,10 @@ for {set i 0} {$AGAIN && $i < 2} {incr i} {
     }
 
     puts "\n7. Starting it, now and after every restart of the switch"
-    ios_config "event manager applet unifi2960x" "event timer watchdog time 300 maxrun 900" \
-        "action 1.0 cli command \"enable\"" "action 2.0 cli command \"terminal length 0\"" "action 3.0 cli command \"tclsh flash:unifi2960x-run.tcl\""
-    # what the page asks for. Not every IOS hands words to a script, so it is tried, and there is a second way
-    set began {"event none maxrun 280" "action 1.0 cli command \"enable\""}
-    foreach way {
-        {"action 2.0 cli command \"tclsh flash:unifi2960x.tcl web $_none_arg1 $_none_arg2 $_none_arg3 $_none_arg4\""}
-        {"action 2.0 cli command \"tclsh\"" "action 3.0 cli command \"set argv {web $_none_arg1 $_none_arg2 $_none_arg3 $_none_arg4}\"" "action 4.0 cli command \"source flash:unifi2960x.tcl\"" "action 5.0 cli command \"tclquit\""}
-    } {
-        catch {ios_config "no event manager applet unifi-web"}
-        set cmd [list ios_config "event manager applet unifi-web"]
-        foreach x [concat $began $way] { lappend cmd $x }
-        eval $cmd
-        set id [expr {[clock seconds] % 1000000}]; catch {exec "event manager run unifi-web $id test x x"}
-        for {set i 0; set buttons 0} {$i < 20 && !$buttons} {incr i} { after 2000; catch {set f [open flash:unifi2960x.out r]; set got [read $f]; close $f; set buttons [regexp "id=$id\n" $got] } }
-        if {$buttons} break
-    }
+    uplevel #0 { load_set }; set ::SET(start) [expr {$eem ? "eem" : "kron"}]; save_set
+    set buttons [expr {$eem ? [start_eem] : [start_kron]}]
     ios_config "alias exec unifi tclsh flash:unifi2960x.tcl"
-    if {[string first "event manager applet unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take the applet. Look at: show event manager version" }
+    if {$eem && [string first "event manager applet unifi2960x" [exec "show running-config"]] < 0} { stop "IOS did not take the applet. Look at: show event manager version" }
 
     puts "\n8. Its page, on port 443, in the place of Cisco's"
     foreach n {home.html home.shtml index.html} {
@@ -803,7 +1099,11 @@ for {set i 0} {$AGAIN && $i < 2} {incr i} {
     foreach l [concat $new [list "ip http path flash:" "ip http secure-server"]] { ios_config $l }
     catch {ios_config "ip http timeout-policy idle 60 life 1800 requests 500"}
     for {set i 0; set https 0} {$i < 20 && !$https} {incr i} { if {$i} { after 3000 }; set https [regexp -nocase {secure server status:\s*Enabled} [exec "show ip http server secure status"]] }
-    if {$https} { ios_config "no ip http server"; set url https://$ip } else { ios_config "ip http server"; set url http://$ip
+    # before 15.2, IOS has only the encryption that browsers stopped accepting
+    set weak [regexp {Version (12|15\.[01])[.(]} $v]
+    if {$https && !$weak} { ios_config "no ip http server"; set url https://$ip } elseif {$https} { ios_config "ip http server"; set url http://$ip
+        puts "   The encryption of this IOS is too old for today's browsers, so the page is on port 80 too. Your password goes over the network readable: let only your own computer in."
+    } else { ios_config "ip http server"; set url http://$ip
         puts "   This IOS does not start HTTPS (see: show ip http server secure status), so the page is on port 80, without encryption." }
     if {!$buttons} { puts "   The page can show everything, but its buttons do not work on this IOS: use the commands of `unifi` instead." }
     puts "   Cisco's page is gone. The new one:  $url   (your browser warns once about the certificate of the switch)"
@@ -812,5 +1112,111 @@ for {set i 0} {$AGAIN && $i < 2} {incr i} {
     puts "Then let UniFi take over the settings of this switch: paste unifi-import.js in the browser (see the guide)."
     puts "Until UniFi has exactly the same settings, nothing changes on the switch. To see how far it is: unifi plan"
     puts "When all is well, keep it for after a restart: write memory"
+}
+
+# --- Catalyst 3650: the agent is a Python program in Guest Shell, kept going by an EEM applet -------------------------------
+proc install_3650 {model v} {
+    if {[regexp {Version (0?3\.[0-9.]+[A-Z]*)} $v x old]} { stop "This switch runs IOS-XE $old, which has no Guest Shell. Put IOS-XE 16.12 on it first." }
+
+    puts "\n== Backup of the running configuration: flash:before-unifi.cfg"
+    if {![file exists "flash:before-unifi.cfg"]} { run "show running-config | redirect flash:before-unifi.cfg" }
+
+    set port [run "show running-config interface GigabitEthernet0/0"]
+    if {![regexp {ip address (\d|dhcp)} $port]} {
+        puts "\n== The management port Gi0/0 has no address: asking for one by DHCP"
+        ios_config "interface GigabitEthernet0/0" "ip address dhcp" "no shutdown"
+    }
+    ios_config "lldp run"
+
+    puts "\n== The version for this switch"
+    foreach {tar bad} [find unifi3650.tar] break
+    if {[string equal $tar ""]} { for {set i 0} {$i < 6 && ![regexp {GigabitEthernet0/0 +[0-9]+\.} [run "show ip interface brief"]]} {incr i} { after 5000 } }
+    set tar [agent_file 3650 unifi3650.tar]
+
+    if {![regexp {IOx service[^\n]*: *Running} [run "show iox-service"]]} {
+        puts "\n== Starting IOx, this takes a few minutes"
+        ios_config "iox"
+        for {set i 0} {$i < 40} {incr i} {
+            after 10000
+            if {[regexp {IOx service[^\n]*: *Running} [run "show iox-service"]]} break
+        }
+        if {$i == 40} { stop "IOx did not start. See: show iox-service" }
+    }
+    if {![regexp {ready} [run "guestshell run echo ready"]]} {
+        puts "\n== Turning on Guest Shell, this takes a few minutes"
+        puts [run "guestshell enable"]
+        for {set i 0} {$i < 30} {incr i} {
+            if {[regexp {ready} [run "guestshell run echo ready"]]} break
+            after 10000
+        }
+        if {$i == 30} { stop "Guest Shell did not start. See: show app-hosting list" }
+    }
+
+    puts "\n== Copying the agent"
+    set ctl "guestshell run python /flash/unifi3650/agent/ctl.py"
+    set fresh [expr {![file exists "flash:unifi3650/state/config.json"]}]
+    if {!$fresh} {
+        ios_config "no event manager applet unifi-agent"
+        run "$ctl stop"
+        run "delete /recursive /force flash:unifi3650/agent"
+    }
+    run "archive tar /xtract $tar flash:unifi3650"
+    remove unifi-get.tar
+
+    puts "\n== Checking what this switch can do"
+    set check [run "$ctl check"]
+    puts $check
+    if {![regexp {IOS access: ok} $check]} { stop "The agent cannot read this switch. Nothing was started; please report the lines above" }
+    if {$fresh} { puts [run "$ctl password"] }
+
+    puts "\n== Starting the agent, now and after every reload"
+    ios_config "event manager applet unifi-agent authorization bypass" "event timer watchdog time 120 maxrun 100" \
+        "action 1.0 cli command \"enable\"" "action 2.0 cli command \"guestshell run python /flash/unifi3650/agent/boot.py\""
+    puts [run "guestshell run python /flash/unifi3650/agent/boot.py"]
+
+    puts "\n== Its page takes the place of Cisco's, on port 443"
+    set was {}
+    foreach l [split [run "show running-config | include ^ip http"] "\n"] { set l [string trim $l]; if {[regexp {^ip http (secure-)?server$} $l]} { lappend was $l } }
+    ios_config "no ip http secure-server" "no ip http server"
+    set page ""
+    for {set i 0} {$i < 6} {incr i} {
+        after 5000
+        set page [run "$ctl web"]
+        if {[regexp {443: ok} $page]} break
+    }
+    if {[regexp {443: ok} $page] && ![regexp {IOS access: ok} [run "$ctl check"]]} { set page "the agent needs Cisco's web server to be on" }
+    set https [regexp {443: ok} $page]
+    if {!$https} {
+        puts "The page cannot use port 443: $page"
+        run "$ctl unweb"
+        foreach l $was { ios_config $l }
+    }
+
+    set address "the address of Gi0/0"
+    regexp {GigabitEthernet0/0 +(\d+\.\d+\.\d+\.\d+)} [run "show ip interface brief"] all address
+    if {$https} {
+        puts "\nDone. Cisco's page is gone. The new one:  https://$address"
+        puts "(the browser warns once about its certificate; if it cannot be opened, use http://$address:8880)"
+    } else { puts "\nDone. The page of the switch:  http://$address:8880" }
+    puts "The agent looks for your UniFi controller by itself. In UniFi, press Adopt."
+    puts "To keep this after a reload, type:  write memory"
+}
+
+proc install {} {
+    puts "\nProject UniFied: this switch in UniFi"
+    set v [exec "show version"]
+    foreach {model kind} [which $v] break
+    if {[string equal $kind ""]} {
+        set kind [expr {[regexp -nocase {IOS[- ]XE} $v] ? "3650" : "2960x"}]
+        puts "\nThis is [expr {[string length $model] ? "a $model" : "a switch that does not say which model it is"}]. Project UniFied is made for the Catalyst 2960 and 3650."
+        puts "The version for the Catalyst [expr {[string equal $kind 3650] ? "3650" : "2960"}] comes closest, but nobody has tried that."
+        if {![string match -nocase y* [ask "Go on anyway? (y/n) "]]} { stop "nothing was changed" }
+        if {[string equal $model ""]} { set model "this switch" }
+    } else {
+        puts "\nThis is a $model[about $model].\nSo it gets the version for the Catalyst [expr {[string equal $kind 3650] ? "3650" : "2960"}]."
+        if {![string match WS-C2960X-* $model]} { puts "It was not tried on a real switch of this kind yet: have a console cable at hand, and a moment when the network may be down." }
+    }
+    if {[regexp {\(([0-9]+) bytes free\)} [run "dir flash:"] x free] && [string length $free] < 7} { stop "flash: is full: [expr {$free / 1024}] KB free, and this needs 1 MB. Remove an old image first (dir flash:)" }
+    install_$kind $model $v
 }
 if {[catch {install} problem]} { if {![string equal $problem "installation stopped"]} { puts "\n!! $problem" } }

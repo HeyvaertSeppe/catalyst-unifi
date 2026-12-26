@@ -2,13 +2,13 @@
 
 *Another device? See the [overview](../README.md).*
 
-An agent that runs **on the switch itself**, in IOS-XE's Guest Shell. It makes a Catalyst 3650 appear in UniFi Network as
-a PoE switch, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. It finds your UniFi
+An agent that runs **on the switch itself**, in IOS-XE's Guest Shell. It makes every [Catalyst 3650](../MODELS.md#catalyst-3650), with 24 or 48 ports, with or without PoE, appear in UniFi Network as
+the UniFi switch closest to it, reports its ports, PoE and traffic, and turns the settings made in UniFi into IOS configuration. It finds your UniFi
 controller by itself. In the place of Cisco's web page, on `https://<switch>`, comes a page in the style of UniFi, which also shows what UniFi would
 change before anything is changed.
 
-> **Status.** Tested with a real UniFi Network 10.6.111 controller: it adopts the agent, and 15 different port settings made
-> in UniFi arrived. The switch in those tests was a **simulated** 3650: nobody has run this on the real hardware yet. Use a
+> **Status: not tested on a real 3650.** Tested with a real UniFi Network 10.6.111 controller: it adopts the agent, and 15 different port settings made
+> in UniFi arrived. The switch in those tests was a **simulated** 3650, of all 21 models, six of them with the real controller. Nobody has run this on the real hardware yet. Use a
 > switch you can miss at first, and keep a console cable at hand.
 
 ## Install
@@ -21,6 +21,7 @@ You need a Catalyst 3650 with IOS-XE 16.x, a USB stick, and a UniFi controller.
 
        tclsh usbflash0:install.tcl
 
+   It finds out which model it is on, and says which version that gets. Is `unifi3650.tar` not on the stick, then the switch fetches it from this project, if it reaches the internet.
    It makes a backup, turns on Guest Shell, installs and checks the agent, starts it, and puts its page on port 443 instead of Cisco's. This takes
    about ten minutes. **Write down the password** that it shows on the way; it ends with the address of the page. If the check fails, it stops
    there and starts nothing.
@@ -93,7 +94,9 @@ Notes:
 storm control, link debounce, updates of IOS-XE itself, SNMP and the debug terminal. The switch does not tell UniFi it has them, so
 UniFi should not offer most of them. In a stack only the first member is shown, unless you list ports yourself (52 at most).
 
-UniFi draws a 48-port 3650 as a USW-Pro-48-PoE and a 24-port one as a USW-Pro-HD-24-PoE.
+**Which UniFi switch it becomes** depends on the model: with 48 ports a USW-Pro-48-PoE, or USW-Pro-48 without PoE; with 24 ports a USW-Pro-HD-24-PoE or USW-Pro-HD-24, and a USW-Pro-24-PoE when it
+has only two uplinks. [All 21 models](../MODELS.md#catalyst-3650). The ports up to 10 Gbps of the *8X24* and *12X48* models report 2.5, 5 and 10 Gbps. UniFi shows at most 52 ports, so of the eight uplinks of a
+12X48UR it shows the first four; `ports` in the settings file chooses others. A switch that was adopted with an older version keeps its UniFi model until you forget it in UniFi and adopt it again.
 
 ## How it stays safe
 
@@ -121,7 +124,7 @@ Cisco does not document all of these. The installer's check covers some of them:
 - what Guest Shell's `cli` module returns on your release;
 - fetching an update with the `ssl` of your release's Guest Shell;
 - whether the page can be reached from outside Guest Shell, on port 443 and on 8880;
-- UniFi Network 11 (only 10.6.111 was tried), and the 24-port model in a real controller;
+- UniFi Network 11 (only 10.6.111 was tried);
 - how long reading the configuration takes on the 3650's processor.
 
 If the page cannot be reached, the agent still works: `ctl.py` can set the address, uplink and protected ports, show the
@@ -133,7 +136,7 @@ In the folder above this one:
 
     tests/run.sh python2.7 python3      # Guest Shell has Python 2.7
     tclsh tests/install_test.tcl         # IOS has Tcl 8.3.4: run it with that version too
-    ./build.sh                          # makes dist/ again
+    ./build.sh                          # makes dist/ again; the source of install.tcl is in installer/
     python3 tests/demo.py               # its page on http://127.0.0.1:8880, password demo-demo, no hardware needed
 
 The code is in [`agent/`](../agent). GPL-3.0, see [`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE).

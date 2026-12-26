@@ -5,7 +5,7 @@
 This repository is all there is: no server, no GitHub Actions, no Releases page. The newest files are in [`dist/`](dist), and
 [`dist/versions.txt`](dist/versions.txt) has one line per device: its version, the size and hashes of the file, and what is new.
 
-1. A device reads that list, some minutes after it starts and then a few times a day (a 2960-X once a day).
+1. A device reads that list, some minutes after it starts and then a few times a day (a 2960 once a day).
 2. Is the number higher than its own? Then its **web page** says so, and it tells UniFi that it is out of date, so UniFi shows its **Update** button.
 3. You press *Update*, on the page or in UniFi. The device fetches the file, compares size and hash with the list, and installs it.
 4. It reports the new number, and the button in UniFi is gone.
@@ -14,7 +14,7 @@ This repository is all there is: no server, no GitHub Actions, no Releases page.
 | --- | --- | --- |
 | Access points | page, *Settings* | it restarts; Wi-Fi is gone for about four minutes. Password, adoption and settings stay |
 | Catalyst 3650 | page, *Settings*, or `ctl.py update` | the agent starts again. The network goes on |
-| Catalyst 2960-X | page, *Settings*, or `unifi update` | the same, within about five minutes |
+| Catalyst 2960 | page, *Settings*, or `unifi update` | the same, within about five minutes |
 
 There are three choices, for each device:
 
@@ -37,9 +37,10 @@ There are three choices, for each device:
   the switch, the version before comes back, and the page says so. An access point has no second place for its image: for that, its guide has the rescue mode.
 - **A device from before these versions** (a 2960-X with 2.3 or older, an access point image without *Software updates* on its page) needs the new
   files by hand once.
+- **A Catalyst 2960 with an IOS before 15.2** has encryption that GitHub probably refuses. Update it by hand: `install.tcl` and `unifi2960x.tcl` to the flash, and `tclsh flash:install.tcl`.
 - **What is sent**: a plain HTTPS request to `raw.githubusercontent.com`. GitHub sees the internet address of your network, as with any website. No name, number or
   setting of the device goes along.
-- **What it trusts**: the certificate of GitHub, and with that everybody who can write in the repository. The hashes only protect against damaged files. The 2960-X leaves the
+- **What it trusts**: the certificate of GitHub, and with that everybody who can write in the repository. The hashes only protect against damaged files. The 2960 leaves the
   check of the certificate to IOS; whether old versions of IOS also compare the *name* in it is not known, so on a network that you do not trust, choose *No updates*.
 
 ## From a copy of your own
@@ -50,7 +51,7 @@ Fork the repository, and let a device look there. The address ends with a `/`:
 | --- | --- |
 | Access points, by SSH | `uci set unifi-openwrt.main.update_url=https://raw.githubusercontent.com/<you>/<repository>/main/; uci commit; /etc/init.d/eap245-web restart; /etc/init.d/unifi-openwrt restart` |
 | 3650 | `"update_url"` in `flash:unifi3650/state/config.json`, after `ctl.py stop` |
-| 2960-X | a line `source=https://raw.githubusercontent.com/<you>/<repository>/main/` in `flash:unifi2960x.set` |
+| 2960 | a line `source=https://raw.githubusercontent.com/<you>/<repository>/main/` in `flash:unifi2960x.set` |
 
 ## Making a new version
 
@@ -63,7 +64,9 @@ The script writes the number into the source, builds the files in `dist/` and wr
 some minutes, so right after a push a device may say that a file does not match the list yet.
 
 - `./release.sh ap 1.1.0 "..."` builds the four access point images: Linux, Go 1.26 or later, `make gawk rsync zstd python3`, and about ten minutes the first time.
-- `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page, so after a change there release both.
+- `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page and `install.tcl`, so after a change there release both.
+- `install.tcl` fetches the file that `dist/versions.txt` names, for the switch it is on; a new one works with every later release.
+- A new model: add it to `tests/models.py`, run the tests, and `python3 tests/models.py > MODELS.md`.
 - `./release.sh check` says whether the files in `dist/` are the ones that the list promises.
 - This repository was called `catalyst-unifi` until 26 December 2026. From access points and 3650 1.1.1 and 2960-X 2.5.1 on, devices ask the new name first and the
   old one when that is not there. Older versions only know the old name, for which GitHub keeps answering. **Never make a new repository with the old name**: that would

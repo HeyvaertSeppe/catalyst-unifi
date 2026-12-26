@@ -1,5 +1,5 @@
-"""A pretend Catalyst 2960X-48FPS for the Tcl agent: answers `exec` and `ios_config` (tests/shim2960.tcl) over a socket.
-Written from IOS documentation, not from a real 2960-X.   python3 tests/fake2960.py [controller address]   serves it."""
+"""A pretend Catalyst 2960, of any kind, for the Tcl agent: answers `exec` and `ios_config` (tests/shim2960.tcl) over a socket.
+Written from IOS documentation, not from a real one.   python3 tests/fake2960.py [controller address]   serves it."""
 import json
 import hashlib
 import os
@@ -16,17 +16,14 @@ fakeios.GLOBAL_KEY.insert(0, r"system mtu jumbo ")
 fakeios.GLOBAL_KEY += [r"event manager ", r"vtp mode ", r"ip tcp synwait-time ", r"file prompt "]
 fakeios.PORT_KEY += [r"flowcontrol receive ", r"srr-queue bandwidth limit", r"ip address ", r"ip access-group "]
 fakeios.HIDDEN |= set(["flowcontrol receive off", "vtp mode server", "service dhcp", "file prompt alert"])
+fakeios.NESTED += ("kron policy-list ", "kron occurrence ")
 SECTIONS = ("interface ", "vlan ", "event ") + fakeios.NESTED
 PORTS = {"80": "www", "443": "443", "53": "domain", "22": "22", "23": "telnet"}
 
 
 class Fake2960(fakeios.FakeIos):
-    def __init__(self, controller="127.0.0.1", ten=False):
-        fakeios.FakeIos.__init__(self)
-        self.names = ["GigabitEthernet1/0/%d" % n for n in range(1, 53)]
-        if ten:
-            self.names = self.names[:48] + ["TenGigabitEthernet1/0/1", "TenGigabitEthernet1/0/2"]
-        self.ifs = dict((n, []) for n in self.names)
+    def __init__(self, controller="127.0.0.1", model="WS-C2960X-48FPS-L"):
+        fakeios.FakeIos.__init__(self, model)
         self.controller, self.logged, self.cut = controller, [], None
         self.template, self.next, self.ahead, self.cleared, self.beacon, self.domain = "lanbase-default", None, "", [], None, ""
         self.arps, self.defgw, self.trunks, self.dns = [], None, set(), ""
@@ -36,9 +33,13 @@ class Fake2960(fakeios.FakeIos):
         self.repo = ""     # the name of the repository, if only that one is there
         self.refuse = ""     # what IOS says when it cannot fetch
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
-        self.linked = set(self.names[:3] + self.names[47:49])
-        self.macs = [("0011.2233.4401", 1, "Gi1/0/1"), ("0011.2233.4402", 1, "Gi1/0/2"), ("0a0b.0c0d.0e0f", 1, "Gi1/0/48"),
-                     ("0011.2233.4499", 1, "Gi1/0/48")]
+        self.eem = model.startswith("WS-C2960X")     # without it there is no `event manager`, and kron starts the agent
+        self.image = "C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3" if self.eem else "C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11"
+        self.uptime, self.reloads = "1 week, 2 days, 3 hours, 5 minutes", []
+        last, short = self.what["front"], fakeios.short
+        self.linked = set(self.names[:3] + self.names[last - 1:last + 1])
+        self.macs = [("0011.2233.4401", 1, short(self.names[0])), ("0011.2233.4402", 1, short(self.names[1])),
+                     ("0a0b.0c0d.0e0f", 1, short(self.names[last - 1])), ("0011.2233.4499", 1, short(self.names[last - 1]))]
 
     def load(self, text, vlans):
         """A configuration as `show running-config` prints it."""
@@ -64,9 +65,9 @@ class Fake2960(fakeios.FakeIos):
         rows = fakeios.FakeIos.status(self).split("\n")
         for i, r in enumerate(rows):
             f = r.split()
-            if f and f[0][:2] in ("Gi", "Te") and "notconnect" not in r and (
+            if f and f[0][:2] in ("Fa", "Gi", "Te") and " connected" in r and (
                     "switchport mode trunk" in self.ifs[fakeios.longname(f[0])] or f[0] in self.trunks):
-                rows[i] = r.replace(" 1          a-full", " trunk      a-full")
+                rows[i] = re.sub(r"(connected +)1    ", r"\1trunk", r, count=1)
         return "\n".join(rows)
 
     def port(self, name, line):
@@ -75,6 +76,8 @@ class Fake2960(fakeios.FakeIos):
         fakeios.FakeIos.port(self, name, line)
 
     def ios_config(self, lines):
+        if lines[0].startswith("event manager") and not self.eem:
+            return "% Invalid input detected at '^' marker."
         # tclsh hands each argument over without what makes the mode clear: indent what belongs to a section
         if lines[0].startswith(SECTIONS) and not lines[0].startswith("no "):
             lines = [lines[0]] + [l if l == "exit" else " " + l for l in lines[1:]]
@@ -135,7 +138,22 @@ class Fake2960(fakeios.FakeIos):
             return "Default domain is not set\nName/address lookup uses domain service\nName servers are %s\n" % self.nameserver
         if cmd == "show clock":
             return self.clock
-        if cmd.startswith("event manager run "):
+        m = re.match(r"^(.*) \| redirect flash:(\S+)$", cmd)
+        if m:
+            with open(os.path.join(self.flash, m.group(2)), "w") as f:
+                f.write(self.execute(m.group(1)))
+            return ""
+        if cmd == "dir flash:":
+            return "Directory of flash:/\n\n" + "".join("%5d  -rwx %11d   Mar 1 1993 00:00:40 +00:00  %s\n" % (i, os.path.getsize(os.path.join(self.flash, n)), n)
+                                                       for i, n in enumerate(sorted(os.listdir(self.flash)), 2)) + "\n122185728 bytes total (96866304 bytes free)\n"
+        if cmd.startswith("delete /force flash:"):
+            os.remove(os.path.join(self.flash, cmd[20:]))
+            return ""
+        if cmd == "reload":      # here nothing was changed since the last `write memory`, so it asks one thing
+            if ahead == "\n":
+                self.reloads.append(1)
+            return "Proceed with reload? [confirm]"
+        if cmd.startswith("event manager run ") and self.eem:
             self.ran.append(cmd[18:])
             return ""
         if re.match(r"^hw-module beacon (on|off) switch 1$", cmd):
@@ -201,16 +219,11 @@ class Fake2960(fakeios.FakeIos):
         return "Loading %s !\n%d bytes copied in 1.234 secs (99 bytes/sec)\n" % (what, len(b))
 
     def version(self):
-        return ("Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3, RELEASE SOFTWARE (fc3)\n\n%s uptime is 1 week, "
-                "2 days, 3 hours, 5 minutes\ncisco WS-C2960X-48FPS-L (APM86XXX) processor (revision B0) with 524288K bytes of memory.\n"
+        return ("Cisco IOS Software, %s, RELEASE SOFTWARE (fc3)\n\n%s uptime is %s\ncisco %s (APM86XXX) processor (revision B0) with 524288K bytes of memory.\n"
                 "Processor board ID FCW1234A0AB\nLast reset from power-on\n512K bytes of flash-simulated non-volatile configuration memory.\n"
-                "Base ethernet MAC Address       : 0C:D0:F8:E4:00:00\nModel number                    : WS-C2960X-48FPS-L\n"
-                "System serial number            : FCW1234A0AB\n" % self.host())
-
-    def poe_rows(self):
-        for n in self.names[:48]:
-            s = "Gi" + n[15:]
-            yield s, "off" if "power inline never" in self.ifs[n] else "auto", self.powered.get(s)
+                "Base ethernet MAC Address       : 0C:D0:F8:E4:00:00\nModel number                    : %s\n"
+                "System serial number            : FCW1234A0AB\n\nSwitch Ports Model                     SW Version            SW Image\n------ ----- -----                     ----------            ----------\n"
+                "*    1 %-5d %-25s 15.2(7)E3             C2960X-UNIVERSALK9-M\n" % (self.image, self.host(), self.uptime, self.what["model"], self.what["model"], len(self.names), self.what["model"]))
 
     def env(self):
         return ("SWITCH 1 FAN 1 is OK\nSWITCH 1 FAN 2 is OK\nSWITCH 1: SYSTEM TEMPERATURE is OK\nSystem Temperature Value: 41 Degree Celsius\n"
@@ -220,7 +233,7 @@ class Fake2960(fakeios.FakeIos):
         return re.sub(r"(?s)^GigabitEthernet0/0 is.*?\nVlan1", "Vlan1", fakeios.FakeIos.interfaces(self))
 
     def lldp(self):
-        return fakeios.FakeIos.lldp(self).replace("Te1/1/4", "Gi1/0/48")
+        return fakeios.FakeIos.lldp(self).replace("Te1/1/4", fakeios.short(self.names[self.what["front"] - 1]))
 
     def running(self):
         text = fakeios.FakeIos.running(self) + "\n"

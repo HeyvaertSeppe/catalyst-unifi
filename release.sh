@@ -4,11 +4,11 @@
 #
 #   ./release.sh ap 1.1.0 "What is new, in one line"        the four access points (needs what eap245/build.sh says)
 #   ./release.sh 3650 1.1.0 "..."                           the agent of the Catalyst 3650
-#   ./release.sh 2960x 2.5.0 "..."                          the agent of the Catalyst 2960-X, and its page
+#   ./release.sh 2960x 2.5.0 "..."                          the agent of every Catalyst 2960, and its page
 #   ./release.sh check                                      are the files in dist/ the ones that the list promises?
 #
 # Then, when you have tried it:   git add -A && git commit -m "..." && git push origin main
-# The page of the 3650 and the 2960-X is the same one (agent/ui.*): after a change there, release both.
+# The page of the 3650 and the 2960 is the same one (agent/ui.*): after a change there, release both.
 set -euo pipefail
 cd "$(dirname "$0")"
 

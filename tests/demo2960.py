@@ -1,4 +1,4 @@
-"""The page of the 2960-X without a switch: python3 tests/demo2960.py, then open http://127.0.0.1:8881 (cisco / cisco).
+"""The page of the 2960 without a switch: python3 tests/demo2960.py (MODEL=WS-C2960-24TC-L for another model), then open http://127.0.0.1:8881 (cisco / cisco).
 
 IOS's web server, pretended: it serves flash:home.html and runs commands under /level/15/exec/-/. How the real one wraps the
 output of a command is written from memory of older IOS, so the page counts on as little of it as it can."""
@@ -29,11 +29,13 @@ test_2960x.inform.encode, test_2960x.inform.decode = test_2960x.plain, test_2960
 
 class Demo:
     def __init__(self, port=0):
-        self.ios, self.ctl, self.flash, self.asked = fake2960.Fake2960(), controller.Controller(), tempfile.mkdtemp(), []
+        self.ios, self.ctl, self.flash, self.asked = fake2960.Fake2960(model=os.environ.get("MODEL", "WS-C2960X-48FPS-L")), controller.Controller(), tempfile.mkdtemp(), []
         self.link, self.ios.flash = fake2960.serve(self.ios), self.flash
         text = open(ROOT + "/dist/2960x/install.tcl", encoding="ascii").read()
         self.page = re.search(r"(?s)set PAGE \{(.*?</html>\n)\}\n", text).group(1)
-        self.put("unifi2960x.set", "apply=off\ninform=%s\nuplink=\nreset=0\nrestart=off\nupdate=%s\n" % (self.ctl.url, os.environ.get("UPDATE", "off")))
+        self.put("unifi2960x.set", "apply=off\ninform=%s\nuplink=\nreset=0\nrestart=off\nupdate=%s\nstart=%s\n" % (self.ctl.url, os.environ.get("UPDATE", "off"), "eem" if self.ios.eem else "kron"))
+        if not self.ios.eem:
+            self.put("unifi2960x.on", "-\n")
         self.put("home.html", self.page)
         self.put("unifi2960x.try", "ok\n")
         shutil.copy(ROOT + "/dist/2960x/unifi2960x.tcl", self.flash)

@@ -1,27 +1,36 @@
-# Project UniFied: Catalyst 2960-X in UniFi
+# Project UniFied: Catalyst 2960 in UniFi
 
-A script that runs **on the switch itself** and makes a Catalyst 2960-X (made with the 48-port PoE models in mind) appear in
-UniFi Network as a USW-Pro-48-PoE. You see ports, PoE watts, traffic and clients in UniFi, and set ports, VLANs and
+*Another device? See the [overview](../README.md). For **every Catalyst 2960**: 2960, 2960G, Plus, S, SF, C, CG, CX, L, X and XR, with 8 to 48 ports. [All models](../MODELS.md).*
+
+A script that runs **on the switch itself** and makes a Catalyst 2960 appear in UniFi Network as the UniFi switch closest to it, like a
+USW-Pro-48-PoE for a 2960X-48LPS-L. You see ports, PoE watts, traffic and clients in UniFi, and set ports, VLANs and
 [routing between VLANs](#let-the-switch-route-between-vlans) there. It finds your UniFi controller by itself, and in the place of Cisco's web page
 the switch gets [a page of its own](#the-page-of-the-switch), in the style of UniFi. No extra computer, no change to IOS.
 
-> **Status.** A real UniFi Network 10.6 controller adopts it, and what was set there arrived: names, VLANs, PoE,
-> networks routed by the switch with their DHCP, routes, ACLs and port limits. Taking over the present settings was tried with two
-> configurations, one of them that of a real 2960X-48LPS-L: afterwards no line of any port had changed.
-> The switch in those tests was **simulated**. On a real 2960X-48LPS-L (IOS 15.2(7)E13) the installer, the backup, adoption, clients, PoE
-> watts and taking over the settings have worked. **New since version 2.3 and not yet tried on a real switch**: finding the
-> controller, the web page, and updates from here. The faster reports of version 2.2 have been measured with a simulation at that switch's speed only. Try it at a moment when the network may be down for a while, with a console cable at hand.
+> **What was tested**
+>
+> | | On a real switch | With a simulated switch |
+> | --- | --- | --- |
+> | **2960X-48LPS-L** (IOS 15.2(7)E13) | **yes** | yes, with a real UniFi 10.6 |
+> | Other 2960-X and 2960-XR | **not tested** | every model; one of them with a real UniFi 10.6 |
+> | **2960 without X**: 2960, G, Plus, S, SF, C, CG, CX, L | **not tested** | every model; seven of them with a real UniFi 10.6 |
+>
+> The older ones without X work in another way inside, see [below](#a-2960-without-x). Nobody has started this on a real one yet, so it may well need a repair first. Begin with a switch that you can miss,
+> with a console cable at hand, and tell us in an issue what happened. Finding the model and fetching the right version (new in 2.6) was only simulated, on the 2960-X too.
 
 ## What you need
 
-- A 2960-X with IOS 15.2(7)E or later (`show version`). Older versions may do; the installer checks.
+- A Catalyst 2960 of any kind with `tclsh` in its IOS. On a 2960-X that is IOS 15.2(7)E or later; for an older switch take the newest IOS that Cisco has for it.
+  Type `tclsh` in enable mode: a new prompt `(tcl)#` is good (`tclquit` leaves it), *Invalid input* means that this IOS cannot do it.
+- About 1 MB free on the flash (`dir flash:`), and the right time (`show clock`; `ntp server pool.ntp.org` sets it).
 - A UniFi controller that the switch can reach on port 8080. You do not have to know its address.
 - A computer that reaches the switch over the network, or a USB stick that the switch accepts (many are not; see step 1).
 
 ## Install
 
 1. **Copy two files** from [`dist/2960x/`](../dist/2960x), `install.tcl` and `unifi2960x.tcl`, to the flash of the switch. (On GitHub, use
-   *Download raw file*; the page itself is not the file.) Choose one way:
+   *Download raw file*; the page itself is not the file.) They are the same two for every 2960. Does the switch reach the internet, and is its IOS 15.2 or later? Then `install.tcl` alone
+   will do: it fetches the other one itself. Choose one way:
 
    - **SCP**, if you sign in to the switch by SSH with a user of privilege 15. On the switch: `configure terminal`, `ip scp server enable`, `end`.
      Then on your computer (Windows, Mac or Linux), in the folder with the two files, one command per file:
@@ -35,7 +44,7 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
          copy tftp://<your computer>/install.tcl flash:install.tcl
          copy tftp://<your computer>/unifi2960x.tcl flash:unifi2960x.tcl
 
-   - **USB stick.** The switch is picky: small old sticks (USB 2.0, 8 GB or less, FAT32) have the best chance. `USB_FLASH_READY_TEST_FAILED` or
+   - **USB stick** (the oldest 2960s have no USB port). The switch is picky: small old sticks (USB 2.0, 8 GB or less, FAT32) have the best chance. `USB_FLASH_READY_TEST_FAILED` or
      `MSCD_StartStop failure` means that the switch cannot use this stick; take another one, or SCP or TFTP. When it does work:
 
          copy usbflash0:install.tcl flash:install.tcl
@@ -47,8 +56,9 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
 
        tclsh flash:install.tcl
 
-   It checks the switch, **makes a backup of the configuration** (`flash:before-unifi-<date>.cfg`), looks for your UniFi controller, starts
-   the agent, and puts its page on `https://<switch>`. It asks for a name and password only if the switch has no login yet. **It changes none of
+   It says which model it found and which version that gets, for example *This is a WS-C2960X-48LPS-L: 48 ports, with PoE*. Another kind of switch, like a 2950 or 3560? Then it says so, and stops unless you
+   want to go on. It checks the switch, **makes a backup of the configuration** (`flash:before-unifi-<date>.cfg`), looks for your UniFi controller, starts
+   the agent, and puts its page on `https://<switch>`. The files come from the USB stick, else from the flash, else from this project on GitHub, checked against the list of versions. It asks for a name and password only if the switch has no login yet. **It changes none of
    your ports.** Some steps take minutes.
 3. **Adopt.** Within five minutes the switch is in UniFi, *UniFi Devices*: press **Adopt**.
 4. **Let UniFi take over the settings of the switch.** Wait until the switch is *Online*, and then:
@@ -58,6 +68,24 @@ the switch gets [a page of its own](#the-page-of-the-switch), in the style of Un
      `allow pasting` first.) It shows what it will make in UniFi; press OK.
 
    Some minutes later it says *done*. From then on you manage the switch in UniFi. When all is well: `write memory`
+
+## A 2960 without X
+
+**Not tested on a real one.** The same script and the same page, for the 2960, 2960G, Plus, S, SF, C, CG, CX and L. The installer finds out by itself which way your switch needs. What is different:
+
+| | 2960-X and XR | The others |
+| --- | --- | --- |
+| What starts the agent | the Embedded Event Manager (EEM), every five minutes | `kron`, the scheduler of IOS, because these [have no EEM that can run scripts](https://community.cisco.com/t5/network-management/eem-on-2960s-lanbase/td-p/2535184). It looks every two minutes whether the agent still runs |
+| The buttons of the page | at once, through EEM | the page leaves a small file on the flash, and the agent reads it within some seconds |
+| The clock | needed for updates | needed for the start too: `kron` does nothing until the clock is set. Use `ntp server`, because these switches forget the time at a restart |
+| The page | HTTPS only | with an IOS before 15.2 also on `http://`, because its encryption is too old for today's browsers. **Your password then goes over the network readable**: see [Security](#security) for letting in only your own computer |
+| Updates | from here | the same with IOS 15.2; an older IOS will probably not get a connection with GitHub. [By hand](#updates) always works |
+| Speed | 1 Gbps | ports for 100 Mbps are shown as such. An older processor also makes everything slower than [the times below](#how-fast) |
+
+- **Will it run at all?** Good signs: `tclsh` with network connections [was used on a real 2960](https://github.com/mohemiv/TCLtools) by others, with the same Tcl 8.3.4 that this was tested with, and `kron`
+  [on another one](https://community.cisco.com/t5/switching/kron-problem/td-p/986375). The agent needs some 2.5 MB of memory. The installer tells IOS to stop it before memory runs out (`scripting tcl low-memory`).
+- **Names that end in `-S` or `-LL`** have LAN Lite, a smaller IOS. It cannot route, and refuses some settings. `unifi status` says which.
+- **Is it running?** `show kron schedule` must show `unifi2960x`, and `unifi status` the latest messages.
 
 ## How it finds the controller
 
@@ -71,7 +99,7 @@ point to it. `unifi controller auto` goes back to finding it.
 ## The page of the switch
 
 `https://<address of the switch>`, on the normal port, where Cisco's page was. The installer turns the web server on if it was off, and turns off
-port 80. Cisco's page is no longer served; IOS itself stays, because the switch cannot work without it.
+port 80 (not with an [IOS before 15.2](#a-2960-without-x)). Cisco's page is no longer served; IOS itself stays, because the switch cannot work without it.
 
 - **Signing in**: the browser asks for a user of the switch with privilege 15, the same one as for SSH. It warns once about the certificate, which
   the switch made itself.
@@ -178,7 +206,7 @@ Traffic to the internet still goes to the gateway, over a VLAN 4040 that UniFi m
        write memory
        reload
 
-   Afterwards `unifi status` says `routing ready`. (A 2960X model that ends in `-LL` has the LAN Lite licence and cannot route.)
+   Afterwards `unifi status` says `routing ready`. (A model that ends in `-LL` or `-S` has the LAN Lite licence and cannot route. A 2960-XR is ready from the start.)
 2. In UniFi, *Settings > Networks*: note the settings of your networks for VLAN 20 and 30, **delete** them, and make them **again** with
    the same VLAN and addresses and with this switch chosen as **Router**. UniFi does not let you change the router of a network that exists.
    WiFi networks and ports that used the old ones must be set to the new ones.
@@ -195,7 +223,7 @@ Good to know:
 - The network in which the switch itself is managed stays with the gateway; UniFi demands that.
 - The gateway must be managed by the same UniFi controller, and the ports in between must carry VLAN 4040. The USG-3P as Gateway Lite
   takes the VLAN and the routes from UniFi by itself.
-- A 2960-X has room for 16 static routes. The agent offers UniFi 16 networks and 14 routes.
+- A 2960 has room for 16 static routes. The agent offers UniFi 16 networks and 14 routes.
 - If the controller cannot be reached after routing starts, the routes are undone. `unifi routing on` tries again.
 - An address or default route that you gave the switch yourself is left alone; `unifi status` says when that is in the way.
 - VLAN 4040 needs VTP to stay out of the way. Without a VTP domain the agent does that; with one it asks you.
@@ -217,7 +245,7 @@ After that the RADIUS server, port modes, MAC authentication and fallback VLAN c
 ## Why the page alone is not enough
 
 The switch only *serves* its page; the code in it runs in your browser. Close the browser and nothing is left to talk to UniFi. The one
-place where a 2960-X runs a program of yours by itself is Tcl, started by the Embedded Event Manager. That is the agent, and the buttons of the page
+place where a 2960 runs a program of yours by itself is Tcl, started by the Embedded Event Manager or by `kron`. That is the agent, and the buttons of the page
 hand their work to it.
 
 ## How it stays safe
@@ -228,7 +256,7 @@ hand their work to it.
 - VLANs, aggregations, mirrors, addresses, routes, DHCP pools and access lists that the agent did not make are never removed.
 - If the controller is gone after a change of routes, that change is undone as well.
 - After each change the running configuration is read back. What IOS did not take is reported to UniFi and in `unifi status`.
-- The agent stops and starts again every five minutes, so a problem in it does not last. The switch does all
+- The agent stops and starts again every five minutes (a 2960 without X: begins anew), so a problem in it does not last. The switch does all
   encryption itself, so it is slower than a real UniFi switch; see [How fast](#how-fast).
 
 ## How fast
@@ -258,7 +286,7 @@ For this the switch itself has to reach the internet, and its clock must be righ
 GitHub is signed with to the configuration (`crypto pki trustpoint unifi-...`), and GitHub's published addresses (`ip host raw.githubusercontent.com ...`) if the
 switch has no name server. During a download it sets `file prompt quiet`, and puts it back.
 
-**By hand**: copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. **From version 2.3 or older** you do that once.
+**By hand**: copy the new files to the switch and run `tclsh flash:install.tcl` again, as in steps 1 and 2. What you chose and the adoption stay. **From version 2.3 or older** you do that once, and with an IOS before 15.2 always.
 
 ## Problems
 
@@ -271,7 +299,11 @@ switch has no name server. During a download it sets `file prompt quiet`, and pu
   `ip http server` puts the same page on `http://<switch>`, without encryption.
 - **The page keeps asking for the password.** The user needs privilege 15: `show running-config | include username`.
 - **The page shows everything, but its buttons do nothing.** Run the installer again and read what step 7 and 8 say.
-- **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running.
+- **No messages in `unifi status`.** Turn on `logging buffered`. `show event manager policy active` shows whether it is running, or without EEM `show kron schedule` when it is started.
+- **"!! It has not started yet"** on a 2960 without X. Is the clock right (`show clock`)? Then type `tclsh flash:unifi2960x-run.tcl`: it says what is wrong, or goes on working (stop it with Ctrl+Shift+6).
+- **The installer says that the model is unknown**, or that the Tcl of this IOS misses a command. The first may still work, answer `y`; for the second there is only a newer IOS.
+- **It cannot fetch the version for this switch.** It says why, in the words of IOS. Copy `unifi2960x.tcl` beside `install.tcl` and start again.
+- **UniFi shows another model than [the list](../MODELS.md) says.** A switch keeps the model with which it was adopted. Forget it in UniFi and adopt it again.
 - **It does not find updates.** `unifi update` says why, in the words of IOS. *clock*? Set the time. *Permission denied* or *I/O error*? The switch does not reach
   GitHub, or its IOS cannot agree on encryption with it (`debug ip http client all` shows more). Update by hand then; everything else goes on working.
 - **You use TACACS or `aaa authorization`.** The event manager needs a user name then: `event manager session cli username <name>`.
@@ -285,6 +317,9 @@ switch has no name server. During a download it sets `file prompt quiet`, and pu
     configure terminal
      no event manager applet unifi2960x
      no event manager applet unifi-web
+     no kron occurrence unifi2960x
+     no kron policy-list unifi2960x
+     no scripting tcl low-memory
      no alias exec unifi
      no ip http path
      no ip host raw.githubusercontent.com
@@ -293,10 +328,13 @@ switch has no name server. During a download it sets `file prompt quiet`, and pu
      no crypto pki trustpoint unifi-usertrust-rsa-certificat
      end
     delete /force flash:unifi2960x*
+    delete /force flash:unifi-ask*
     delete /force flash:home.html
     delete /force flash:home.shtml
     delete /force flash:index.html
     write memory
+
+(A 2960-X has no `kron` lines and the others no `event manager` ones: IOS complains about those, and that is all right.)
 
 To go back to the configuration as it was: `dir flash: | include before-unifi`, and then `configure replace flash:before-unifi-<date>.cfg`.
 The VLANs with their names are in the file ending in `.vlans`; IOS does not keep those in the configuration.
@@ -315,10 +353,13 @@ With 802.1X on, those files and the running configuration also hold the secret o
 
 ## Development
 
-    2960x/build.sh                      # makes dist/2960x/
-    cd tests && python3 test_2960x.py   # TCLSH=<path> picks the interpreter
-    tclsh tests/install2960_test.tcl
+    2960x/build.sh                      # makes dist/2960x/ and dist/install.tcl (whose source is in installer/)
+    cd tests && python3 test_2960x.py   # TCLSH=<path> picks the interpreter; every model is in tests/models.py
+    tclsh tests/install2960_test.tcl    # the installer on a 2960-X, and on a 2960 without EEM
+    node tests/page_test.js             # how the page reads the ports of every model
+    python3 tests/models.py > MODELS.md
     python3 tests/demo2960.py           # the page, on http://127.0.0.1:8881 (cisco / cisco), no switch needed
+    MODEL=WS-C2960-24PC-L python3 tests/demo2960.py
 
 IOS has Tcl **8.3.4**. Run both tests with that version as well: a newer one accepts code that the switch refuses. It builds from
 `core-8-3-4` of github.com/tcltk/tcl with `CC="gcc -m32 -std=gnu89 -fwrapv" ./configure --disable-shared --disable-load`.

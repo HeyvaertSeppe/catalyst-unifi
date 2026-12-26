@@ -41,8 +41,9 @@ def check(cfg):
         switch = ios.Ios()
         v = ios.parse_version(switch.show("show version"))
         print("IOS access: ok,", v["model"], v["version"], "serial", "found" if v["serial"] else "NOT FOUND")
-        ports = ios.parse_status_ports(switch.show("show interfaces status"))
-        print("Ports:", len(ports), ports[:1], "...", ports[-1:])
+        ports, _, rest = ios.one_each(ios.parse_status_ports(switch.show("show interfaces status")), agent.MOST)
+        print("Ports: %d, %s to %s%s" % (len(ports), ports[0], ports[-1], ", without " + ", ".join(rest) if rest else ""))
+        print("In UniFi: a", agent.MODELS[agent.fitting(v["model"], ports)][0])
         budget, poe = ios.parse_poe(switch.show("show power inline"), switch.show("show power inline police"))
         print("PoE: %d ports, %.0f W, measured power %s" % (len(poe), budget, "yes" if any(
             p["measured"] for p in poe.values()) else "not seen (no powered device, or not reported)"))

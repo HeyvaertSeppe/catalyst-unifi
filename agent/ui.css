@@ -71,9 +71,9 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular
 .front span{position:relative;color:#eef0f3;text-shadow:0 0 2px #000,0 0 2px #000;opacity:0}
 .front button:hover span,.front [aria-pressed=true] span,#portpage .front span{opacity:1}
 .front b{position:absolute;right:0;top:-1px;font-size:9px;line-height:1;color:#ffd83d;text-shadow:0 0 2px #000,0 0 2px #000}
-.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
+.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s2500{color:#2ec4c9}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
 .front .up{outline:2px dotted #fff;outline-offset:-1px}
-.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
+.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s2500{background:#2ec4c9}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
 .legend{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--soft);font-size:12.5px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--hole);margin-right:6px;vertical-align:-1px}
 .scroll{overflow-x:auto}

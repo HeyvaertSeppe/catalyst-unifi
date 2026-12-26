@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 import aes   # noqa: E402
 import agent   # noqa: E402
 import controller   # noqa: E402
+import models   # noqa: E402
 import find   # noqa: E402
 import inform   # noqa: E402
 import ios   # noqa: E402
@@ -288,12 +289,73 @@ class Report(Base):
         self.assertLess(rows[0]["rx_bytes"], 20000)
         self.assertGreater(rows[1]["rx_bytes"], 500000)
 
-    def test_24_ports_and_no_poe(self):
-        self.sw = FakeIos(24, poe=False, ten=False)
-        a = self.make()
-        a.cycle()
-        d = self.ctl.seen[-1]
-        self.assertEqual((d["model"], len(d["port_table"]), d["total_max_power"], d["port_table"][0]["port_poe"]), ("USPH24P", 28, 0, False))
+    def test_every_model(self):
+        """Each Catalyst 3650 in Cisco's list: the ports, slots and PoE it has, and the UniFi model that fits."""
+        done = 0
+        for name, w in sorted(models.ALL.items()):
+            if w["kind"] != "3650":
+                continue
+            self.sw, self.dir = FakeIos(name), tempfile.mkdtemp(dir=self.dir)
+            a = self.make()
+            a.cycle()
+            d, front = self.ctl.seen[-1], w["front"]
+            rows = d["port_table"]
+            self.assertEqual((d["model"], d["model_display"], d["sysid"]), w["shown"][:3], name)
+            self.assertEqual([r["name"] for r in rows[front:]], w["slots"], name)
+            self.assertTrue(front < len(rows) <= w["shown"][3], name)
+            self.assertEqual((sum(bool(r["port_poe"]) for r in rows), d["total_max_power"]), (len(w["poe"]), w["budget"]), name)
+            self.assertEqual([r["media"] for r in rows[:front]], ["GE"] * (front - w["fast"]) + ["10GE"] * w["fast"], name)
+            self.assertEqual([r["media"] for r in rows[front:]], [{"G": "SFP", "T": "SFP+", "F": "QSFP28"}[s[0]] for s in w["slots"]], name)
+            caps = {"GE": 1048623, "SFP": 1048623, "SFP+": 1048928, "10GE": 1049064, "QSFP28": 1065216}
+            self.assertEqual([r["speed_caps"] for r in rows], [caps[r["media"]] for r in rows], name)
+            done += 1
+        self.assertEqual(done, 21)
+
+    def test_multigigabit(self):
+        """A port of 0.1 to 10 Gbps takes the speeds that UniFi offers for it, and has no duplex."""
+        self.sw = FakeIos("WS-C3650-8X24UQ")
+        self.a = self.make()
+        self.adopt(controller.system_cfg(28, (1,), "switch.port.20.autoneg=disabled\nswitch.port.20.speed=2500\nswitch.port.4.autoneg=disabled\n"
+                                         "switch.port.4.speed=2500\nswitch.port.21.autoneg=disabled\nswitch.port.21.speed=10"))
+        self.assertIn("speed 2500", self.sw.ifs["TenGigabitEthernet1/0/20"])
+        for n in ("GigabitEthernet1/0/4", "TenGigabitEthernet1/0/21"):
+            self.assertFalse([l for l in self.sw.ifs[n] if l.startswith(("speed", "duplex"))], n)
+        self.ctl.push(controller.system_cfg(28, (1,)))
+        for _ in range(3):
+            self.a.cycle()
+        self.assertFalse([l for l in self.sw.ifs["TenGigabitEthernet1/0/20"] if l.startswith("speed")])
+        self.assertFalse(self.a.steps)
+
+    def test_slot_with_two_names(self):
+        """Should IOS list an SFP+ slot as Gi1/1/3 and as Te1/1/3, it is one port: the one with the module in it."""
+        self.sw.names[50:] = ["GigabitEthernet1/1/3", "TenGigabitEthernet1/1/3", "GigabitEthernet1/1/4", "TenGigabitEthernet1/1/4"]
+        for n in self.sw.names:
+            self.sw.ifs.setdefault(n, [])
+        self.a.cycle()
+        self.assertEqual([r["name"] for r in self.ctl.seen[-1]["port_table"][48:]], ["Gi1/1/1", "Gi1/1/2", "Te1/1/3", "Te1/1/4"])
+        self.a.cfg.update(uplink="Te1/1/4", protected=["Te1/1/3"])
+        self.sw.linked = (self.sw.linked - {"TenGigabitEthernet1/1/4"}) | {"GigabitEthernet1/1/4", "GigabitEthernet1/1/3"}
+        self.a.cycle()
+        rows = self.ctl.seen[-1]["port_table"]
+        self.assertEqual([(r["name"], r["port_idx"], r["speed"]) for r in rows[50:]], [("Gi1/1/3", 51, 1000), ("Gi1/1/4", 52, 1000)])
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"], len(rows)), ("Gi1/1/4", ["Gi1/1/3"], 52))
+        self.sw.linked -= {"GigabitEthernet1/1/4"}      # the cable out, nothing else in: it keeps its name
+        self.a.cycle()
+        self.assertEqual(self.a.ports[51], "Gi1/1/4")
+
+    def test_adopted_stays_the_same_model(self):
+        """UniFi knows a switch by its model: one that was adopted before there were more models keeps the one it had."""
+        self.sw = FakeIos("WS-C3650-24TS")
+        self.a = self.make()
+        self.adopt()
+        self.assertEqual((self.a.state["shown"], self.ctl.seen[-1]["model"]), ("USPH24", "USPH24"))
+        self.a.state["shown"] = ""       # what an older version left behind
+        self.a.save()
+        self.a = self.make()
+        self.a.cycle()
+        self.assertEqual(self.ctl.seen[-1]["model"], "USPH24P")
+        self.a.reset_adoption()
+        self.assertEqual(self.a.model()[0], "USPH24")
 
     def test_long_interface_text(self):
         t = ios.parse_interfaces("GigabitEthernet1/0/9 is down, line protocol is down (err-disabled)\n  MTU 9198 bytes\n  Half-duplex, 100Mb/s, media type is x\n")

@@ -4,12 +4,11 @@ An image that turns a TP-Link Omada EAP245 into an access point that UniFi Netwo
 same family of processor, Wi-Fi 5, two radios. Everything runs on the access point itself. It consists of OpenWrt 25.12.7,
 [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) and a few settings; no Ubiquiti software.
 
-> **Status: experimental.** A first image was deaf on a real v3 (no address, no SSH). The cause is found and solved in these images, but they have not been
-> confirmed on an access point yet. The same software ran in a virtual machine with simulated radios, with a real UniFi Network 10.6. That worked:
-> finding the controller in four different networks, adopting, settings, restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA
-> Enterprise with a login server, signing in on the web page, the rescue mode below up to the last command, and updating from the page and with UniFi's
-> *Update* button, up to the writing of the flash. Not tried: the EAP245's own radios, lights and switch chip, meshing by radio, and the last step of
-> each installation by the web page or `sysupgrade`: writing the flash, also with TP-Link's firmware.
+> **Status: tested on a real EAP245 v3** by the maker of this project. **The v1 is not tested.**
+>
+> In a virtual machine with simulated radios, with a real UniFi Network 10.6, this was tried step by step, and worked: finding the controller in four different networks, adopting, settings,
+> restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA Enterprise with a login server, signing in on the web page, the rescue mode below up to the last command, and updating from the
+> page and with UniFi's *Update* button, up to the writing of the flash. There is no report from a real access point yet about meshing by radio, and about the button that puts TP-Link's firmware back.
 > Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
@@ -18,8 +17,8 @@ Look at the label on the back.
 
 | | |
 | --- | --- |
-| **v3** | `eap245v3-install.bin` |
-| **v1** | `eap245v1-install.bin` |
+| **v3** | `eap245v3-install.bin` (tested) |
+| **v1** | `eap245v1-install.bin` (not tested) |
 | **v4**, or anything else | **do not install**: other hardware, OpenWrt does not support it |
 
 ## Install
@@ -154,7 +153,7 @@ its model from TP-Link's own server, checks it, and installs it. Wait six minute
   TP-Link's old settings are still there.
 - Remove the access point in UniFi. Do you want TP-Link's newest firmware? Install it now on TP-Link's page, *System, Firmware Update*.
 
-This has not been tried on a real access point yet: the download, the check and the conversion were, with TP-Link's real files, and the writing of the flash was not.
+There is no report of this from a real access point yet: the download, the check and the conversion were, with TP-Link's real files, and the writing of the flash was not.
 
 **Without internet**, do the same with a file that you download yourself. TP-Link encrypts its newest firmware, and only TP-Link's own firmware can read
 that. So you go back with the last version that is **not** encrypted (the button does the same), and update from there on TP-Link's page:

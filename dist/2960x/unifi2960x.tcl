@@ -460,7 +460,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.5.1
+set VERSION 2.6.0
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -482,10 +482,11 @@ proc log {text} {
     catch {exec "send log 5 UNIFI: $text"}
 }
 proc short {name} {
-    foreach {long s} {TenGigabitEthernet Te GigabitEthernet Gi Port-channel Po} { regsub "^$long" $name $s name }
+    foreach {long s} {TenGigabitEthernet Te GigabitEthernet Gi FastEthernet Fa Port-channel Po} { regsub "^$long" $name $s name }
     return $name
 }
-proc port? {name} { return [regexp {^(Gi|Te)[0-9]+/0/[0-9]+$} $name] }
+proc port? {name} { return [regexp {^(Fa|Gi|Te)([0-9]+/)?0/[0-9]+$} $name] }
+proc rate {p} { return [expr {[string match Te* $p] ? 10000 : [string match Fa* $p] ? 100 : 1000}] }
 proc mac {m} {
     regsub -all {[^0-9a-fA-F]} $m "" m
     if {[string length $m] != 12} { return "" }
@@ -517,7 +518,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" shown "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -613,21 +614,41 @@ proc read_version {} {
     if {[regexp -nocase {Base ethernet MAC Address\s*:\s*(\S+)} $t x m]} { set SW(mac) [mac $m] }
     regexp {Version ([0-9A-Za-z.()]+)} $t x SW(ios)
     regexp -line {^(\S+) uptime is} $t x SW(host)
-    set names {}
+    set names {}; foreach k {there rj} { catch {unset $k} }
     foreach l [split [show "show interfaces status"] "\n"] {
-        if {[regexp {^(Gi|Te)([0-9]+)/0/([0-9]+)\s} $l x k m n]} { lappend names [format "%03d %d %03d %s" $m [string equal $k Te] $n $k$m/0/$n]
-            set SW(trunk,$k$m/0/$n) [regexp {\s(connected|monitoring)\s+trunk\s} $l] }
+        if {[regexp {^(Fa|Gi|Te)(?:([0-9]+)/)?0/([0-9]+)\s} $l p k m n]} { set p [string trim $p]
+            if {[string equal $m ""]} { set m 0 }
+            lappend names [format "%03d %d %03d %s" $m [lsearch {Fa Gi Te} $k] $n $p]
+            set SW(trunk,$p) [regexp {\s(connected|monitoring)\s+trunk\s} $l]
+            set at ""; set type ""; regexp {\s(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|faulty)\s+\S+\s+\S+\s+\S+\s*(.*)$} $l x at type
+            set type [string trim $type]
+            set there($p) [expr {([string equal $at connected] || [string equal $at monitoring] ? 2 : 0) + ([string equal $type ""] || [regexp -nocase {not present|no transceiver|unknown|no media} $type] ? 0 : 1)}]
+            set rj($p) [regexp {^10/100/1000BaseTX?$} $type] }
     }
     set names [lsort $names]
     if {![llength $names]} { error "no ports found in show interfaces status" }
     if {[string equal $SW(mac) ""]} { error "no base MAC address in show version" }
-    set first [lindex [lindex $names 0] 0]; set SW(ports) {}
-    foreach n $names { if {[string equal [lindex $n 0] $first] && [llength $SW(ports)] < 52} { lappend SW(ports) [lindex $n 3] } }
-    set SW(copper) [expr {[lsearch -glob $SW(ports) "Gi*/0/25"] >= 0 && [lsearch -glob $SW(ports) "Gi*/0/40"] >= 0 ? 48 : 24}]
-    set i 0; catch {unset SW(idx)}
+    set first [lindex [lindex $names 0] 0]; set all {}
+    foreach n $names { if {[string equal [lindex $n 0] $first]} { lappend all [lindex $n 3] } }
+    if {![regexp {^WS-C?[0-9]+[A-Z]*[-+](?:SM-)?[A-Z]?([0-9]+)} $SW(model) x n] || $n < 7 || $n > 48} { set n [expr {[lsearch -glob $all "*/40"] >= 0 ? 48 : 24}] }
+    set SW(copper) $n; set SW(fast) [string match Fa* [lindex $all 0]]
+    foreach k [array names SW alias,*] { unset SW($k) }
+    foreach p $all { if {[regexp {^Te(.*/)([0-9]+)$} $p x m n] && [set at [lsearch -exact $all [set g Gi$m[expr {$SW(copper) + $n}]]]] >= 0} {
+        if {$there($g) > $there($p)} { set lose $p; set win $g } else { set lose $g; set win $p }
+        set SW(alias,$lose) $win; set all [lreplace $all $at $at $win]; set at [lsearch -exact $all $p]
+        if {[string equal $win $p]} { set at [lsearch -exact [lreplace $all $at $at -] $p] }
+        set all [lreplace $all $at $at] } }
+    set SW(ports) [lrange $all 0 51]
+    set SW(rj) {}; set SW(slots) 0
+    foreach p $SW(ports) { if {[front? $p]} continue
+        incr SW(slots)
+        if {$rj($p) && (![string match WS-C2960X* $SW(model)] || [string match *PSQ* $SW(model)])} { lappend SW(rj) $p } }
+    set i 0; foreach k [array names SW idx,*] { unset SW($k) }
     foreach p $SW(ports) { incr i; set SW(idx,$p) $i }
 }
-proc cage {p} { global SW; regexp {^(Gi|Te)[0-9]+/0/([0-9]+)$} $p x k n; return [expr {[string equal $k Te] || $n > $SW(copper)}] }
+proc front? {p} { global SW; regexp {^(..).*/([0-9]+)$} $p x k n; return [expr {$SW(fast) ? [string equal $k Fa] : ![string equal $k Te] && $n <= $SW(copper)}] }
+proc cage {p} { global SW; return [expr {![front? $p] && [lsearch -exact $SW(rj) $p] < 0}] }
+proc now {p} { global SW; return [expr {[info exists SW(alias,$p)] ? $SW(alias,$p) : $p}] }
 proc read_ports {} {
     global IF
     catch {unset IF}
@@ -674,7 +695,7 @@ proc read_poe {{all 1}} {
     catch {unset POE}
     set POE(budget) 0.0; set POE(used) 0.0
     foreach l [split [show? "show power inline"] "\n"] {
-        if {[regexp {^\s*[0-9]+\s+([0-9.]+)\s+[0-9.]+\s+[0-9.]+\s*$} $l x b]} { set POE(budget) [expr {$POE(budget) + $b}]
+        if {[regexp {^\s*[0-9]+\s+([0-9.]+)\s+[0-9.]+\s+[0-9.]+\s*$} $l x b] || [regexp {^Available:\s*([0-9.]+)\s*\(w\)} $l x b]} { set POE(budget) [expr {$POE(budget) + $b}]
         } elseif {[regexp {^(\S+)\s+(auto|static|off|never)\s+(\S+)\s+([0-9.]+)\s+(.*\S)\s+(\S+)\s+[0-9.]+\s*$} $l x p a o w d c] && [port? $p]} {
             set POE($p) [list $a [string equal $o on] $w $c]
         }
@@ -709,7 +730,7 @@ proc read_slow {} {
     foreach l [split [show? "show etherchannel summary"] "\n"] {
         if {![regexp {^\s*([0-9]+)\s+Po[0-9]+\(} $l x g] && ![regexp {^\s+\S+\([A-Za-z]+\)} $l]} { set g "" }
         if {[string equal $g ""]} continue
-        while {[regexp {((?:Gi|Te)[0-9/]+)\(([A-Za-z]+)\)(.*)$} $l x p f l]} { lappend CH($g) [list $p $f] }
+        while {[regexp {((?:Fa|Gi|Te)[0-9/]+)\(([A-Za-z]+)\)(.*)$} $l x p f l]} { lappend CH($g) [list $p $f] }
     }
     set one {}
     foreach l [split "[show? "show lldp neighbors detail"]\n----" "\n"] {
@@ -737,7 +758,7 @@ proc find_uplink {} {
     global SET MACS SW UPLINK CH IPS
     set was $UPLINK
     set UPLINK {}
-    set p $SET(uplink)
+    set p [now $SET(uplink)]
     catch {unset SW(near)}; catch {unset IPS}; set SW(gw) ""
     if 1 {
         set ip [lindex [split [string range [inform_url] 7 end] :/] 0]
@@ -1141,7 +1162,7 @@ proc want {} {
         if {[info exists POE($p)]} { set W($p,poe) [expr {[string equal $o(poe) shutdown] ? "never" : "auto"}] }
         set W($p,speed) "auto auto"
         if {[string equal $o(autoneg) disabled] && ![cage $p]} {
-            if {[string equal $o(speed) 1000]} { set W($p,speed) "1000 auto"
+            if {[string equal $o(speed) 1000]} { if {![string match Fa* $p]} { set W($p,speed) "1000 auto" }
             } elseif {[lsearch {10 100} $o(speed)] >= 0} { set W($p,speed) "$o(speed) [expr {[string equal $o(duplex) enabled] ? "full" : "half"}]" }
         }
         if {[string equal $o(keepalive) enabled] && ![cage $p]} { set W($p,keepalive) 1; set W(loops) 1 }
@@ -1265,7 +1286,7 @@ proc want_limit {idx p kbps speed} {
     global IF NOTES
     if {![number $kbps 64 9999999]} { return "" }
     set s [lindex $speed 0]
-    if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set s $IF($p,speed) } elseif {![regexp {^[0-9]+$} $s]} { set s [expr {[string match Te* $p] ? 10000 : 1000}] }
+    if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set s $IF($p,speed) } elseif {![regexp {^[0-9]+$} $s]} { set s [rate $p] }
     set n [expr {round(double($kbps) / $s / 10.0)}]
     if {$n >= 100} { return "" }
     if {$n < 10} { lappend NOTES "port $idx: IOS limits to 10% of the port's speed at least, so this becomes [expr {$s / 10}] Mbit/s"; set n 10 }
@@ -1420,7 +1441,7 @@ proc take {} {
         if {[regexp {^(10|100|1000) (full|half|auto)$} $H($p,speed) x n d]} { lappend b "\"speed\":$n,\"full\":[expr {[string equal $d half] ? 0 : 1}]" }
         foreach {kind unit n} $H($p,storm) { lappend b "\"[string range $kind 0 0]cast\":$n,\"storm\":\"$unit\"" }
         if {[string length $H($p,limit)]} {
-            set n 1000; if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set n $IF($p,speed) } elseif {[string match Te* $p]} { set n 10000 }
+            set n [rate $p]; if {[info exists IF($p,up)] && $IF($p,up) && $IF($p,speed)} { set n $IF($p,speed) }
             lappend b "\"limit\":[expr {$H($p,limit) * $n * 10}]" }
         if {[llength $H($p,secure)] && [string match access* [vlan_of $p]]} { set t {}; foreach m $H($p,secure) { lappend t "\"[mac $m]\"" }; lappend b "\"macs\":\[[join $t ,]\]" }
         set b [join $b ,]
@@ -1495,7 +1516,7 @@ proc backup {} {
 proc read_template {} {
     global SW
     set t [show? "show sdm prefer"]
-    set SW(template) ""; set SW(next) ""; set SW(lite) [regexp {^WS-C2960X.*-LL$} $SW(model)]
+    set SW(template) ""; set SW(next) ""; set SW(lite) [regexp -- {-(S|LL)$|-SM-} $SW(model)]        ;# LAN Lite
     regexp {current template is\W+(?:the\W+)?([a-z-]+)} $t x SW(template)
     if {[regexp {next reload[^a-z\n]*(?:the )?template\W+(?:will be|is)\W+(?:the\W+)?([a-z-]+)} $t x n]} { set SW(next) $n }
     set SW(l3) [expr {!$SW(lite) && ([string match WS-C2960XR* $SW(model)] || [string match *routing* $SW(template)])}]
@@ -1574,7 +1595,7 @@ proc plan_routes {svis} {
         foreach k $own { if {[string match "$ip 255.255.255.255 *" $k]} { set via [lindex $k 2] } }
         if {[string equal $via ""] && ![info exists SW(near)] && [lsearch -glob $theirs "0.0.0.0 0.0.0.0 *"] < 0} { set via [expr {[string equal $H(defgw) ""] ? $SW(gw) : $H(defgw)}] }
         if {[ip? $ip] && ![string equal $via ""]} { lappend want "$ip 255.255.255.255 $via" }
-        if {[llength $want] + [llength $theirs] > 16} { lappend HOLD "routing: more than the 16 static routes that a 2960-X can have" }
+        if {[llength $want] + [llength $theirs] > 16} { lappend HOLD "routing: more than the 16 static routes that this switch can have" }
     } elseif {$ST(routing) || [llength $own]} { set want {} } else return
     set out {}
     if {![llength $svis] && $ST(routing) && $H(routing)} { lappend out "no ip routing" }
@@ -1866,7 +1887,17 @@ proc push_all {once} {
     return 0
 }
 proc inform_url {} { global ST SET; return [expr {[string equal $ST(url) ""] ? $SET(inform) : $ST(url)}] }
-proc model {} { global SW; return [lindex {{USPH24P USW-Pro-HD-24-PoE 60786} {US48PRO USW-Pro-48-PoE 60263}} [expr {$SW(copper) == 48}]] }
+proc model {} {
+    global SW ST
+    set all {US48PRO {USW-Pro-48-PoE 60263} US48PRO2 {USW-Pro-48 60264} US24PRO {USW-Pro-24-PoE 60214} US24PRO2 {USW-Pro-24 60215}
+        USPH24P {USW-Pro-HD-24-PoE 60786} USPH24 {USW-Pro-HD-24 60787} USPM16P {USW-Pro-Max-16-PoE 60784} USPM16 {USW-Pro-Max-16 60785} USLP8P {USW-Pro-8-PoE 60762}}
+    set poe [regexp -- {^WS-C?[0-9]+[A-Z]*[-+](SM-)?[A-Z]?[0-9]+[A-SU-Z]} $SW(model)]; set n [llength $SW(ports)]
+    if {$SW(copper) > 24} { set k [expr {$poe ? "US48PRO" : "US48PRO2"}]
+    } elseif {$SW(copper) > 16} { set k [expr {$SW(slots) <= 2 ? ($poe ? "US24PRO" : "US24PRO2") : ($poe ? "USPH24P" : "USPH24")}]
+    } else { set k [expr {$n <= 10 ? "USLP8P" : $poe ? "USPM16P" : "USPM16"}] }
+    if {$ST(adopted)} { set k [expr {[string length $ST(shown)] ? $ST(shown) : $SW(copper) == 48 ? "US48PRO" : "USPH24P"}] }
+    foreach {code more} $all { if {[string equal $code $k]} { return [concat $code $more] } }
+}
 proc payload {{full 1}} {
     global ST SW IF MACS POE STP ERR CH LLDP HW LAST UPLINK FIRMWARE LEFT START LEARNED IPS W AUTHED LOCATE SET VERSION TAKEN DIFF
     set now [clock seconds]; set rows {}; set nr 0
@@ -1876,7 +1907,7 @@ proc payload {{full 1}} {
         if {![info exists IF($p,up)]} { continue }
         regexp {^(.*/)([0-9]+)$} $p x slot last
         set up $IF($p,up); set cage [cage $p]; set ten [string match Te* $p]
-        set r "\"port_idx\":\001$nr,\"name\":\"$slot\001$last\",\001\"enable\":[jb $IF($p,enable)],\"up\":[jb $up],\"media\":\"[expr {$ten ? "SFP+" : $cage ? "SFP" : "GE"}]\",\"speed\":$IF($p,speed),\"full_duplex\":[jb $IF($p,full)],\"speed_caps\":[expr {$ten ? 1048928 : 1048623}],\"autoneg\":[jb [expr {!$cage}]],\"is_uplink\":[jb [expr {[string equal $p [lindex $UPLINK 0]]}]]"
+        set r "\"port_idx\":\001$nr,\"name\":\"$slot\001$last\",\001\"enable\":[jb $IF($p,enable)],\"up\":[jb $up],\"media\":\"[expr {$ten ? "SFP+" : $cage ? "SFP" : [string match Fa* $p] ? "FE" : "GE"}]\",\"speed\":$IF($p,speed),\"full_duplex\":[jb $IF($p,full)],\"speed_caps\":[expr {$ten ? 1048928 : [string match Fa* $p] ? 1048591 : 1048623}],\"autoneg\":[jb [expr {!$cage}]],\"is_uplink\":[jb [expr {[string equal $p [lindex $UPLINK 0]]}]]"
         foreach {k n} [expr {$full ? {rxb rx_bytes txb tx_bytes rxp rx_packets txp tx_packets rxe rx_errors txe tx_errors rxd rx_dropped txd tx_dropped rxbc rx_broadcast txbc tx_broadcast rxmc rx_multicast txmc tx_multicast}
             : {rxb rx_bytes txb tx_bytes rxp rx_packets txp tx_packets rxe rx_errors txe tx_errors rxd rx_dropped txd tx_dropped}}] {
             if {$up || ![string equal $IF($p,$k) 0]} { append r ",\"$n\":\001$IF($p,$k)" }
@@ -2021,6 +2052,10 @@ proc inform {{full 1}} {
 }
 proc reload {who} {
     log "restart, asked by $who"
+    if {[info exists ::KRON]} {
+        foreach say {"no\n\n" "\n"} { catch {typeahead $say}; catch {exec "reload"}; after 5000 }
+        return
+    }
     type {{event manager applet unifi-reload} {event none} {action 1.0 reload}}
     show? "event manager run unifi-reload"
 }
@@ -2082,7 +2117,7 @@ proc setparam {name} {
     if {[info exists R(cfgversion)]} { set m(cfgversion) $R(cfgversion) }
     foreach k {mgmt.servers.1.url servers.1.url} { if {[info exists m($k)] && [regexp {^http://[0-9.]+(:[0-9]+)?/inform$} $m($k)]} { set ST(url) $m($k) } }
     if {[info exists m(authkey)] && [string equal $ST(key) $DEFKEY] && [regexp {^[0-9a-f]+$} $m(authkey)] && [string length $m(authkey)] == 32} {
-        set ST(key) $m(authkey); set ST(adopted) 1; set ST(cfgversion) ?; set ST(cfg) ""
+        set ST(shown) [lindex [model] 0]; set ST(key) $m(authkey); set ST(adopted) 1; set ST(cfgversion) ?; set ST(cfg) ""
         log "adopted[expr {[applying] ? "" : [string equal $SET(apply) auto] ? ". Its settings wait to be taken over in UniFi" : ". Nothing is changed on the switch until you type: unifi apply on"}]"
     }
     set push 0
@@ -2133,6 +2168,23 @@ proc locate {on} {
     }
     log "locate: this IOS has no command for the light"
 }
+proc relieved {} {
+    global KRON BEAT FLASH
+    if {![info exists KRON]} { return 0 }
+    if {![string equal [lindex [read_file ${FLASH}unifi2960x.on] 0] $KRON]} { return 1 }
+    set now [clock seconds]
+    if {![info exists BEAT] || $now < $BEAT || $now - $BEAT >= 240} { set BEAT $now; write_file ${FLASH}unifi2960x.on "$KRON $now\n" }
+    return 0
+}
+proc questions {} {
+    global KRON FLASH OUT
+    if {![info exists KRON]} { return 0 }
+    set n 0
+    foreach l [split [show? "dir flash:"] "\n"] { if {[regexp {(unifi-ask_([0-9]+)_([a-z]+)_([^_\s]+)_([^_\s]+))\s*$} $l x f id what a b]} {
+        if {[string first %Error [show? "delete /force flash:$f"]] >= 0} continue
+        incr n; if {[catch {web $id $what $a $b} e]} { log "a question of the page: $e" } } }
+    return $n
+}
 proc start {} {
     global UPLINK LEFT CONTACT BAD NONCE LOCATE SW SAID TAKEN DIFF START HEARD ASKED
     if {![info exists START]} { set START [clock seconds] }
@@ -2147,6 +2199,7 @@ proc pause {secs} {
     set end [expr {[clock seconds] + $secs}]
     while {[set left [expr {$end - [clock seconds]}]] > 0} {
         after [expr {$left > 2 ? 2000 : $left * 1000}]
+        if {[questions]} { set ::AGAIN 1; return 1 }
         if {![string equal [show? "show interfaces status"] $PORTS]} { return 1 }
     }
     return 0
@@ -2161,6 +2214,7 @@ proc run {} {
     while {[clock seconds] - $START < $ROUND} {
         set began [clock seconds]
         if {[replaced]} { set AGAIN 1; return }
+        if {[relieved]} return
         set how [catch {
             load_set; load_upd
             if {![string equal $ST(ver) $VERSION]} { set ST(ver) $VERSION; set ST(cfgversion) ?; save_state }
@@ -2195,7 +2249,10 @@ proc run {} {
         }
         set left [expr {$ROUND - ([clock seconds] - $START) - $busy}]
         if {$wait > $left} { set wait [expr {$left > 0 ? $left : 0}] }
-        if {[pause $wait] && $hot < $began + 60} { set hot [expr {$began + 60}] }
+        if {[pause $wait]} {
+            if {[info exists AGAIN] && $AGAIN} return
+            if {$hot < $began + 60} { set hot [expr {$began + 60}] }
+        }
     }
     if {[replaced]} { set AGAIN 1 }
 }
@@ -2235,7 +2292,7 @@ proc console {words} {
     if {[string equal [lindex $words 0] update]} { load_set; load_upd } elseif {[catch {start} e]} { say "Problem: $e"; return }
     switch -exact -- [lindex $words 0] {
         status {
-            say "$SW(model), IOS $SW(ios), agent $VERSION"
+            say "$SW(model), IOS $SW(ios), agent $VERSION, shown in UniFi as [lindex [model] 1]"
             say "controller  [expr {[string equal [inform_url] ""] ? "not found yet, it goes on looking. Or give its address: unifi controller <address>" : [auto?] ? "[inform_url] (found by itself)" : [inform_url]}]"
             say "adopted     [expr {$ST(adopted) ? "yes" : "no: press Adopt in UniFi"}]"
             say "uplink      [expr {[llength $UPLINK] ? [join $UPLINK {, }] : "NOT FOUND: set it with unifi uplink <port>"}]"
@@ -2262,7 +2319,7 @@ proc console {words} {
         }
         uplink {
             if {[string equal $a auto]} { set a "" } else {
-                set a [short $a]; if {![info exists SW(idx,$a)] && ![regexp {^Po[0-9]+$} $a]} { say "No such port: $a"; return } }
+                set a [now [short $a]]; if {![info exists SW(idx,$a)] && ![regexp {^Po[0-9]+$} $a]} { say "No such port: $a"; return } }
             set SET(uplink) $a; save_set; say "Done."
         }
         controller {
@@ -2308,7 +2365,7 @@ proc web {id what a b} {
     if {[catch {
         if {[string equal $what port]} {
             regsub -all -- - $a / a
-            load_set; load_state; read_version; set p [short $a]
+            load_set; load_state; read_version; set p [now [short $a]]
             if {![port? $p] || ![info exists SW(idx,$p)]} { error "no such port" }
             read_poe; read_macs; set UPLINK {}; find_uplink
             set poe [info exists POE($p)]

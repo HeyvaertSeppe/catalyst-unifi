@@ -17,6 +17,7 @@ import fake2960
 import controller
 import aes
 import inform
+import models
 import snappy
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -102,6 +103,121 @@ class Agent2960(unittest.TestCase):
 
     def config(self, extra=CFG, vlans=(1, 20, 30)):
         self.c.push(controller.system_cfg(52, vlans, extra))
+
+    # --- every model ---
+    def be(self, model):
+        """The switch is another model from here on."""
+        ios = fake2960.Fake2960(model=model)
+        ios.flash = self.d
+        for k in ("what", "names", "ifs", "linked", "macs", "powered", "poe", "flash", "modules", "eem", "image"):
+            setattr(self.f, k, getattr(ios, k))
+        w = models.ALL[model]
+        if "Te1/0/1" in w["slots"]:
+            self.f.linked.discard("GigabitEthernet1/0/%d" % (w["front"] + 1))     # no module of 1 Gbps in the first slot
+        return w
+
+    def shows(self, w):
+        """What UniFi gets to see is what this model has."""
+        d, front, name = self.c.seen[-1], w["front"], w["model"]
+        rows = d["port_table"]
+        self.assertEqual((d["model"], d["model_display"], d["sysid"]), w["shown"][:3], name)
+        self.assertEqual([r["name"] for r in rows], [models.short(p) for p in w["ports"][:front] + w["copper"]] + w["slots"], name)
+        hundred = w["ports"][0].startswith("Fast")
+        self.assertEqual([(r["media"], r["speed_caps"]) for r in rows[:front]], [("FE", 1048591) if hundred else ("GE", 1048623)] * front, name)
+        self.assertEqual(max(r["speed"] for r in rows[:front]), 100 if hundred else 1000, name)
+        self.assertEqual((sum(r["port_poe"] for r in rows), d["total_max_power"]), (len(w["poe"]), w["budget"]), name)
+        self.assertEqual([r["media"] for r in rows[front:]], [("SFP" if w.get("dual") and p not in self.f.linked else "GE") for p in w["copper"]] + ["SFP+" if s[0] == "T" else "SFP" for s in w["slots"]], name)
+
+    def every(self, part, of=12):
+        """Each Catalyst 2960 in Cisco's lists: its ports, slots and PoE, and the UniFi model that fits."""
+        self.c.adopt, names = False, sorted(m for m, w in models.ALL.items() if w["kind"] == "2960x" and "-SM-" not in m)
+        self.assertEqual(len(names), 93)
+        for name in names[part::of]:
+            w = self.be(name)
+            self.run_agent(2)
+            self.shows(w)
+            says = self.run_agent(2, ("status",))
+            self.assertIn(name + ", IOS 15.", says)
+            self.assertIn("shown in UniFi as " + w["shown"][1], says)
+
+    def test_every_model_1(self):
+        self.every(0)
+
+    def test_every_model_2(self):
+        self.every(1)
+
+    def test_every_model_3(self):
+        self.every(2)
+
+    def test_every_model_4(self):
+        self.every(3)
+
+    def test_every_model_5(self):
+        self.every(4)
+
+    def test_every_model_6(self):
+        self.every(5)
+
+    def test_every_model_7(self):
+        self.every(6)
+
+    def test_every_model_8(self):
+        self.every(7)
+
+    def test_every_model_9(self):
+        self.every(8)
+
+    def test_every_model_10(self):
+        self.every(9)
+
+    def test_every_model_11(self):
+        self.every(10)
+
+    def test_every_model_12(self):
+        self.every(11)
+
+    def test_slot_with_two_names(self):
+        """An SFP+ slot is Gi1/0/49 with a module of 1 Gbps in it and Te1/0/1 with one of 10: one port in UniFi, with one set of settings."""
+        self.be("WS-C2960X-48FPD-L")
+        self.f.modules = {"Te1/0/2": "SFP-10GBase-SR", "Gi1/0/49": "Not Present"}
+        self.config("switch.port.49.name=Slot 1\nswitch.port.50.name=Slot 2")
+        self.run_agent(6)
+        rows = self.c.seen[-1]["port_table"]
+        self.assertEqual((len(rows), [r["name"] for r in rows[48:]]), (50, ["Te1/0/1", "Te1/0/2"]))
+        self.assertIn("description Slot 1", self.f.ifs["TenGigabitEthernet1/0/1"])
+        self.f.modules = {"Gi1/0/50": "1000BaseSX SFP", "Te1/0/1": "SFP-10GBase-LR"}     # the second one now has a module of 1 Gbps
+        self.f.linked.add("GigabitEthernet1/0/50")
+        self.run_agent(6)
+        rows = self.c.seen[-1]["port_table"]
+        self.assertEqual([(r["name"], r["port_idx"], r["up"], r["media"]) for r in rows[48:]], [("Te1/0/1", 49, False, "SFP+"), ("Gi1/0/50", 50, True, "SFP")])
+        self.assertIn("description Slot 2", self.f.ifs["GigabitEthernet1/0/50"])
+        self.assertFalse(self.f.ifs["GigabitEthernet1/0/49"])
+
+    def test_uplink_in_a_slot_with_two_names(self):
+        """The uplink that someone typed is still the uplink when the slot goes by its other name: nothing is changed on it."""
+        self.be("WS-C2960X-24PD-L")
+        self.f.linked = {"GigabitEthernet1/0/1", "GigabitEthernet1/0/25"}
+        self.f.macs = [("0a0b.0c0d.0e0f", 1, "Gi1/0/25")]
+        self.set("on", uplink="Te1/0/1")
+        self.config("switch.port.25.name=Never\nswitch.port.25.status=disabled\nswitch.port.2.name=Two")
+        self.run_agent(6)
+        self.assertIn("description Two", self.f.ifs["GigabitEthernet1/0/2"])
+        self.assertEqual((self.f.ifs["GigabitEthernet1/0/25"], self.f.ifs["TenGigabitEthernet1/0/1"]), (["switchport mode trunk"], []))   # it carries the VLANs
+        self.assertEqual([r["name"] for r in self.c.seen[-1]["port_table"] if r["is_uplink"]], ["Gi1/0/25"])
+
+    def test_adopted_stays_the_same_model(self):
+        """UniFi knows a switch by its model: one that was adopted before there were more models keeps the one it had."""
+        self.be("WS-C2960XR-48TS-I")
+        self.config("")
+        self.run_agent(5)
+        self.assertEqual(self.c.seen[-1]["model"], "US48PRO2")
+        for x in "ab":       # what an older version left behind has no such line
+            if os.path.exists(self.d + "/unifi2960x." + x):
+                t = self.read("unifi2960x." + x)
+                with open(self.d + "/unifi2960x." + x, "w") as f:
+                    f.write(re.sub(r"(?m)^shown=.*\n", "", t))
+        self.run_agent(3)
+        self.assertEqual((self.c.seen[-1]["model"], self.c.seen[-1]["default"]), ("US48PRO", False))
 
     # --- finding the controller ---
     def seek(self, hosts, secs=4):
@@ -655,6 +771,134 @@ class Agent2960(unittest.TestCase):
         self.assertEqual(last["ip"], "192.168.1.2")       # the one in the controller's VLAN
         self.assertEqual(last["inform_min_interval"], 90)
         self.assertGreater([int(x) for x in last["version"].split(".")], [20])
+
+    # --- the older ones, without EEM: kron starts the agent every two minutes, also while it runs ---
+    def by_kron(self, model="WS-C2960-24PC-L", on="-\n"):
+        self.be(model)
+        self.installed(start="kron")
+        self.put("unifi2960x.on", on)
+
+    def kron(self, secs=2):
+        return subprocess.Popen([TCLSH, ROOT + "/tests/shim2960.tcl", self.d + "/run.tcl", str(self.port), self.d], env=dict(os.environ, ROUND=str(secs)),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def until(self, what, secs=30):
+        end = time.time() + secs
+        while not what():
+            self.assertLess(time.time(), end, "waited too long")
+            time.sleep(0.05)
+
+    def done(self, p):
+        self.assertEqual(p.communicate(timeout=30), ("", ""))
+
+    def test_kron(self):
+        """One agent at a time, that goes on round after round, answers the page and leaves when another took over."""
+        self.by_kron()
+        one = self.kron()
+        try:
+            self.until(lambda: len(self.c.seen) > 2)
+            self.assertEqual((self.c.seen[-1]["model"], len(self.c.seen[-1]["port_table"])), ("US24PRO", 26))
+            who = self.read("unifi2960x.on").split()[0]
+            two = self.kron()       # the next start by kron finds the first one at work
+            self.done(two)
+            self.assertEqual(self.read("unifi2960x.on").split()[0], who)
+            seen = len(self.c.seen)
+            self.until(lambda: len(self.c.seen) > seen + 6)      # more than one round, by the same one
+            self.assertIsNone(one.poll())
+            # the buttons of the page
+            ask = lambda *w: self.f.execute("show clock | redirect flash:unifi-ask_" + "_".join(w))
+            answer = lambda nr: "id=%s\n" % nr in (self.read("unifi2960x.out") if os.path.exists(self.d + "/unifi2960x.out") else "")
+            for nr, what, a, b, says in (("71", "port", "Fa0-5", "off", "Done."), ("72", "port", "Fa0-24", "off", "way to your network"), ("73", "plan", "x", "x", ""), ("74", "port", "Fa0-2", "cycle", "Done.")):
+                ask(nr, what, a, b)
+                self.until(lambda: answer(nr))
+                self.assertIn(says, self.read("unifi2960x.out"))
+            self.assertIn("shutdown", self.f.ifs["FastEthernet0/5"])
+            self.assertNotIn("shutdown", self.f.ifs["FastEthernet0/24"])
+            self.assertIn(" power inline never", self.f.sent)
+            self.assertFalse([n for n in os.listdir(self.d) if n.startswith("unifi-ask")])
+            ask("75", "reload", "x", "x")
+            self.until(lambda: self.f.reloads)
+            seen = len(self.c.seen)
+            self.until(lambda: len(self.c.seen) > seen)
+            self.put("unifi2960x.on", "another %d\n" % time.time())
+            self.done(one)
+            self.assertTrue(self.read("unifi2960x.on").startswith("another"))
+        finally:
+            one.kill()
+            one.communicate()
+
+    def test_kron_and_an_update(self):
+        """The new version is started by the agent that runs: kron only starts one when there is none."""
+        self.by_kron()
+        p = self.kron(4)
+        try:
+            self.until(lambda: self.c.seen)
+            self.release("9.9.9")
+            self.f.execute("show clock | redirect flash:unifi-ask_81_update_install_x")
+            self.until(lambda: self.seen()[0] == "99.9.9.9", 50)
+            self.assertIsNone(p.poll())
+            self.assertEqual(self.read("home.html"), "<html>2</html>")
+            self.until(lambda: self.read("unifi2960x.try").startswith("ok"))
+            self.put("unifi2960x.on", "another\n")
+            self.done(p)
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_lan_lite(self):
+        """The models with less in them, which cannot route."""
+        for m, lite in (("WS-C2960-24TC-S", 1), ("WS-C2960+48PST-S", 1), ("WS-C2960L-24TS-LL", 1), ("WS-C2960L-SM-8TS", 1), ("WS-C2960X-24TS-LL", 1), ("WS-C2960-24TC-L", 0), ("WS-C2960S-F24TS-L", 0)):
+            self.be(m)
+            self.assertEqual("LAN Lite" in self.run_agent(words=("routing", "on")), bool(lite), m)
+
+    def test_kron_after_a_stop(self):
+        """Who stopped without saying so is not waited for longer than needed."""
+        now = int(time.time())
+        for on, up, starts in (("x %d\n" % (now - 100), "3 weeks, 1 hour, 5 minutes", False), ("x %d\n" % (now - 300), "2 minutes", True),       # the switch restarted since
+                               ("x %d\n" % (now - 700), "3 weeks", True), ("x %d\n" % (now + 90000), "3 weeks", True), ("-\n", "3 weeks", True)):
+            self.by_kron(on=on)
+            self.f.uptime, seen = up, len(self.c.seen)
+            p = self.kron()
+            if starts:
+                self.until(lambda: len(self.c.seen) > seen)
+                self.put("unifi2960x.on", "another\n")
+            self.done(p)
+            self.assertEqual(len(self.c.seen) > seen, starts, on)
+
+    def test_kron_and_a_broken_version(self):
+        """An agent that does not start: no endless loop, and after three times the one before is back."""
+        self.by_kron()
+        self.put("unifi2960x.old", self.now)
+        self.put("unifi2960x.tcl", "set VERSION 9.0.0\nerror broken\n")
+        self.put("unifi2960x.try", "0 9.0.0\n")
+        for n in (1, 2, 3):
+            self.done(self.kron())
+            self.assertEqual((self.read("unifi2960x.try").strip(), self.read("unifi2960x.on")), ("%d 9.0.0" % n, "-\n"))
+        p = self.kron()
+        self.until(lambda: self.c.seen)
+        self.assertEqual(self.read("unifi2960x.tcl"), self.now)
+        self.put("unifi2960x.on", "")
+        self.done(p)
+
+    def test_settings_on_an_old_one(self):
+        """What UniFi sets arrives on Fa0/5 and Gi0/1 as well; 1000 Mbps on a port of 100 does not."""
+        self.be("WS-C2960-24PC-L")
+        self.f.linked, self.f.macs = {"FastEthernet0/1", "GigabitEthernet0/2"}, [("0a0b.0c0d.0e0f", 1, "Gi0/2")]
+        self.c.push(controller.system_cfg(26, (1, 20, 30), "switch.port.5.name=Desk\nswitch.port.6.poe=shutdown\nswitch.port.7.autoneg=disabled\nswitch.port.7.speed=1000\n"
+                                          "switch.port.8.autoneg=disabled\nswitch.port.8.speed=100\nswitch.port.25.name=Up\nswitch.port.9.status=disabled\n"
+                                          "switch.port.10.opmode=aggregate\nswitch.port.10.lag=1\nswitch.port.11.opmode=aggregate\nswitch.port.11.lag=1"))
+        self.run_agent(8)
+        on = lambda p: self.f.ifs[p]
+        self.assertIn("description Desk", on("FastEthernet0/5"))
+        self.assertIn("power inline never", on("FastEthernet0/6"))
+        self.assertFalse([l for l in on("FastEthernet0/7") if l.startswith("speed")])
+        self.assertIn("speed 100", on("FastEthernet0/8"))
+        self.assertIn("shutdown", on("FastEthernet0/9"))
+        self.assertTrue([l for l in on("FastEthernet0/10") if l.startswith("channel-group")])
+        self.assertIn("description Up", on("GigabitEthernet0/1"))
+        self.assertTrue(self.c.seen[-1]["port_table"][25]["is_uplink"])
+        self.run_agent(4)
+        self.assertIn("already has all", self.run_agent(4, ("plan",)))
 
     # --- updates of the agent ---
     def put(self, name, text):

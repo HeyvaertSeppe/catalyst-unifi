@@ -126,7 +126,9 @@ def want(text, ports, poe_ports=(), uplink=None, protected=(), blocked=()):
                 notes.append("port %d: PoE mode %s does not exist on a Catalyst; auto is used" % (idx, mode))
             s["poe"] = "never" if mode == "shutdown" else "auto"
         sp, s["speed"] = p("speed"), ("auto", "auto")
-        if p("autoneg") == "disabled" and sp and name.startswith("Gi"):
+        if p("autoneg") == "disabled" and sp in ("100", "1000", "2500", "5000", "10000") and re.match(r"T[ew]\d+/0/|Fi", name):
+            s["speed"] = (sp, "auto")      # multigigabit copper; it has no duplex to set
+        elif p("autoneg") == "disabled" and sp and name.startswith("Gi"):
             if sp in ("10", "100", "1000"):
                 # IOS has no `duplex half` at gigabit, and gigabit copper always negotiates its duplex.
                 s["speed"] = (sp, "auto" if sp == "1000" else "full" if p("duplex", "enabled") == "enabled" else "half")
@@ -378,6 +380,8 @@ def port_lines(name, w, h):
     def speed(v):
         if v[0] == "auto":
             return ["no duplex", "no speed"]
+        if not name.startswith("Gi"):
+            return ["speed " + v[0]]
         return ["speed " + v[0]] + (["duplex " + v[1]] if v[1] != "auto" else ["no duplex"])
     add("speed", speed)
     extra.port_lines(w, h, add)

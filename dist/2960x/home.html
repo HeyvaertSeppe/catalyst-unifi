@@ -81,9 +81,9 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular
 .front span{position:relative;color:#eef0f3;text-shadow:0 0 2px #000,0 0 2px #000;opacity:0}
 .front button:hover span,.front [aria-pressed=true] span,#portpage .front span{opacity:1}
 .front b{position:absolute;right:0;top:-1px;font-size:9px;line-height:1;color:#ffd83d;text-shadow:0 0 2px #000,0 0 2px #000}
-.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
+.front .s100{color:#f0a32c}.front .s1000{color:#3ccb74}.front .s2500{color:#2ec4c9}.front .s10000{color:#4a97ff}.front .bad{color:#ff5a5f}
 .front .up{outline:2px dotted #fff;outline-offset:-1px}
-.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
+.legend .s100{background:#f0a32c}.legend .s1000{background:#3ccb74}.legend .s2500{background:#2ec4c9}.legend .s10000{background:#4a97ff}.legend .bad{background:#ff5a5f}
 .legend{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--soft);font-size:12.5px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--hole);margin-right:6px;vertical-align:-1px}
 .scroll{overflow-x:auto}
@@ -168,7 +168,7 @@ a{color:var(--blue)}
 <div class="card offer" id="offer" hidden><div><b></b><p class="soft"></p></div><button id="oshow">Show update</button></div>
 <div class="card">
 <div class="state"><span class="dot" id="dot"></span><span id="state">Reading the switch</span></div><h1 class="product">Switch</h1><p class="soft" id="about"></p>
-<div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul>
+<div class="face"></div><ul class="legend"><li><i class="s10000"></i>10 Gbps<span class="wide" hidden> or more</span></li><li class="fast" hidden><i class="s2500"></i>2.5 or 5 Gbps</li><li><i class="s1000"></i>1 Gbps</li><li><i class="s100"></i>100 Mbps or less</li><li><i></i>No link</li><li><i class="bad"></i>Off or blocked</li><li><b>&#9889;</b> Gives power</li></ul>
 </div>
 <div class="two">
 <div class="card"><h2>Details</h2><dl id="details"></dl></div>
@@ -291,25 +291,39 @@ form = (form + 1) % forms.length;
 }
 const mac = m => m.replace(/[^0-9a-f]/gi, "").toLowerCase().replace(/(..)(?=.)/g, "$1:");
 const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
+const MODELS = { US48PRO: "USW-Pro-48-PoE", US48PRO2: "USW-Pro-48", US24PRO: "USW-Pro-24-PoE", US24PRO2: "USW-Pro-24", USPH24P: "USW-Pro-HD-24-PoE", USPH24: "USW-Pro-HD-24", USPM16P: "USW-Pro-Max-16-PoE", USPM16: "USW-Pro-Max-16", USLP8P: "USW-Pro-8-PoE" };
+const front = p => p.fast ? p.name[0] === "F" : !p.te && p.no <= p.copper;
+function shownAs(model, ports, was) {
+const poe = /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?\d+[A-SU-Z]/.test(model), n = ports[0].copper, slots = ports.filter(p => !front(p)).length;
+const k = n > 24 ? (poe ? "US48PRO" : "US48PRO2") : n > 16 ? (slots <= 2 ? (poe ? "US24PRO" : "US24PRO2") : (poe ? "USPH24P" : "USPH24")) : ports.length <= 10 ? "USLP8P" : poe ? "USPM16P" : "USPM16";
+return MODELS[was === "old" ? (n === 48 ? "US48PRO" : "USPH24P") : was || k];
+}
 const host = u => (/^http:\/\/([^:/]+)/.exec(u || "") || [])[1] || "";
 function version(t) {
 const get = r => (r.exec(t) || [])[1] || "";
 let up = 0; const line = get(/uptime is ([^\n]+)/);
 for (const [u, s] of [["year", 31536000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) { const m = new RegExp("(\\d+) " + u).exec(line); if (m) up += m[1] * s; }
-return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960-X", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
+return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
 }
-function portList(t) {
+function portList(t, model) {
 const out = [];
 for (const l of t.split("\n")) {
-const m = /^\s*((?:Gi|Te)(\d+)\/0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l);
+const m = /^\s*((?:Fa|Gi|Te)(?:(\d+)\/)?0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)\s*(.*?)\s*$/.exec(l);
 if (!m) continue;
 const v = /(\d+)(G?)/.exec(m[8]);
-out.push({ member: +m[2], te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up: m[5] === "connected" || m[5] === "monitoring",
+const up = m[5] === "connected" || m[5] === "monitoring";
+out.push({ member: +(m[2] || 0), there: (up ? 2 : 0) + (m[9] && !/not present|no transceiver|unknown|no media/i.test(m[9]) ? 1 : 0), rj: /^10\/100\/1000BaseTX?$/.test(m[9]), te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up,
 vlan: m[6] === "trunk" ? "Trunk" : m[6], duplex: !/half/.test(m[7]), speed: v ? v[1] * (v[2] ? 1000 : 1) : 0, macs: [], clients: 0, poe: null });
 }
-const first = Math.min(...out.map(p => p.member)), list = out.filter(p => p.member === first).sort((a, b) => a.te - b.te || a.no - b.no).slice(0, 52);
-const copper = list.some(p => !p.te && p.no === 40) ? 48 : 24;
-list.forEach((p, i) => { p.idx = i + 1; p.cage = p.te || p.no > copper; });
+const kind = p => "FGT".indexOf(p.name[0]), first = Math.min(...out.map(p => p.member)), all = out.filter(p => p.member === first).sort((a, b) => kind(a) - kind(b) || a.no - b.no);
+let copper = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(\d+)/.exec(model) || [])[1];
+if (!(copper >= 7 && copper <= 48)) copper = all.some(p => !p.te && p.no === 40) ? 48 : 24;
+for (const p of all.filter(p => p.te)) {
+const at = all.findIndex(q => q.name[0] === "G" && q.no === copper + p.no);
+if (at >= 0) { all.splice(all.indexOf(p), 1); if (p.there >= all[at].there) all[at] = p; }
+}
+const list = all.slice(0, 52), fast = list.length > 0 && list[0].name[0] === "F";
+list.forEach((p, i) => { p.idx = i + 1; p.copper = copper; p.fast = fast; p.cage = !front(p) && !(p.rj && (!/^WS-C2960X/.test(model) || /PSQ/.test(model))); });
 return list;
 }
 function power(t, ports) {
@@ -317,6 +331,8 @@ const poe = { budget: 0, used: 0 }, by = Object.fromEntries(ports.map(p => [p.na
 for (const l of t.split("\n")) {
 let m = /^\s*(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*$/.exec(l);
 if (m) { poe.budget += +m[2]; poe.used += +m[3]; continue; }
+m = /^Available:\s*([\d.]+)\s*\(w\)\s+Used:\s*([\d.]+)/.exec(l);
+if (m) { poe.budget = +m[1]; poe.used = +m[2]; continue; }
 m = /^\s*(\S+)\s+(auto|static|off|never)\s+(\S+)\s+([\d.]+)\s+(.*\S)\s+(\S+)\s+[\d.]+\s*$/.exec(l);
 if (m && by[m[1]]) by[m[1]].poe = { admin: m[2], on: m[3] === "on", watts: +m[4], device: m[5], class: m[6] };
 }
@@ -349,16 +365,17 @@ const talk = said.find(l => /: (connected|being adopted|waiting: press|no answer
 const adopted = st.adopted === "1", url = st.url || set.inform, applying = set.apply === "on" || (set.apply === "auto" && st.same === "1"), up = set.uplink || (slow.uplink || "");
 ports.forEach(p => p.uplink = p.name === up);
 return {
-name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
+name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name && ports.length ? shownAs(v.model, ports, adopted && (st.shown || "old")) : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
 controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
 problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
 update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
 cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
 };
 }
+const put = words => run(slow.set && slow.set.start === "kron" ? "show clock | redirect flash:unifi-ask_" + words.join("_") : "event manager run unifi-web " + words.join(" "));
 async function request(what, a, b) {
 const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
-await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
+await put([id, what, word(a), word(b)]);
 for (let i = 0; i < 90; i++) {
 await wait(i < 10 ? 1500 : 3000);
 const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
@@ -370,7 +387,7 @@ return {
 every: 9000, more: false, finds: "Found automatically",
 async status(part) {
 if (!slow.version) { slow.version = version(await run("show version")); }
-const ports = portList(await run("show interfaces status"));
+const ports = portList(await run("show interfaces status"), slow.version.model);
 if (!ports.length) throw Error("The switch does not show its ports to this page.");
 const poe = power(await run("show power inline"), ports);
 if (slow.macs) clients(slow.macs, ports);
@@ -422,7 +439,7 @@ if (/^\s*bad /m.test(t)) throw Error("The new version did not work on this switc
 }
 return said;
 }
-if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
+if (what === "reload") { put([Date.now() % 1e9, "reload", "x", "x"]).catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
 return request(what);
 }
 };
@@ -455,49 +472,63 @@ if (p.poe.on) return p.poe.watts.toFixed(1) + " W";
 return /off|never/.test(p.poe.admin) ? "Off" : "";
 }
 function seats(s) {
-const dark = /3650/.test(s.model), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), te = cages.every(p => /^T/.test(p.name)), big = /-48/.test(s.model) || s.ports.some(p => !p.cage && nr(p) > 24);
-const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map();
+const m = String(s.model || ""), dark = /3650/.test(m), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), old = /^WS-C?2960/.test(m) && !/2960(X|XR|S)-\d/.test(m);
+let front = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(?:\d+X)?(\d+)/.exec(m) || [])[1];
+if (!(front > 6 && front < 49)) front = s.ports.some(p => !p.cage && nr(p) > 24) ? 48 : 24;
+const big = front > 24, skip = 24 - Math.ceil(front / 2), extra = s.ports.length - front;
+const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map(), tens = /-(24|48)[FL]?[PT]D/.test(m) || !m && cages.every(p => /^T/.test(p.name)), eight = /X48UR/.test(m), mixed = /PSQ/.test(m);
+const slot = (k, n) => !dark ? (tens ? [800 + k * 40, 50, 31, 21] : mixed ? [848, 22 + k % 2 * 26, 30, 23] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23])
+: /X48UZ/.test(m) ? [760 + k * 54, 50, 46, 23] : eight ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21];
 for (const p of s.ports) {
-if (p.cage) {
-const k = cages.indexOf(p), n = cages.length;
-at.set(p, dark ? n > 4 ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21] : n === 2 && te ? [800 + k * 40, 50, 31, 21] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23]);
-} else {
-const c = (nr(p) - 1 >> 1) + (big ? 0 : 12);
+const k = p.idx - front - 1;
+if (old && k >= 0) at.set(p, [(extra > 2 ? 806 + (k >> 1) * 42 : 848), (p.cage ? 22 : 21) + (extra === 1 ? 1 : k % 2) * 26, p.cage ? 30 : wide, p.cage ? 23 : 26]);
+else if (p.cage) at.set(p, slot(eight ? nr(p) - 1 : cages.indexOf(p), cages.length));
+else if (mixed && nr(p) > front) at.set(p, [812, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
+else {
+const c = (nr(p) - 1 >> 1) + skip;
 at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
 }
 }
-return { dark, big, left, step, wide, at };
+return { dark, big, left, step, wide, at, eight, mixed, slot, old, skip, some: /PSQ|24L[CT]/.test(m) };
 }
 const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
 const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
 const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
 function body(s, f) {
-const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = s.poe.budget || /-(24|48)[FL]?P/.test(s.model), name = String(s.model || "").replace(/[^\w-]/g, "").replace(/^WS-/, "");
+const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = /WS-C\d/.test(s.model) ? /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?(\d+X)?\d+[A-SU-Z]/.test(s.model) : s.poe.budget, name = String(s.model || "").replace(/[^\w+-]/g, "").replace(/^WS-/, "");
 const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
 const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
 const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
 let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
-if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3) + box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
-for (let g = f.big ? 0 : 2; g < 4; g++) {
-const x = f.left + g * f.step;
-t += box(x - 3, 19, f.wide * 6 + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, f.wide * 6 + 1, 52, "url(#shield)", 1.5);
-if (!f.dark) t += box(x - 1, 75, f.wide * 6 + 2, 9, poe ? "#e3c43c" : "#8f9299", 1.5);
+if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3);
+if (!f.dark && !f.old) t += box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+let start = 0;
+for (let g = Math.floor(f.skip / 6); g < 4; g++) {
+const none = Math.max(0, f.skip - g * 6), x = f.left + g * f.step + none * f.wide, w = f.wide * (6 - none);      // a block of six columns, or what is left of it
+start = start || x;
+t += box(x - 3, 19, w + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, w + 1, 52, "url(#shield)", 1.5);
+if (!f.dark) t += box(x - 1, 75, w + 2, 9, poe && !f.some ? "#e3c43c" : "#8f9299", 1.5) + (f.some && g === 2 ? box(x - 1, 75, f.wide * 4 + 1, 9, "#e3c43c", 1.5) : "");
 }
+if (f.old) for (const [p, [x, y, w, h]] of f.at) if (!p.cage && x > 800) t += box(x - 2, y - 2, w + 4, h + 4, "#54575e", 3) + box(x - .5, y, w + 1, h, "url(#shield)", 1.5);
+if (f.mixed) t += box(809, 19, f.wide + 6, 56, "#54575e", 3) + box(811.5, 21, f.wide + 1, 52, "url(#shield)", 1.5);
+if (f.eight) for (let k = 0; k < 8; k++) { const [x, y, w, h] = f.slot(k); t += box(x + .5, y + .5, w - 1, h - 1, "#c3c5c9", 1) + box(x + 2.5, y + 2.5, w - 5, h - 5, "#0d0e10"); }
 if (f.dark) {
 t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
 for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
-t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (s.ports.filter(p => p.cage).length > 4 ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
+t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (f.eight ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
 if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
 } else {
 t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
 for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
-t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, "#d9dbdf", "end");
-if (!f.big) t += box(58, 21, 362, 52, "url(#holes)");
+t += (f.old ? "" : mini(151, 5) + usb(174, 4) + usb(212, 4)) + text(882, 12.4, "#d9dbdf", "end");
+if (!f.big) t += box(f.old ? 16 : 58, 21, start - (f.old ? 24 : 66), 52, "url(#holes)");
 }
 return t + "</svg>";
 }
 function face(s) {
 const f = seats(s), pct = (v, of) => v / of * 100 + "%";
+for (const e of all(".legend .fast")) e.hidden = !s.ports.some(p => p.fast);
+for (const e of all(".legend .wide")) e.hidden = !s.ports.some(p => /^Fo/.test(p.name));
 for (const place of all(".face")) {
 const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
 front.innerHTML = body(s, f);
@@ -511,7 +542,7 @@ jack(low) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "")
 b.append(el("span", p.idx));
 b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
 b.dataset.idx = p.idx; b.type = "button";
-if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
+if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 2500 ? "s2500" : p.speed >= 1000 ? "s1000" : "s100");
 if (p.uplink) b.classList.add("up");
 if (p.poe && p.poe.on) b.append(el("b", "\u26A1"));
 b.setAttribute("aria-pressed", picked === p.idx);

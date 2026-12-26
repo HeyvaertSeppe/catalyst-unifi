@@ -1,6 +1,7 @@
 "use strict";
-// Catalyst 2960-X: IOS's own web server hands out this page and runs commands (/level/15/exec/-/...). Reading is done with
-// show commands. What changes something goes to the agent, through the applet unifi-web, and its answer comes back in a file.
+// Every Catalyst 2960: IOS's own web server hands out this page and runs commands (/level/15/exec/-/...). Reading is done with
+// show commands. What changes something goes to the agent, through the applet unifi-web, or as the name of a file where IOS has no
+// EEM, and its answer comes back in a file.
 const backend = (() => {
   let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve(), seen = null, asked = false;
   const REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/", FORMER = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/";
@@ -22,26 +23,42 @@ const backend = (() => {
   }
   const mac = m => m.replace(/[^0-9a-f]/gi, "").toLowerCase().replace(/(..)(?=.)/g, "$1:");
   const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
+  // like "model" in agent.tcl; an adopted switch stays what it was adopted as
+  const MODELS = { US48PRO: "USW-Pro-48-PoE", US48PRO2: "USW-Pro-48", US24PRO: "USW-Pro-24-PoE", US24PRO2: "USW-Pro-24", USPH24P: "USW-Pro-HD-24-PoE", USPH24: "USW-Pro-HD-24", USPM16P: "USW-Pro-Max-16-PoE", USPM16: "USW-Pro-Max-16", USLP8P: "USW-Pro-8-PoE" };
+  const front = p => p.fast ? p.name[0] === "F" : !p.te && p.no <= p.copper;
+  function shownAs(model, ports, was) {
+    const poe = /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?\d+[A-SU-Z]/.test(model), n = ports[0].copper, slots = ports.filter(p => !front(p)).length;
+    const k = n > 24 ? (poe ? "US48PRO" : "US48PRO2") : n > 16 ? (slots <= 2 ? (poe ? "US24PRO" : "US24PRO2") : (poe ? "USPH24P" : "USPH24")) : ports.length <= 10 ? "USLP8P" : poe ? "USPM16P" : "USPM16";
+    return MODELS[was === "old" ? (n === 48 ? "US48PRO" : "USPH24P") : was || k];
+  }
   const host = u => (/^http:\/\/([^:/]+)/.exec(u || "") || [])[1] || "";
 
   function version(t) {
     const get = r => (r.exec(t) || [])[1] || "";
     let up = 0; const line = get(/uptime is ([^\n]+)/);
     for (const [u, s] of [["year", 31536000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]]) { const m = new RegExp("(\\d+) " + u).exec(line); if (m) up += m[1] * s; }
-    return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960-X", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
+    return { name: get(/^\s*(\S+) uptime is/m) || "Catalyst 2960", model: get(/Model number\s*:\s*(\S+)/i) || get(/(WS-C\S+)/), ios: get(/Version ([\w.()]+)/), mac: mac(get(/Base ethernet MAC Address\s*:\s*(\S+)/i)), serial: get(/System serial number\s*:\s*(\S+)/i), up };
   }
-  function portList(t) {
+  // as the agent does it: an SFP+ slot goes by two names, Gi1/0/49 and Te1/0/1, and the one with the module in it counts
+  function portList(t, model) {
     const out = [];
     for (const l of t.split("\n")) {
-      const m = /^\s*((?:Gi|Te)(\d+)\/0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l);
+      const m = /^\s*((?:Fa|Gi|Te)(?:(\d+)\/)?0\/(\d+))\s+(.*?)\s*\b(connected|notconnect|disabled|err-disabled|monitoring|inactive|suspended|sfpAbsent|noOperMem|faulty)\s+(\S+)\s+(\S+)\s+(\S+)\s*(.*?)\s*$/.exec(l);
       if (!m) continue;
       const v = /(\d+)(G?)/.exec(m[8]);
-      out.push({ member: +m[2], te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up: m[5] === "connected" || m[5] === "monitoring",
+      const up = m[5] === "connected" || m[5] === "monitoring";
+      out.push({ member: +(m[2] || 0), there: (up ? 2 : 0) + (m[9] && !/not present|no transceiver|unknown|no media/i.test(m[9]) ? 1 : 0), rj: /^10\/100\/1000BaseTX?$/.test(m[9]), te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up,
         vlan: m[6] === "trunk" ? "Trunk" : m[6], duplex: !/half/.test(m[7]), speed: v ? v[1] * (v[2] ? 1000 : 1) : 0, macs: [], clients: 0, poe: null });
     }
-    const first = Math.min(...out.map(p => p.member)), list = out.filter(p => p.member === first).sort((a, b) => a.te - b.te || a.no - b.no).slice(0, 52);
-    const copper = list.some(p => !p.te && p.no === 40) ? 48 : 24;
-    list.forEach((p, i) => { p.idx = i + 1; p.cage = p.te || p.no > copper; });
+    const kind = p => "FGT".indexOf(p.name[0]), first = Math.min(...out.map(p => p.member)), all = out.filter(p => p.member === first).sort((a, b) => kind(a) - kind(b) || a.no - b.no);
+    let copper = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(\d+)/.exec(model) || [])[1];
+    if (!(copper >= 7 && copper <= 48)) copper = all.some(p => !p.te && p.no === 40) ? 48 : 24;
+    for (const p of all.filter(p => p.te)) {
+      const at = all.findIndex(q => q.name[0] === "G" && q.no === copper + p.no);
+      if (at >= 0) { all.splice(all.indexOf(p), 1); if (p.there >= all[at].there) all[at] = p; }
+    }
+    const list = all.slice(0, 52), fast = list.length > 0 && list[0].name[0] === "F";
+    list.forEach((p, i) => { p.idx = i + 1; p.copper = copper; p.fast = fast; p.cage = !front(p) && !(p.rj && (!/^WS-C2960X/.test(model) || /PSQ/.test(model))); });
     return list;
   }
   function power(t, ports) {
@@ -49,6 +66,8 @@ const backend = (() => {
     for (const l of t.split("\n")) {
       let m = /^\s*(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*$/.exec(l);
       if (m) { poe.budget += +m[2]; poe.used += +m[3]; continue; }
+      m = /^Available:\s*([\d.]+)\s*\(w\)\s+Used:\s*([\d.]+)/.exec(l);
+      if (m) { poe.budget = +m[1]; poe.used = +m[2]; continue; }
       m = /^\s*(\S+)\s+(auto|static|off|never)\s+(\S+)\s+([\d.]+)\s+(.*\S)\s+(\S+)\s+[\d.]+\s*$/.exec(l);
       if (m && by[m[1]]) by[m[1]].poe = { admin: m[2], on: m[3] === "on", watts: +m[4], device: m[5], class: m[6] };
     }
@@ -84,16 +103,17 @@ const backend = (() => {
     const adopted = st.adopted === "1", url = st.url || set.inform, applying = set.apply === "on" || (set.apply === "auto" && st.same === "1"), up = set.uplink || (slow.uplink || "");
     ports.forEach(p => p.uplink = p.name === up);
     return {
-      name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name ? (ports.some(p => p.idx === 48) ? "USW-Pro-48-PoE" : "USW-Pro-HD-24-PoE") : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
+      name: v.name || "Switch", model: v.model, version: v.ios && "IOS " + v.ios, shown_as: v.name && ports.length ? shownAs(v.model, ports, adopted && (st.shown || "old")) : "", ip: location.hostname, mac: v.mac, serial: v.serial, uptime: v.up, agent: st.ver,
       controller: host(url), auto: !set.inform, adopted, contact: /^(connected|being adopted)$/.test(contact) ? "" : contact, ok: adopted && (!contact || contact === "connected" || contact === "being adopted"),
       problems: [slow.hot && "A temperature sensor is in the red.", slow.fan && "A fan has failed.", slow.none && "The agent has not started yet. It does so within five minutes after the installation."].filter(Boolean),
       update: slow.set && updates(st.ver, set.update || "offer"), poe: slow.poe || { budget: 0, used: 0 }, temp: slow.temp, applying, waiting: set.apply === "auto" && !applying, ports, plan: null,
       cfg: { uplink: set.uplink, restart: set.restart === "on", calm: set.pace === "calm" }, log
     };
   }
+  const put = words => run(slow.set && slow.set.start === "kron" ? "show clock | redirect flash:unifi-ask_" + words.join("_") : "event manager run unifi-web " + words.join(" "));
   async function request(what, a, b) {
     const id = String(Date.now() % 1e9), word = x => String(x === undefined || x === "" ? "x" : x).replace(/\//g, "-");
-    await run("event manager run unifi-web " + [id, what, word(a), word(b)].join(" "));
+    await put([id, what, word(a), word(b)]);
     for (let i = 0; i < 90; i++) {
       await wait(i < 10 ? 1500 : 3000);
       const t = await run("more flash:unifi2960x.out").catch(() => ""), at = t.search(new RegExp("^\\s*id=" + id + "\\s*$", "m"));
@@ -105,7 +125,7 @@ const backend = (() => {
     every: 9000, more: false, finds: "Found automatically",
     async status(part) {
       if (!slow.version) { slow.version = version(await run("show version")); }
-      const ports = portList(await run("show interfaces status"));
+      const ports = portList(await run("show interfaces status"), slow.version.model);
       if (!ports.length) throw Error("The switch does not show its ports to this page.");
       const poe = power(await run("show power inline"), ports);
       if (slow.macs) clients(slow.macs, ports);
@@ -158,7 +178,7 @@ const backend = (() => {
         }
         return said;
       }
-      if (what === "reload") { run("event manager run unifi-web " + Date.now() % 1e9 + " reload x x").catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
+      if (what === "reload") { put([Date.now() % 1e9, "reload", "x", "x"]).catch(() => {}); await wait(4000); return "The switch restarts. This page comes back by itself in about 5 minutes"; }
       return request(what);
     }
   };

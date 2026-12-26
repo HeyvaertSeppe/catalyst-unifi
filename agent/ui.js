@@ -33,49 +33,66 @@ function power(p) {
 }
 // The front of this very model, to scale: half millimetres, 890 wide and 88 high. Drawn for this project after the real one.
 function seats(s) {
-  const dark = /3650/.test(s.model), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), te = cages.every(p => /^T/.test(p.name)), big = /-48/.test(s.model) || s.ports.some(p => !p.cage && nr(p) > 24);
-  const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map();
+  const m = String(s.model || ""), dark = /3650/.test(m), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), old = /^WS-C?2960/.test(m) && !/2960(X|XR|S)-\d/.test(m);
+  let front = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(?:\d+X)?(\d+)/.exec(m) || [])[1];
+  if (!(front > 6 && front < 49)) front = s.ports.some(p => !p.cage && nr(p) > 24) ? 48 : 24;
+  const big = front > 24, skip = 24 - Math.ceil(front / 2), extra = s.ports.length - front;
+  const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map(), tens = /-(24|48)[FL]?[PT]D/.test(m) || !m && cages.every(p => /^T/.test(p.name)), eight = /X48UR/.test(m), mixed = /PSQ/.test(m);
+  // the slots, in the order of UniFi: two wide ones of 40 Gbps, eight in two rows, four or two in a row; on a 2960-X two SFP+ side by side, else one above the other
+  const slot = (k, n) => !dark ? (tens ? [800 + k * 40, 50, 31, 21] : mixed ? [848, 22 + k % 2 * 26, 30, 23] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23])
+    : /X48UZ/.test(m) ? [760 + k * 54, 50, 46, 23] : eight ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21];
   for (const p of s.ports) {
-    if (p.cage) {
-      const k = cages.indexOf(p), n = cages.length;
-      at.set(p, dark ? n > 4 ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21] : n === 2 && te ? [800 + k * 40, 50, 31, 21] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23]);
-    } else {
-      const c = (nr(p) - 1 >> 1) + (big ? 0 : 12);
+    const k = p.idx - front - 1;
+    // the older ones: sockets, slots, or what of both is in use; one to four, two above each other
+    if (old && k >= 0) at.set(p, [(extra > 2 ? 806 + (k >> 1) * 42 : 848), (p.cage ? 22 : 21) + (extra === 1 ? 1 : k % 2) * 26, p.cage ? 30 : wide, p.cage ? 23 : 26]);
+    else if (p.cage) at.set(p, slot(eight ? nr(p) - 1 : cages.indexOf(p), cages.length));
+    else if (mixed && nr(p) > front) at.set(p, [812, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
+    else {
+      const c = (nr(p) - 1 >> 1) + skip;
       at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
     }
   }
-  return { dark, big, left, step, wide, at };
+  return { dark, big, left, step, wide, at, eight, mixed, slot, old, skip, some: /PSQ|24L[CT]/.test(m) };
 }
 const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
 const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
 const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
 function body(s, f) {
-  const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = s.poe.budget || /-(24|48)[FL]?P/.test(s.model), name = String(s.model || "").replace(/[^\w-]/g, "").replace(/^WS-/, "");
+  const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = /WS-C\d/.test(s.model) ? /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?(\d+X)?\d+[A-SU-Z]/.test(s.model) : s.poe.budget, name = String(s.model || "").replace(/[^\w+-]/g, "").replace(/^WS-/, "");
   const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
   const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
   const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
   let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
-  if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3) + box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
-  for (let g = f.big ? 0 : 2; g < 4; g++) {
-    const x = f.left + g * f.step;
-    t += box(x - 3, 19, f.wide * 6 + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, f.wide * 6 + 1, 52, "url(#shield)", 1.5);
-    if (!f.dark) t += box(x - 1, 75, f.wide * 6 + 2, 9, poe ? "#e3c43c" : "#8f9299", 1.5);
+  if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3);
+  if (!f.dark && !f.old) t += box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+  let start = 0;
+  for (let g = Math.floor(f.skip / 6); g < 4; g++) {
+    const none = Math.max(0, f.skip - g * 6), x = f.left + g * f.step + none * f.wide, w = f.wide * (6 - none);      // a block of six columns, or what is left of it
+    start = start || x;
+    t += box(x - 3, 19, w + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, w + 1, 52, "url(#shield)", 1.5);
+    if (!f.dark) t += box(x - 1, 75, w + 2, 9, poe && !f.some ? "#e3c43c" : "#8f9299", 1.5) + (f.some && g === 2 ? box(x - 1, 75, f.wide * 4 + 1, 9, "#e3c43c", 1.5) : "");
   }
+  if (f.old) for (const [p, [x, y, w, h]] of f.at) if (!p.cage && x > 800) t += box(x - 2, y - 2, w + 4, h + 4, "#54575e", 3) + box(x - .5, y, w + 1, h, "url(#shield)", 1.5);
+  if (f.mixed) t += box(809, 19, f.wide + 6, 56, "#54575e", 3) + box(811.5, 21, f.wide + 1, 52, "url(#shield)", 1.5);
+  // UniFi draws at most 52 ports, so four of these eight are only a picture
+  if (f.eight) for (let k = 0; k < 8; k++) { const [x, y, w, h] = f.slot(k); t += box(x + .5, y + .5, w - 1, h - 1, "#c3c5c9", 1) + box(x + 2.5, y + 2.5, w - 5, h - 5, "#0d0e10"); }
   if (f.dark) {
     t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
     for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
-    t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (s.ports.filter(p => p.cage).length > 4 ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
+    t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (f.eight ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
     if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
   } else {
     t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
     for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
-    t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, "#d9dbdf", "end");
-    if (!f.big) t += box(58, 21, 362, 52, "url(#holes)");
+    t += (f.old ? "" : mini(151, 5) + usb(174, 4) + usb(212, 4)) + text(882, 12.4, "#d9dbdf", "end");
+    if (!f.big) t += box(f.old ? 16 : 58, 21, start - (f.old ? 24 : 66), 52, "url(#holes)");
   }
   return t + "</svg>";
 }
 function face(s) {
   const f = seats(s), pct = (v, of) => v / of * 100 + "%";
+  for (const e of all(".legend .fast")) e.hidden = !s.ports.some(p => p.fast);
+  for (const e of all(".legend .wide")) e.hidden = !s.ports.some(p => /^Fo/.test(p.name));
   for (const place of all(".face")) {
     const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
     front.innerHTML = body(s, f);
@@ -90,7 +107,7 @@ function face(s) {
       b.append(el("span", p.idx));
       b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
       b.dataset.idx = p.idx; b.type = "button";
-      if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 1000 ? "s1000" : "s100");
+      if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 2500 ? "s2500" : p.speed >= 1000 ? "s1000" : "s100");
       if (p.uplink) b.classList.add("up");
       if (p.poe && p.poe.on) b.append(el("b", "\u26A1"));
       b.setAttribute("aria-pressed", picked === p.idx);
