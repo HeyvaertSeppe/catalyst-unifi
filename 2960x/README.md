@@ -103,7 +103,7 @@ port 80 (not with an [IOS before 15.2](#a-2960-without-x)). Cisco's page is no l
 
 - **Signing in**: the browser asks for a user of the switch with privilege 15, the same one as for SSH. It warns once about the certificate, which
   the switch made itself.
-- **Overview**: all ports as on the front of the switch, adopted or not, PoE, temperature, clients.
+- **Overview**: the front of [your own model](../MODELS.md#the-fronts) with all its ports, adopted or not, PoE, temperature, clients.
 - **Ports**: power cycle, PoE off or on, port off or on. Once UniFi configures the switch, you do that in UniFi. The uplink cannot be turned off.
 - **UniFi**: the controller, what UniFi would change, and letting UniFi configure the switch.
 - **Settings**: save the configuration, backup, restart, [updates](#updates). **Log**: the messages of the agent and the switch.

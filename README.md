@@ -117,4 +117,5 @@ OpenWrt consists of. [NOTICE](NOTICE) says what was used from whom, and [SOURCES
     agent/                     the agent of the 3650, and the web page of both switches
     2960x/  eap245/            the agent of the 2960, and the image for the access points
     MODELS.md                  every switch, made by tests/models.py
+    docs/fronts.svg            the drawn fronts of the older 2960s, made by tests/fronts.js
     tests/                     pretend switches and a pretend controller; each guide says how to run them

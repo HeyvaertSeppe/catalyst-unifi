@@ -63,6 +63,7 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular
 .face{overflow-x:auto;padding:3px;margin:0 -3px}
 .state~.face{margin-top:15px}
 .front{position:relative;aspect-ratio:890/88;min-width:700px}
+.front.small{aspect-ratio:540/88;min-width:425px;max-width:760px}
 .front>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .front button{position:absolute;min-height:0;padding:0;border-radius:3px;background:none;color:#4a4e55;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
 .front button svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}

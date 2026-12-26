@@ -25,7 +25,7 @@ const backend = (() => {
   const pairs = t => { const o = {}; for (const m of t.matchAll(/^[ \t]*([a-z]+)=(.*?)[ \t]*$/gm)) if (m[1] !== "key") o[m[1]] = m[2]; return o; };
   // like "model" in agent.tcl; an adopted switch stays what it was adopted as
   const MODELS = { US48PRO: "USW-Pro-48-PoE", US48PRO2: "USW-Pro-48", US24PRO: "USW-Pro-24-PoE", US24PRO2: "USW-Pro-24", USPH24P: "USW-Pro-HD-24-PoE", USPH24: "USW-Pro-HD-24", USPM16P: "USW-Pro-Max-16-PoE", USPM16: "USW-Pro-Max-16", USLP8P: "USW-Pro-8-PoE" };
-  const front = p => p.fast ? p.name[0] === "F" : !p.te && p.no <= p.copper;
+  const front = p => p.fe ? p.name[0] === "F" : !p.te && p.no <= p.copper;
   function shownAs(model, ports, was) {
     const poe = /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?\d+[A-SU-Z]/.test(model), n = ports[0].copper, slots = ports.filter(p => !front(p)).length;
     const k = n > 24 ? (poe ? "US48PRO" : "US48PRO2") : n > 16 ? (slots <= 2 ? (poe ? "US24PRO" : "US24PRO2") : (poe ? "USPH24P" : "USPH24")) : ports.length <= 10 ? "USLP8P" : poe ? "USPM16P" : "USPM16";
@@ -47,7 +47,7 @@ const backend = (() => {
       if (!m) continue;
       const v = /(\d+)(G?)/.exec(m[8]);
       const up = m[5] === "connected" || m[5] === "monitoring";
-      out.push({ member: +(m[2] || 0), there: (up ? 2 : 0) + (m[9] && !/not present|no transceiver|unknown|no media/i.test(m[9]) ? 1 : 0), rj: /^10\/100\/1000BaseTX?$/.test(m[9]), te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up,
+      out.push({ member: +(m[2] || 0), there: (up ? 2 : 0) + (m[9] && !/not present|no transceiver|unknown|no media/i.test(m[9]) ? 1 : 0), rj: /^10\/100\/1000BaseTX?$/.test(m[9]), slot: /SFP|Base-?([SLEZB]X|CWDM)/i.test(m[9]), te: m[1][0] === "T", no: +m[3], name: m[1], label: m[4], state: m[5], enable: m[5] !== "disabled", up,
         vlan: m[6] === "trunk" ? "Trunk" : m[6], duplex: !/half/.test(m[7]), speed: v ? v[1] * (v[2] ? 1000 : 1) : 0, macs: [], clients: 0, poe: null });
     }
     const kind = p => "FGT".indexOf(p.name[0]), first = Math.min(...out.map(p => p.member)), all = out.filter(p => p.member === first).sort((a, b) => kind(a) - kind(b) || a.no - b.no);
@@ -58,7 +58,7 @@ const backend = (() => {
       if (at >= 0) { all.splice(all.indexOf(p), 1); if (p.there >= all[at].there) all[at] = p; }
     }
     const list = all.slice(0, 52), fast = list.length > 0 && list[0].name[0] === "F";
-    list.forEach((p, i) => { p.idx = i + 1; p.copper = copper; p.fast = fast; p.cage = !front(p) && !(p.rj && (!/^WS-C2960X/.test(model) || /PSQ/.test(model))); });
+    list.forEach((p, i) => { p.idx = i + 1; p.copper = copper; p.fe = fast; p.cage = !front(p) && !(p.rj && (!/^WS-C2960X/.test(model) || /PSQ/.test(model))); });
     return list;
   }
   function power(t, ports) {

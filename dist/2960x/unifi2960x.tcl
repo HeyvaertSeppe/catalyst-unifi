@@ -460,7 +460,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.0
+set VERSION 2.6.1
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288

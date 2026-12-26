@@ -26,7 +26,7 @@ import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.

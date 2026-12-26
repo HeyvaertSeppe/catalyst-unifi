@@ -31,81 +31,209 @@ function power(p) {
   if (p.poe.on) return p.poe.watts.toFixed(1) + " W";
   return /off|never/.test(p.poe.admin) ? "Off" : "";
 }
-// The front of this very model, to scale: half millimetres, 890 wide and 88 high. Drawn for this project after the real one.
+// The front of this very model, to scale: half millimetres, 88 high and 890 wide, or 540 for the small ones. Drawn for this project after the real one.
+const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3", ARROW = "M-4 2.8H4L0-3.2Z";
+const UP = 0, RIGHT = 90, DOWN = 180, LEFT = 270;
+const box = (x, y, w, h, fill, r, line) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"' + (line ? ' stroke="' + line + '"' : "") + "/>";
+const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
+const socket = (x, y, flip) => '<g transform="translate(' + x + " " + y + ')">' + jack(flip) + "</g></g>", metal = (x, y, w, h) => box(x, y, w, h, "url(#shield)", 1.5);
+const cage = (w, h, inside) => box(.5, .5, w - 1, h - 1, "#c3c5c9", 1) + box(2.5, 2.5, w - 5, h - 5, inside || "#0d0e10"), latch = (w, h) => box(w / 2 - 5, h - 5.5, 10, 2.5, "#8b8e94");
+const slotAt = (x, y, w, h) => '<g transform="translate(' + x + " " + y + ')">' + cage(w, h) + latch(w, h) + "</g>";
+const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), usbUp = (x, y) => box(x, y, 11, 26, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 8, 23, "#0c0d0f") + box(x + 5.5, y + 3, 3, 20, "#e6e8ea");
+const mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
+const text = (x, y, what, fill, size, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="' + size + '" font-weight="600"' + (how ? ' text-anchor="' + how + '"' : "") + ">" + what + "</text>";
+const arrow = (x, y, to, fill) => '<path transform="translate(' + x + " " + y + ") rotate(" + to + ')" d="' + ARROW + '" fill="' + fill + '" stroke="#1b1c1f" stroke-width=".7"/>';
+const numbered = p => +/\d+$/.exec(p.name);
+
 function seats(s) {
-  const m = String(s.model || ""), dark = /3650/.test(m), nr = p => +/\d+$/.exec(p.name), cages = s.ports.filter(p => p.cage), old = /^WS-C?2960/.test(m) && !/2960(X|XR|S)-\d/.test(m);
+  const m = String(s.model || ""), small = /^WS-C?2960/.test(m) && !/2960XR?-\d/.test(m), poe = /WS-C\d/.test(m) ? /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?(\d+X)?\d+[A-SU-Z]/.test(m) : s.poe.budget;
   let front = +(/^WS-C?\d+[A-Z]*[-+](?:SM-)?[A-Z]?(?:\d+X)?(\d+)/.exec(m) || [])[1];
-  if (!(front > 6 && front < 49)) front = s.ports.some(p => !p.cage && nr(p) > 24) ? 48 : 24;
-  const big = front > 24, skip = 24 - Math.ceil(front / 2), extra = s.ports.length - front;
-  const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, at = new Map(), tens = /-(24|48)[FL]?[PT]D/.test(m) || !m && cages.every(p => /^T/.test(p.name)), eight = /X48UR/.test(m), mixed = /PSQ/.test(m);
+  if (!(front > 6 && front < 49)) front = s.ports.some(p => !p.cage && numbered(p) > 24) ? 48 : 24;
+  const f = (small ? older : newer)(s, m, front, poe, m.replace(/[^\w+-]/g, "").replace(/^WS-/, ""));
+  // a port that no known model has still gets a place
+  s.ports.filter(p => !f.at.has(p)).forEach((p, i) => { const x = f.w < 890 ? 396 : 480, y = 46 - i % 2 * 27; f.svg += metal(x - .5, y, 29, 26); f.at.set(p, [x, y, 28, p.cage ? 23 : 26, 1, x + 14, 79.5 - i % 2 * 70, DOWN]); });
+  f.svg = '<svg viewBox="0 0 ' + f.w + ' 88" aria-hidden="true">' + f.svg + "</svg>";
+  return f;
+}
+// at: port -> x, y, width, height, a socket upside down, and its light: x, y, and where that points
+
+function newer(s, m, front, poe, name) {      // 2960-X, 2960-XR and 3650
+  const dark = /3650/.test(m), cages = s.ports.filter(p => p.cage), big = front > 24, at = new Map();
+  const left = dark ? 22 : 60, step = dark ? 180 : 184, wide = dark ? 27.7 : 28.6, tens = /-(24|48)[FL]?[PT]D/.test(m) || !m && cages.every(p => /^T/.test(p.name)), eight = /X48UR/.test(m), mixed = /PSQ/.test(m);
   // the slots, in the order of UniFi: two wide ones of 40 Gbps, eight in two rows, four or two in a row; on a 2960-X two SFP+ side by side, else one above the other
   const slot = (k, n) => !dark ? (tens ? [800 + k * 40, 50, 31, 21] : mixed ? [848, 22 + k % 2 * 26, 30, 23] : n === 2 ? [848, 22 + k * 26, 30, 23] : [806 + (k >> 1) * 42, 22 + k % 2 * 26, 30, 23])
     : /X48UZ/.test(m) ? [760 + k * 54, 50, 46, 23] : eight ? [756 + (k >> 1) * 28, 29 + k % 2 * 24, 28, 20] : [756 + k * 28, 52, 28, 21];
   for (const p of s.ports) {
-    const k = p.idx - front - 1;
-    // the older ones: sockets, slots, or what of both is in use; one to four, two above each other
-    if (old && k >= 0) at.set(p, [(extra > 2 ? 806 + (k >> 1) * 42 : 848), (p.cage ? 22 : 21) + (extra === 1 ? 1 : k % 2) * 26, p.cage ? 30 : wide, p.cage ? 23 : 26]);
-    else if (p.cage) at.set(p, slot(eight ? nr(p) - 1 : cages.indexOf(p), cages.length));
-    else if (mixed && nr(p) > front) at.set(p, [812, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
-    else {
-      const c = (nr(p) - 1 >> 1) + skip;
-      at.set(p, [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (nr(p) - 1) % 2 * 26, wide, 26]);
-    }
+    const n = numbered(p), c = (n - 1 >> 1) + (big ? 0 : 12);
+    const [x, y, w, h] = p.cage ? slot(eight ? n - 1 : cages.indexOf(p), cages.length) : mixed && n > front ? [812, 21 + (n - 1) % 2 * 26, wide, 26] : [left + Math.floor(c / 6) * step + c % 6 * wide, 21 + (n - 1) % 2 * 26, wide, 26];
+    // the light of a copper port is in the strip below, an arrow up or down; that of a slot below it
+    const low = y > 40;
+    at.set(p, [x, y, w, h, low, x + w / 2 + (p.cage ? (dark && !eight || w > 30 ? 0 : low ? 6 : -6) : low ? 7 : -7), 79.5, low && !(p.cage && dark && !eight) ? DOWN : UP]);
   }
-  return { dark, big, left, step, wide, at, eight, mixed, slot, old, skip, some: /PSQ|24L[CT]/.test(m) };
-}
-const JACK = "M3 22V9.5H7V6H10.5V3H17.5V6H21V9.5H25V22Z", TEETH = "M7.5 18.6v3M9.4 18.6v3M11.3 18.6v3M13.2 18.6v3M15.1 18.6v3M17 18.6v3M18.9 18.6v3M20.8 18.6v3";
-const box = (x, y, w, h, fill, r) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) + '" fill="' + fill + '"/>';
-const jack = flip => '<g' + (flip ? ' transform="matrix(1 0 0 -1 0 26)"' : "") + '><path d="' + JACK + '" fill="#0d0e10"/><path d="' + TEETH + '" stroke="#a88a3c" stroke-width=".8"/>';
-function body(s, f) {
-  const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), poe = /WS-C\d/.test(s.model) ? /^WS-C?\d+[A-Z]*[-+](SM-)?[A-Z]?(\d+X)?\d+[A-SU-Z]/.test(s.model) : s.poe.budget, name = String(s.model || "").replace(/[^\w+-]/g, "").replace(/^WS-/, "");
-  const text = (x, y, fill, how) => '<text x="' + x + '" y="' + y + '" fill="' + fill + '" font-size="8" font-weight="600" text-anchor="' + how + '">' + name + "</text>";
-  const usb = (x, y) => box(x, y, 25, 11, "#b9bcc1", 1) + box(x + 1.5, y + 1.5, 22, 8, "#0c0d0f") + box(x + 3, y + 5.5, 19, 3, "#e6e8ea"), mini = (x, y) => box(x, y, 14, 9, "#b9bcc1", 2) + box(x + 2, y + 2, 10, 5, "#0c0d0f", 1);
-  const lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
-  let t = '<svg viewBox="0 0 890 88" aria-hidden="true">' + box(0, 0, 890, 88, f.dark ? "url(#dark)" : "url(#grey)", 3);
-  if (!f.dark) t += box(0, 0, 890, 18, "#50535a", 3);
-  if (!f.dark && !f.old) t += box(16, 21, 31, 52, "url(#shield)", 1.5) + '<g transform="translate(17.5 21)">' + jack() + '</g></g><g transform="translate(17.5 47)">' + jack(1) + "</g></g>" + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
-  let start = 0;
-  for (let g = Math.floor(f.skip / 6); g < 4; g++) {
-    const none = Math.max(0, f.skip - g * 6), x = f.left + g * f.step + none * f.wide, w = f.wide * (6 - none);      // a block of six columns, or what is left of it
-    start = start || x;
-    t += box(x - 3, 19, w + 6, 56, f.dark ? "#1d1e21" : "#54575e", 3) + box(x - .5, 21, w + 1, 52, "url(#shield)", 1.5);
-    if (!f.dark) t += box(x - 1, 75, w + 2, 9, poe && !f.some ? "#e3c43c" : "#8f9299", 1.5) + (f.some && g === 2 ? box(x - 1, 75, f.wide * 4 + 1, 9, "#e3c43c", 1.5) : "");
+  const vent = (x, y, w, h) => box(x, y, w, h, "#0c0d0f", 4), lamp = (x, y, on) => box(x, y, 13, 6, on ? "#5fe08f" : "#a9acb2", 3);
+  let t = box(0, 0, 890, 88, dark ? "url(#dark)" : "url(#grey)", 3);
+  if (!dark) t += box(0, 0, 890, 18, "#50535a", 3) + metal(16, 21, 31, 52) + socket(17.5, 21) + socket(17.5, 47, 1) + box(14, 75, 17.5, 9, "#e3c43c", 1.5) + box(31.5, 75, 17.5, 9, "#9ccbe0", 1.5);
+  for (let g = big ? 0 : 2; g < 4; g++) {
+    const x = left + g * step, w = wide * 6;
+    t += box(x - 3, 19, w + 6, 56, dark ? "#1d1e21" : "#54575e", 3) + metal(x - .5, 21, w + 1, 52);
+    if (!dark) t += box(x - 1, 75, w + 2, 9, poe && !mixed ? "#e3c43c" : "#8f9299", 1.5) + (mixed && g === 2 ? box(x - 1, 75, wide * 4 + 1, 9, "#e3c43c", 1.5) : "");
   }
-  if (f.old) for (const [p, [x, y, w, h]] of f.at) if (!p.cage && x > 800) t += box(x - 2, y - 2, w + 4, h + 4, "#54575e", 3) + box(x - .5, y, w + 1, h, "url(#shield)", 1.5);
-  if (f.mixed) t += box(809, 19, f.wide + 6, 56, "#54575e", 3) + box(811.5, 21, f.wide + 1, 52, "url(#shield)", 1.5);
+  if (mixed) t += box(809, 19, wide + 6, 56, "#54575e", 3) + metal(811.5, 21, wide + 1, 52);
   // UniFi draws at most 52 ports, so four of these eight are only a picture
-  if (f.eight) for (let k = 0; k < 8; k++) { const [x, y, w, h] = f.slot(k); t += box(x + .5, y + .5, w - 1, h - 1, "#c3c5c9", 1) + box(x + 2.5, y + 2.5, w - 5, h - 5, "#0d0e10"); }
-  if (f.dark) {
+  if (eight) for (let k = 0; k < 8; k++) { const [x, y, w, h] = slot(k); t += '<g transform="translate(' + x + " " + y + ')">' + cage(w, h) + "</g>"; }
+  if (dark) {
     t += '<circle cx="31" cy="10" r="4.4" fill="#17181a" stroke="#6b6d74"/>';
     for (let i = 0; i < 5; i++) t += lamp(42 + i * 17.5, 3, i === 0) + (i < 2 ? lamp(42 + i * 17.5, 11, i === 0) : "");
-    t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (f.eight ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, "#26272b", "middle"));
-    if (!f.big) t += box(10, 19, 364, 64, "#37383d", 2);
+    t += mini(133, 5) + usb(159, 5) + vent(202, 4, 166, 10) + vent(382, 4, 166, 10) + vent(562, 4, 166, 10) + vent(751, 4, 124, 10) + (eight ? "" : vent(756, 18, 112, 12) + box(757, 35, 110, 11, "#b4b6bb", 5.5) + text(812, 43.4, name, "#26272b", 8, "middle"));
+    if (!big) t += box(10, 19, 364, 64, "#37383d", 2);
   } else {
     t += box(37, 5, 8, 8, "#1b1c1f", 1.5);
     for (let i = 0; i < 6; i++) t += lamp(56 + i * 15.5, 6, i < 2);
-    t += (f.old ? "" : mini(151, 5) + usb(174, 4) + usb(212, 4)) + text(882, 12.4, "#d9dbdf", "end");
-    if (!f.big) t += box(f.old ? 16 : 58, 21, start - (f.old ? 24 : 66), 52, "url(#holes)");
+    t += mini(151, 5) + usb(174, 4) + usb(212, 4) + text(882, 12.4, name, "#d9dbdf", 8, "end");
+    if (!big) t += box(58, 21, left + 2 * step - 66, 52, "url(#holes)");
   }
-  return t + "</svg>";
+  return { w: 890, svg: t, at, off: dark ? "#85888f" : "#5b5e65" };
 }
+
+function older(s, m, front, poe, name) {      // every other 2960
+  const kind = (/2960(PD|G|S|CPD|CG|CX|C|L)/.exec(m) || [])[1] || "", lite = /-S$/.test(m), at = new Map(), YELLOW = "#ddd45a", some = /24L[CT]/.test(m), rack = front > 16;
+  const ups = s.ports.filter(p => p.idx > front), kth = p => (numbered(p) - 1) % front, w = rack ? 890 : 540;
+  let t = "", off = "#26272b";
+  const ribs = (x, y, wide) => '<path d="M' + x + " " + y + "h" + wide + '" stroke="' + YELLOW + '" stroke-width="3" stroke-dasharray="1.7 1.1"/>';
+  // a port, and what is drawn below it: a socket in its metal or an empty slot
+  const put = (p, x, y, wide, h, flip, lx, ly, to) => p && at.set(p, [x, y, wide, h, flip, lx, ly, to]);
+  // one port with two connections: it is at the one in use, the other is a picture
+  const both = (p, sx, sy, cx, cy, wide, light) => {
+    const slot = p && (p.cage || p.slot), a = light(sy + 13, 0), b = light(cy + 11, 1);
+    t += metal(sx - .5, sy, 29, 26) + socket(sx, sy, 1) + slotAt(cx, cy, wide, 22) + arrow(...(slot ? a : b), off);
+    if (slot) put(p, cx, cy, wide, 22, 0, ...b); else put(p, sx, sy, 28, 26, 1, ...a);
+  };
+  const lamps = (list, x, y, step, on, color, size) => list.map((l, i) => !l ? "" : box(x, y + i * step, 7, 3.6, on.includes(l) ? "#5fe08f" : "#8d9096", 1.8) + text(x + 9.5, y + 3.6 + i * step, l, color, size || 4.6)).join("");
+
+  if (kind === "L") {
+    // silver; the lights are in the strip below the ports, which is yellow with PoE
+    const strip = poe ? "#e0cc45" : "#a3a5aa", first = rack ? 106 : 175, wide = rack ? 28.8 : 29, blocks = rack ? (front > 24 ? [106, 281.5, 457, 632.5] : [457, 632.5]) : front > 8 ? [175, 325] : [175], n = rack ? 6 : 4, a = rack ? 38 : 60, b = rack ? 66 : 98;
+    t += box(.5, .5, w - 1, 87, "url(#silver)", 2, "#8e9197") + box(rack ? 21 : 30, 60, 6, 8, "#e4e5e7", 1, "#6d7076");
+    t += box(a - 3, 57, b - a + 35, 30.5, "#9fd6e8") + box(b - 4, 17, 36, 40, "#3b3c40") + usb(b + 1.5, 28) + metal(b - .5, 47, 29, 26) + socket(b, 47, 1) + mini(a, 63) + box(a + 5, 57.5, 3, 3, "#2f9e5b", 1.5);
+    ["M0 3l2 2 4-5", "M0 1h5v4H0z", "M0 5a3 3 0 0 1 6 0", "M3 0v6M0 3h6"].slice(0, poe ? 4 : 3).forEach((d, i) => t += '<path transform="translate(' + (a + 4) + " " + (17 + i * 9) + ')" d="' + d + '" fill="none" stroke="' + (i < 2 ? "#1f9a50" : "#5d6066") + '" stroke-width="1.3"/>');
+    t += box(blocks[0] - 3, 73, blocks[blocks.length - 1] + wide * n - blocks[0] + 6, 14.5, strip);
+    for (const x of blocks) t += box(x - 3, 16, wide * n + 6, 58, strip) + metal(x - .5, 19, wide * n + 1, 53);
+    for (const p of s.ports) {
+      const i = kth(p), low = i % 2;
+      if (p.idx <= front) { const c = i >> 1, x = blocks[Math.floor(c / n)] + c % n * wide; put(p, x, 19.5 + low * 26, wide, 26, low, x + wide / 2 + (low ? 6 : -6), 80.5, low ? DOWN : UP); }
+      else { const x = rack ? 811 + (i >> 1) * 34 : 487; put(p, x, 21 + low * 26, 32, 24, 0, x + 16 + (low ? 6 : -6), 80.5, low ? DOWN : UP); }
+    }
+    t += text(w - 9, 12.5, name, "#3a3c41", 7.5, "end");
+  } else if (kind === "CX") {
+    // silver grey: ports in blocks of four, then two sockets and two slots low beside each other
+    t += box(.5, .5, 539, 87, "url(#silver)", 11, "#8e9197") + '<path d="M46 1H11.5Q1 1 1 11.5V76.5Q1 87 11.5 87H46Z" fill="#8f9298" opacity=".5"/>' + '<circle cx="21" cy="64" r="8" fill="#b9bbbf" stroke="#5a5d63"/>' + text(21, 52, "MODE", "#3a3c41", 5, "middle");
+    t += usbUp(51, 45) + metal(74.5, 48, 29, 26) + socket(75, 48, 1) + box(113, 15, 20, 50, "#d3d5d8", 1.5, "#94979d") + mini(116, 66) + box(121.5, 58.5, 3.4, 3.4, "#2f9e5b", 1.7) + box(70, 78, 64, 6.5, "#a6d5e6") + text(74, 83.2, "CONSOLE", "#3a3c41", 5);
+    ["SYST", "STAT", "SPEED"].concat(poe ? "PoE" : []).forEach((l, i) => t += text(123, 23.5 + i * 9, l, i < 2 ? "#1f9a50" : "#6d7076", 5.4, "middle"));
+    t += [142, 214].map(x => metal(x - .5, 22, 59, 52.5)).join("") + box(138, 78, 138, 6.5, YELLOW) + (poe ? text(142, 83.2, "POWER over ETHERNET", "#3a3c41", 5) : "") + box(352, 78, 84, 6.5, YELLOW) + box(438, 78, 84, 6.5, YELLOW) + text(480, 83.2, "SFP", "#3a3c41", 5, "middle") + metal(355.5, 48, 29, 26) + metal(402.5, 48, 29, 26);
+    for (const p of s.ports) {
+      const i = kth(p), low = i % 2;
+      if (p.idx <= front) { const c = i >> 1, x = 142 + (c >> 1) * 72 + c % 2 * 29; put(p, x, 22 + low * 26.5, 29, 26, low, x + 14.5 + (low ? 6 : -6), 16, low ? DOWN : UP); }
+      else if (i < 2) { const x = 356 + i * 47; put(p, x, 48, 28, 26, 1, 393.5, 56 + i * 9, i ? RIGHT : LEFT); t += text(x + 14, 44, p.idx, "#3a3c41", 5.5, "middle"); }
+      else { const x = 442 + (i - 2) * 46; put(p, x, 51, 31, 23, 0, 480.5, 58 + (i - 2) * 9, i > 2 ? RIGHT : LEFT); t += text(x + 15, 47, p.idx, "#3a3c41", 5.5, "middle"); }
+    }
+    t += text(526, 15, name, "#3a3c41", 7.5, "end");
+  } else if (/^C/.test(kind)) {
+    // nearly white: the CPD and CG have their eight ports in one row, the others in two
+    const row = kind !== "C", usbToo = kind === "CG";
+    t += box(.5, .5, 539, 87, "#efeeea", 12, "#aaa89f") + box(5, 5, 530, 78, "url(#pale)", 9) + '<circle cx="24" cy="64" r="8" fill="#f3f3f3" stroke="#6b6e74"/>' + text(24, 52, "MODE", "#55585e", 5, "middle");
+    t += (usbToo ? usbUp(59, 42) : "") + mini(79, 61) + box(84.5, 55, 3.4, 3.4, "#2f9e5b", 1.7) + metal(100.5, 45, 29, 26) + socket(101, 45, 1) + box(113.5, 38, 3.4, 3.4, "#2f9e5b", 1.7) + box(77, 73, 54, 6.5, "#a6d5e6") + text(104, 78.2, "CONSOLE", "#3a3c41", 5, "middle");
+    ["SYST", "STAT", "DPLX", "SPD"].concat(poe ? "PoE" : [], /CPD-8P/.test(m) ? "PD" : []).forEach((l, i) => t += text(141, 24 + i * 9, l, i < 2 ? "#1f9a50" : "#7a7d83", 5.4));
+    if (poe) { const x = row ? 176 : front > 8 ? 171 : 251, wide = row ? 224 : front > 8 ? 232 : 152; t += box(x, row ? 74 : 77, wide, 5.5, "#e8d640") + text(x + 4, row ? 78.7 : 81.7, "POWER over ETHERNET", "#3a3c41", 4.8); }
+    for (const p of s.ports) {
+      const i = kth(p), low = i % 2;
+      if (p.idx > front) continue;
+      if (row) { const x = 176 + i * 28 + (usbToo && i > 3 ? 16 : 0); t += metal(x - .5, 46, 29, 26) + text(x + 14, 39, p.idx, "#55585e", 5.5, "middle"); put(p, x, 46, 28, 26, 1, x + 14, 29, DOWN); }
+      else { const x = (front > 8 ? 175 : 255) + (i >> 1) * 40; t += metal(x - .5, 22 + low * 26.5, 29, 26) + text(x - 2, 33 + low * 34, p.idx, "#55585e", 5.5, "end"); put(p, x, 22 + low * 26.5, 28, 26, low, x + 14 + (low ? 6 : -6), 16, low ? DOWN : UP); }
+    }
+    for (const p of ups) {
+      const k = kth(p), x = 436 + k * 46, arrows = (y, up) => [472, y + (k ? 5 : -5), k ? RIGHT : LEFT];
+      if (kind === "CPD") { t += box(x - .5, 42, 29, 7, "#e8d640") + metal(x - .5, 50, 29, 26); put(p, x, 50, 28, 26, 1, ...arrows(63)); t += text(x + 14, 47.7, k + 1, "#3a3c41", 5.5, "middle"); }
+      else { t += box(x - 2, 40, 32, 9, "#e8d640"); both(p, x, 50, x - 1.5, 17.5, 31, arrows); t += text(x + 14, 46.7, kind === "CG" ? p.idx : k + 1, "#3a3c41", 5.5, "middle"); }
+    }
+    t += text(526, 14, name, "#3a3c41", 7, "end");
+  } else {
+    // dark grey in a blue frame: the 2960, Plus, G, S and SF
+    const S = kind === "S", G = kind === "G", gone = G ? 680 : 768;
+    t += box(0, 0, w, 88, S ? "url(#teal)" : "url(#blue)", 3);
+    off = "#83868c";
+    if (rack) {
+      t += '<path d="M44 7.5H' + gone + "Q" + (gone + 8) + " 7.5 " + (gone + 12) + " 13T" + (gone + 24) + ' 18.5H884V84H44Z" fill="' + (S ? "#474b52" : "#505257") + '"/>' + box(5, 7.5, 34, 76.5, "#34363b", 2);
+      const list = S ? ["SYST"].concat(/S-F/.test(m) ? [] : "RPS", lite ? [] : "MSTR", "STAT", "DPLX", "SPED", lite ? [] : "STCK", poe ? "PoE" : []) : ["SYST"].concat(lite ? "" : "RPS", "STAT", "DUPLX", "SPEED", poe ? "PoE" : []);
+      t += lamps(list, 9, 17, S ? 6.8 : 8.2, ["SYST", "STAT", "MSTR"], "#c9ccd1") + text(9, 79.5, "MODE", "#c9ccd1", 4.6) + box(26, 75, 9, 6, S ? "#8fb6c6" : "#3f8aa6", 2);
+      // blocks of ports: where, and how many columns; the last four of a 2960G are sockets and slots in one
+      const wide = S ? 27 : G ? (front > 24 ? 27 : 31) : 28.2, blocks = G ? (front > 24 ? [[52, 8], [283, 8], [511, 6]] : [[315, 5], [518, 5]]) : (S ? [59, 240, 421, 601] : [53, 234, 415, 596]).slice(front > 24 ? 0 : 2).map(x => [x, 6]), dual = G ? 4 : 0;
+      if (front < 25) t += lite && !S ? box(50, 14, blocks[0][0] - 58, 66, "url(#dots)") + (ups.length ? "" : box(776, 26, 102, 54, "url(#dots)")) : "";
+      let c = 0;
+      for (const [x, n] of blocks) {
+        const end = wide * n;
+        if (S && poe) t += box(x - 5, 25, end + 10, 58, YELLOW, 2);
+        t += box(x, 9.5, end, 7.5, YELLOW, 1) + (S && poe ? "" : ribs(x, 81.5, end)) + (!S && poe ? box(x - 3, 25.5, end + 6, 55, "#c9cbcf", 2) : "") + metal(x - 1.5, 26.5, end + 3, 53);
+        for (let i = 0; i < n * 2; i++) {
+          const no = c * 2 + i + 1, low = i % 2, px = x + (i >> 1) * wide, lx = px + wide / 2 + (low ? 6.5 : -6.5);
+          t += text(lx, 15.3, no, "#26272b", 5.6, "middle");
+          put(s.ports[no - 1], px, 27 + low * 26, wide, 26, low, lx, 21.5, low ? DOWN : UP);
+        }
+        c += n;
+      }
+      if (some) t += '<rect x="' + (blocks[0][0] - 3.5) + '" y="25" width="' + (wide * 4 + 4) + '" height="56" rx="2" fill="none" stroke="#fff" stroke-width="1.6"/>';
+      if (poe) t += box(blocks[0][0] - 1, 79, 52, 5, "#eceded", .8) + text(blocks[0][0] + 1, 83, "POWER over ETHERNET", "#26272b", 4.2);
+      const arrows = k => y => [G ? [730, 730, 825, 825][k] : 827, y + (k % 2 ? 4.5 : -4.5), k % 2 ? RIGHT : LEFT];
+      const frame = (x, y, h) => box(x, y, 38, h, "#2b2d31", 2, YELLOW);
+      if (S) {
+        // a USB stick, the two consoles and the management port above, the slots below
+        t += usbUp(771, 22) + box(784, 21, 57, 31, "none", 1.5, "#86c5de") + text(787, 27.5, "CONSOLE", "#86c5de", 4.6) + box(786, 31, 20, 17, "#1c7c9c", 1) + mini(789, 35) + metal(810.5, 23, 29, 26) + socket(811, 23) + box(844, 21, 33, 31, "none", 1.5, YELLOW) + metal(846.5, 23, 29, 26) + socket(847, 23);
+        const four = ups.length > 2;
+        for (const p of ups) { const k = kth(p), x = four ? 772 + k * 26.6 : 778 + k * 52; t += four ? "" : box(x - 2, 58, 36, 25, "none", 1.5, YELLOW); put(p, x, four ? 60 : 59, four ? 26.5 : 32, four ? 21 : 23, 0, x + (four ? 13 : 16), 55.5, DOWN); }
+        if (four) t += box(770.5, 58.5, 109, 24, "none", 1.5, YELLOW);
+      } else if (G) {
+        [686, 739, 781, 834].forEach((x, k) => { t += frame(x, 25, 56); both(s.ports[front - dual + k], x + 5, 53, x + 3, 28, 32, arrows(k)); t += text(x + 19, 23.5, front - dual + k + 1, YELLOW, 5.2, "middle"); });
+      } else for (const p of ups) {
+        const k = kth(p), x = 784 + k % 2 * 48;
+        if (/T[CS]-|[PL]C-/.test(m)) { t += frame(x, 25, 56); both(p, x + 5, 53, x + 3, 28, 32, arrows(k)); }
+        else if (k < 2) { t += frame(x, 51, 30) + metal(x + 4.5, 53, 29, 26); put(p, x + 5, 53, 28, 26, 1, ...arrows(k)(66)); }
+        else { t += frame(x, 23, 26); put(p, x + 3, 25, 32, 22, 0, ...arrows(k)(36)); }
+      }
+      t += text(881, 14.5, name, "#e6ebee", 7.5, "end");
+    } else {
+      // the ones of eight ports: a console socket, one row, one uplink
+      const line = /-S$|PD/.test(m), wide = line ? 29.2 : 34, n = G ? 7 : 8, edge = G || kind === "PD" ? YELLOW : "#86c5de";
+      t += '<path d="M66 8H394Q403 8 407 14T421 21H534V84H66Z" fill="#505257"/>' + box(5, 8, 55, 76, "#34363b", 2) + lamps(["SYST", "STAT", "DUPLX", "SPEED"], 10, 36, 8, ["SYST", "STAT"], "#c9ccd1") + '<circle cx="47" cy="61" r="5" fill="#3f8aa6" stroke="#22333b"/>' + text(47, 73, "MODE", "#c9ccd1", 4.6, "middle");
+      t += text(91, 35, "CONSOLE", "#86c5de", 6, "middle") + box(72.5, 40, 37, 38, "#2b2d31", 2, edge) + metal(76.5, 46, 29, 26) + socket(77, 46, 1) + (line ? metal(118.5, 44.5, wide * n + 3, 30) + ribs(120, 77, wide * n) : "");
+      for (let i = 0; i < n; i++) {
+        const x = 120 + i * wide;
+        t += (line ? "" : metal(x + 1, 44.5, 32, 30)) + box(x + wide / 2 - 6, 24, 12, 7, YELLOW, 1) + text(x + wide / 2, 29.5, i + 1, "#26272b", 5.6, "middle");
+        put(s.ports[i], x + (wide - 28) / 2, 46, 28, 26, 1, x + wide / 2, 36.5, DOWN);
+      }
+      const last = s.ports[front - (G ? 1 : 0)];
+      if (kind === "PD") { t += box(432, 40, 37, 38, "#2b2d31", 2, YELLOW) + metal(436, 46, 29, 26) + text(450.5, 37, 1, YELLOW, 6, "middle"); put(last, 436.5, 46, 28, 26, 1, 477, 59, LEFT); }
+      else { t += box(432, 40, 91, 38, line ? "#2b2d31" : "#e2d73f", 2, YELLOW); both(last, 437, 46, 487, 49, 32, (y, slot) => [476, slot ? 68 : 51, slot ? RIGHT : LEFT]); t += text(476, 62, G ? 8 : 1, line ? "#e6ebee" : "#26272b", 6, "middle"); }
+      t += text(531, 15.5, name, "#e6ebee", 8, "end");
+    }
+  }
+  return { w, svg: t, at, off };
+}
+
+// one port at its place: a slot or a socket, what is in it, and its light
+const drawn = ([x, y, w, h, flip, lx, ly, to], light, up, bad) => (h < 26 ?
+  cage(w, h, bad ? "#6a1d21" : "") + (up ? box(4, 4, w - 8, h - 8, "#d5d7da", 1) + box(6, 5.5, w - 12, 4, "currentColor", 1) + box(7, h - 10, 6, 5, "#26282c", 1) + box(w - 13, h - 10, 6, 5, "#26282c", 1) : latch(w, h)) :
+  jack(flip) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "") + (up ? box(5, 8.5, 18, 13, "#c4c7cc", 1.5) + box(7.5, 9.5, 13, 11, "currentColor", 3) + '<circle cx="14" cy="15" r="3.4" opacity=".28"/>' : "") + "</g>") + arrow(lx - x, ly - y, to, light);
+
 function face(s) {
   const f = seats(s), pct = (v, of) => v / of * 100 + "%";
-  for (const e of all(".legend .fast")) e.hidden = !s.ports.some(p => p.fast);
-  for (const e of all(".legend .wide")) e.hidden = !s.ports.some(p => /^Fo/.test(p.name));
+  for (const [what, is] of [["fast", p => p.fast], ["wide", p => /^Fo/.test(p.name)], ["ten", p => /^T|^Fo/.test(p.name) || p.speed >= 10000], ["power", p => p.poe]]) all(".legend ." + what).forEach(e => e.hidden = !s.ports.some(is));
   for (const place of all(".face")) {
-    const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front"), scroll = place.scrollLeft;
-    front.innerHTML = body(s, f);
+    const at = place.contains(document.activeElement) ? document.activeElement.dataset.idx : null, front = el("div", null, "front" + (f.w < 890 ? " small" : "")), scroll = place.scrollLeft;
+    front.innerHTML = f.svg;
     for (const p of s.ports) {
-      const [x, y, w, h] = f.at.get(p), b = el("button"), low = y > 40, bad = blocked(p), lit = bad || p.up;
-      // the light of a copper port is in the strip below, an arrow up or down; that of a slot below it
-      const lx = p.cage ? w / 2 + (f.dark || w > 30 ? 0 : low ? 6 : -6) : w / 2 + (low ? 7 : -7), ly = 79.5 - y;
-      b.innerHTML = '<svg viewBox="0 0 ' + w + " " + h + '" aria-hidden="true">' + (p.cage ?
-        box(.5, .5, w - 1, h - 1, "#c3c5c9", 1) + box(2.5, 2.5, w - 5, h - 5, bad ? "#6a1d21" : "#0d0e10") + (p.up ? box(4, 4, w - 8, h - 8, "#d5d7da", 1) + box(6, 5.5, w - 12, 4, "currentColor", 1) + box(7, h - 10, 6, 5, "#26282c", 1) + box(w - 13, h - 10, 6, 5, "#26282c", 1) : box(w / 2 - 5, h - 5.5, 10, 2.5, "#8b8e94")) :
-        jack(low) + (bad ? '<path d="' + JACK + '" fill="#a3262c" opacity=".55"/>' : "") + (p.up ? box(5, 8.5, 18, 13, "#c4c7cc", 1.5) + box(7.5, 9.5, 13, 11, "currentColor", 3) + '<circle cx="14" cy="15" r="3.4" opacity=".28"/>' : "") + "</g>") +
-        '<path transform="translate(' + lx + " " + ly + ')" d="' + (low && !p.cage || p.cage && low && !f.dark ? "M-4-2.8H4L0 3.2Z" : "M-4 2.8H4L0-3.2Z") + '" fill="' + (lit ? "currentColor" : f.dark ? "#85888f" : "#5b5e65") + '" stroke="#1b1c1f" stroke-width=".7"/></svg>';
+      const [x, y, w, h] = f.at.get(p), b = el("button"), bad = blocked(p), lit = bad || p.up;
+      b.innerHTML = '<svg viewBox="0 0 ' + w + " " + h + '" aria-hidden="true">' + drawn(f.at.get(p), lit ? "currentColor" : f.off, p.up, bad) + "</svg>";
       b.append(el("span", p.idx));
-      b.style.left = pct(x, 890); b.style.top = pct(y, 88); b.style.width = pct(w, 890); b.style.height = pct(h, 88);
+      b.style.left = pct(x, f.w); b.style.top = pct(y, 88); b.style.width = pct(w, f.w); b.style.height = pct(h, 88);
       b.dataset.idx = p.idx; b.type = "button";
       if (bad) b.classList.add("bad"); else if (p.up) b.classList.add(p.speed >= 10000 ? "s10000" : p.speed >= 2500 ? "s2500" : p.speed >= 1000 ? "s1000" : "s100");
       if (p.uplink) b.classList.add("up");
@@ -117,6 +245,8 @@ function face(s) {
       front.append(b);
     }
     place.replaceChildren(front); place.scrollLeft = scroll;
+    // on a phone the front is wider than the screen: begin at the first port, not at the empty half of a switch with 24
+    if (!place.dataset.seen && place.scrollWidth > place.clientWidth) { place.dataset.seen = 1; const x = Math.min(...s.ports.map(p => f.at.get(p)[0])) / f.w; if (x > .3) place.scrollLeft = place.scrollWidth * x - 12; }
     if (at) { const b = place.querySelector("[data-idx='" + at + "']"); if (b) b.focus({ preventScroll: true }); }
   }
 }

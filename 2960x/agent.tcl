@@ -7,7 +7,7 @@
 #        flash:unifi2960x.a/.b  the adoption and UniFi's settings, twice, written only when they change
 #        and those of update.tcl
 
-set VERSION 2.6.0
+set VERSION 2.6.1
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required one
 # (UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has, and requires what no
 # version is, until there is a new version of the agent.

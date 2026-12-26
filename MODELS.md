@@ -198,6 +198,18 @@ The names may end in `-L`, `-S` or `-E` (the licence); that makes no difference 
 
 Source: [Cisco](https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-3650-series-switches/data_sheet-c78-729449.html).
 
+## The fronts
+
+The page of the switch shows the front of your own model, with the ports, slots, consoles and lights where they are on the real one. These are some of the older ones:
+
+![Fronts of the Catalyst 2960, drawn for this project](docs/fronts.svg)
+
+All of them were drawn for this project; no picture of Cisco is used. The older ones were compared with the figures and photos in Cisco's guides, not with real switches:
+[2960, 2960G and Plus](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960/hardware/installation/guide/2960_hg/higover.html), [2960-S and SF](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960/hardware/installation/guide_stack/2960SHIG/HIGOVERV.pdf),
+[2960-C](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960c_3560c/hardware/installation/guide/2960c_3560c_hig/higoverview.pdf), [2960-CX](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960cx_3650cx/hardware/installation/guide/b_2960cx-3560cx_hig.pdf),
+[2960-L with 24 or 48 ports](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960l/hardware/installation/guide/b_c2960l_24_48_hig.pdf) and [with 8 or 16](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960l/hardware/installation/guide/b_c2960l_8_16_hig/b_2960_L_hig_chapter_01.html).
+Is something different on yours? A photo in an issue helps.
+
 ## Good to know
 
 - **Names that end in `-S` or `-LL`** (and *SM*) have Cisco's LAN Lite: fewer VLANs and functions, and no routing between VLANs. What IOS refuses is said in `unifi status` and on the page.

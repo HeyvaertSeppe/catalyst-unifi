@@ -147,6 +147,15 @@ def page():
         out += ["| Model | Ports | PoE | Uplinks | In UniFi it is a |", "| --- | --- | --- | --- | --- |"]
         out += ["| %s | %s |" % (", ".join("`%s`" % m for m in ms) + (" (one of these was tested)" if len(ms) > 1 and "WS-C2960X-48LPS-L" in ms else ""), r) for r, ms in rows.items()]
         out += ["", "%sSource: [Cisco](%s)." % ("Started by %s. " % start if start else "", source), ""]
+    lan = "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst"
+    out += ["## The fronts", "",
+            "The page of the switch shows the front of your own model, with the ports, slots, consoles and lights where they are on the real one. These are some of the older ones:", "",
+            "![Fronts of the Catalyst 2960, drawn for this project](docs/fronts.svg)", "",
+            "All of them were drawn for this project; no picture of Cisco is used. The older ones were compared with the figures and photos in Cisco's guides, not with real switches:",
+            "[2960, 2960G and Plus](%s2960/hardware/installation/guide/2960_hg/higover.html), [2960-S and SF](%s2960/hardware/installation/guide_stack/2960SHIG/HIGOVERV.pdf)," % (lan, lan),
+            "[2960-C](%s2960c_3560c/hardware/installation/guide/2960c_3560c_hig/higoverview.pdf), [2960-CX](%s2960cx_3650cx/hardware/installation/guide/b_2960cx-3560cx_hig.pdf)," % (lan, lan),
+            "[2960-L with 24 or 48 ports](%s2960l/hardware/installation/guide/b_c2960l_24_48_hig.pdf) and [with 8 or 16](%s2960l/hardware/installation/guide/b_c2960l_8_16_hig/b_2960_L_hig_chapter_01.html)." % (lan, lan),
+            "Is something different on yours? A photo in an issue helps.", ""]
     out += ["## Good to know", "",
             "- **Names that end in `-S` or `-LL`** (and *SM*) have Cisco's LAN Lite: fewer VLANs and functions, and no routing between VLANs. What IOS refuses is said in `unifi status` and on the page.",
             "- **A slot for 10 Gbps on a 2960-X, XR or S has two names** in IOS, one for a module of 1 Gbps and one for 10. It is one port in UniFi, with the name of the module that is in it.",
