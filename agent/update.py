@@ -27,7 +27,8 @@ except ImportError:
     ssl = None
 
 DEVICE = "catalyst-3650"
-REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/"
+REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/"
+FORMER = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/"    # its name before; asked when the one above is not there
 MODES = ("offer", "auto", "off")
 OFF = "updates are off, so nothing is looked for or installed"      # whoever asks: the page, UniFi, the clock or ctl.py
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -104,6 +105,8 @@ def get(url, limit, sofar=None):
         conn.request("GET", u.path, headers={"User-Agent": "firmware-update", "Accept-Encoding": "identity", "Connection": "close"})
         r = conn.getresponse()
         if r.status == 404:
+            if url.startswith(REPO):
+                return get(FORMER + url[len(REPO):], limit, sofar)
             raise Problem("there is no list of versions at that address (yet)")
         if r.status != 200:
             raise Problem("the server answered %d %s" % (r.status, r.reason))

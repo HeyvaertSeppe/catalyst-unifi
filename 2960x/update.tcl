@@ -6,7 +6,9 @@
 #        flash:unifi2960x.try   "<starts> <version>" after an update, "ok" when it worked, "bad <version>" when not
 #        flash:unifi2960x.old   the version before. The loader (unifi2960x-run.tcl, see install.tcl) puts it back after three bad starts
 
-set REPO https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
+set REPO https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/
+# its name before; asked when the one above is not there
+set FORMER https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
 set DEVICE catalyst-2960x
 # who signs certificates for GitHub, as IOS writes it in its own configuration (2960x/build.sh fills this in)
 set ROOTS {#ROOTS#}
@@ -29,7 +31,7 @@ proc offered {} { global UPD SET VERSION; return [expr {![string equal $SET(upda
 
 # One file of the repository to the flash. IOS says in words what went wrong, and that is what the page shows.
 proc fetch {path to} {
-    global SET REPO ROOTS FLASH
+    global SET REPO FORMER ROOTS FLASH
     set base [expr {[info exists SET(source)] ? $SET(source) : $REPO}]
     if {![regexp {^https://([A-Za-z0-9.-]+)/} $base x host]} { error "the address for updates must begin with https://" }
     if {[clock seconds] < 1735689600} { error "the clock of the switch is wrong, so no certificate can be checked. Set it: ntp server pool.ntp.org" }
@@ -46,11 +48,15 @@ proc fetch {path to} {
         if {[string equal $host raw.githubusercontent.com] && [string first "ip host $host " $run] < 0 && [regexp {Name servers are 255\.255\.255\.255|static mappings} [show? "show hosts"]]} {
             type [list "ip host $host 185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133"]
         }
-        if {[catch {exec "copy $base$path flash:$to"} out]} { set out "$out" }
+        set none {no such file|not found|404}
+        foreach from [expr {[string equal $base $REPO] ? [list $REPO $FORMER] : [list $base]}] {
+            catch {exec "copy $from$path flash:$to"} out
+            if {[regexp {[0-9]+ bytes copied} $out] || ![regexp -nocase $none $out]} break
+        }
         if {![regexp {[0-9]+ bytes copied} $out]} {
             set why ""
             foreach l [split $out "\n"] { if {[regexp {^\s*%\s?(\S.*)$} $l x l]} { set why [string trim $l] } }
-            if {[regexp -nocase {no such file|not found|404} $out]} { error "there is no list of versions at that address (yet)" }
+            if {[regexp -nocase $none $out]} { error "there is no list of versions at that address (yet)" }
             error "the switch could not fetch it. IOS says: [expr {[string length $why] ? $why : [string range [string trim $out] 0 150]}]"
         }
     } e]

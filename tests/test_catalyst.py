@@ -781,6 +781,20 @@ class Updates(unittest.TestCase):
                     good.replace("1.1.0", "1;x") + "end", good.replace("a" * 64, "x") + "end"):
             self.assertRaises(update.Problem, update.parse, bad)
 
+    def test_either_name(self):
+        """The repository may still have its former name; nobody else's address is tried twice."""
+        self.release("9.0.0")
+        names = update.REPO, update.FORMER
+        try:
+            update.REPO, update.FORMER = self.url + "none/", self.url
+            self.assertEqual(update.parse(update.get(update.REPO + "dist/versions.txt", 9999).decode())["version"], "9.0.0")
+            update.FORMER = self.url + "none2/"
+            self.assertRaises(update.Problem, update.get, update.REPO + "dist/versions.txt", 9999)
+            update.REPO, update.FORMER = "https://localhost/", self.url
+            self.assertRaises(update.Problem, update.get, self.url + "none/dist/versions.txt", 9999)
+        finally:
+            update.REPO, update.FORMER = names
+
     def test_offer(self):
         u = self.u
         u.start("look")

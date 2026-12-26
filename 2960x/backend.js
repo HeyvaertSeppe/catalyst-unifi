@@ -3,7 +3,7 @@
 // show commands. What changes something goes to the agent, through the applet unifi-web, and its answer comes back in a file.
 const backend = (() => {
   let form = 0, slow = {}, slowAt = 0, state = {}, queue = Promise.resolve(), seen = null, asked = false;
-  const REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/";
+  const REPO = "https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/", FORMER = "https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/";
   const forms = [w => "/level/15/exec/-/" + w + "/CR", w => "/level/15/exec/-/" + w, w => "/exec/" + w + "/CR"];
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // one at a time: the web server of a switch takes only a few connections
@@ -63,14 +63,17 @@ const backend = (() => {
   // The browser looks as well: it can often reach GitHub where the switch cannot.
   async function look() {
     try {
-      const r = await fetch(((slow.set || {}).source || REPO) + "dist/versions.txt", { cache: "no-store", credentials: "omit" }), t = r.ok ? await r.text() : "";
+      const own = (slow.set || {}).source, list = base => fetch(base + "dist/versions.txt", { cache: "no-store", credentials: "omit" });
+      let r = await list(own || REPO);
+      if (!own && r.status === 404) r = await list(FORMER);
+      const t = r.ok ? await r.text() : "";
       const m = /^catalyst-2960x ([\d.]+) [^|\n]*\|(.*)$/m.exec(t);
       if (m && /(^|\n)end\s*$/.test(t)) seen = { version: m[1], news: m[2].trim() };
     } catch (e) { /* no way to the internet here */ }
   }
   function updates(own, mode) {
     const u = slow.upd || {}, best = seen && newer(seen.version, u.version) ? seen : { version: u.version, news: u.news }, some = mode !== "off" && own && newer(best.version, own) ? best : null;
-    return { mode, checked: +u.checked || 0, error: some || mode !== "off" ? u.error : "", new: some, hand: some && u.error ? "The switch has to reach GitHub for this. If it cannot: take install.tcl and unifi2960x.tcl from the folder dist/2960x of github.com/HeyvaertSeppe/catalyst-unifi, put them on a USB stick in the switch, and type: tclsh usbflash0:install.tcl" : "" };
+    return { mode, checked: +u.checked || 0, error: some || mode !== "off" ? u.error : "", new: some, hand: some && u.error ? "The switch has to reach GitHub for this. If it cannot: take install.tcl and unifi2960x.tcl from the folder dist/2960x of github.com/HeyvaertSeppe/project-unified, put them on a USB stick in the switch, and type: tclsh usbflash0:install.tcl" : "" };
   }
   const files = t => { const s = pairs(t); return /^\s*end\s*$/m.test(t) && s.nr ? s : null; };
 

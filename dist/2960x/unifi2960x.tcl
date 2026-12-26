@@ -210,7 +210,8 @@ proc snappy {marked} {
     if {![string equal $lit ""]} { append out [snap_literal $lit] }
     return $out
 }
-set REPO https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
+set REPO https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/
+set FORMER https://raw.githubusercontent.com/HeyvaertSeppe/catalyst-unifi/main/
 set DEVICE catalyst-2960x
 set ROOTS {crypto pki trustpoint unifi-isrg-root-x1
  enrollment terminal
@@ -351,7 +352,7 @@ proc save_upd {} { global UPD FLASH; set t ""; foreach k [lsort [array names UPD
 proc tried {} { global FLASH; return [string trim [read_file ${FLASH}unifi2960x.try]] }
 proc offered {} { global UPD SET VERSION; return [expr {![string equal $SET(update) off] && [newer $UPD(version) $VERSION] ? $UPD(version) : ""}] }
 proc fetch {path to} {
-    global SET REPO ROOTS FLASH
+    global SET REPO FORMER ROOTS FLASH
     set base [expr {[info exists SET(source)] ? $SET(source) : $REPO}]
     if {![regexp {^https://([A-Za-z0-9.-]+)/} $base x host]} { error "the address for updates must begin with https://" }
     if {[clock seconds] < 1735689600} { error "the clock of the switch is wrong, so no certificate can be checked. Set it: ntp server pool.ntp.org" }
@@ -367,11 +368,15 @@ proc fetch {path to} {
         if {[string equal $host raw.githubusercontent.com] && [string first "ip host $host " $run] < 0 && [regexp {Name servers are 255\.255\.255\.255|static mappings} [show? "show hosts"]]} {
             type [list "ip host $host 185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133"]
         }
-        if {[catch {exec "copy $base$path flash:$to"} out]} { set out "$out" }
+        set none {no such file|not found|404}
+        foreach from [expr {[string equal $base $REPO] ? [list $REPO $FORMER] : [list $base]}] {
+            catch {exec "copy $from$path flash:$to"} out
+            if {[regexp {[0-9]+ bytes copied} $out] || ![regexp -nocase $none $out]} break
+        }
         if {![regexp {[0-9]+ bytes copied} $out]} {
             set why ""
             foreach l [split $out "\n"] { if {[regexp {^\s*%\s?(\S.*)$} $l x l]} { set why [string trim $l] } }
-            if {[regexp -nocase {no such file|not found|404} $out]} { error "there is no list of versions at that address (yet)" }
+            if {[regexp -nocase $none $out]} { error "there is no list of versions at that address (yet)" }
             error "the switch could not fetch it. IOS says: [expr {[string length $why] ? $why : [string range [string trim $out] 0 150]}]"
         }
     } e]
@@ -455,7 +460,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.5.0
+set VERSION 2.5.1
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -2196,7 +2201,7 @@ proc run {} {
 }
 proc say {text} { global OUT; if {[info exists OUT]} { append OUT "$text\n" } else { puts $text } }
 proc usage {} {
-    say "Project Unified $::VERSION"
+    say "Project UniFied $::VERSION"
     say "unifi status         what the agent is doing"
     say "unifi plan           what UniFi would change on this switch"
     say "unifi apply on|off   let UniFi configure this switch"

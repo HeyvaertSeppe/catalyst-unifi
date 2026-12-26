@@ -9,7 +9,7 @@ set_url() {
 }
 case "$1" in
 ""|help)
-	echo "Project Unified $(cat /etc/ap-version 2>/dev/null)"
+	echo "Project UniFied $(cat /etc/ap-version 2>/dev/null)"
 	echo "unifi status                             which controller, and does it answer"
 	echo "unifi auto                               find the controller by itself (that is how it starts)"
 	echo "unifi <IP address of the controller>     use this one, for example in another network"

@@ -65,6 +65,9 @@ some minutes, so right after a push a device may say that a file does not match 
 - `./release.sh ap 1.1.0 "..."` builds the four access point images: Linux, Go 1.26 or later, `make gawk rsync zstd python3`, and about ten minutes the first time.
 - `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page, so after a change there release both.
 - `./release.sh check` says whether the files in `dist/` are the ones that the list promises.
+- This repository was called `catalyst-unifi` until 26 December 2026. From access points and 3650 1.1.1 and 2960-X 2.5.1 on, devices ask the new name first and the
+  old one when that is not there. Older versions only know the old name, for which GitHub keeps answering. **Never make a new repository with the old name**: that would
+  cut them off.
 - Numbers only go up. To take a version back, release the old code again under a higher number.
 - **Try it on a device of your own first**, and protect the GitHub account with two-factor authentication: a push reaches every device that takes updates from it.
 - The images are some 10 MB each and stay in the history of the repository, so do not release them for every small change.

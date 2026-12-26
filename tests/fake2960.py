@@ -33,6 +33,7 @@ class Fake2960(fakeios.FakeIos):
         self.net, self.hosts, self.pings = "192.168.1.2/24", [], []     # its address; what is in its network and not in the ARP table until it is pinged
         self.ran = []
         self.flash, self.files, self.fetched, self.nameserver, self.clock = "", {}, [], "192.168.1.1", "*14:03:04.123 CET Fri Dec 25 2026"
+        self.repo = ""     # the name of the repository, if only that one is there
         self.refuse = ""     # what IOS says when it cannot fetch
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
         self.linked = set(self.names[:3] + self.names[47:49])
@@ -192,7 +193,7 @@ class Fake2960(fakeios.FakeIos):
         self.fetched.append(what)
         if self.refuse or not [l for l in self.top if l.startswith("crypto pki trustpoint")]:
             return "%%Error opening %s (%s)" % (what, self.refuse or "I/O error")
-        b = self.files.get(what.split("/main/")[-1])
+        b = self.files.get(what.split("/main/")[-1]) if self.repo in what else None
         if b is None:
             return "%%Error opening %s (No such file or directory)" % what
         with open(os.path.join(self.flash, to[6:]), "wb") as f:

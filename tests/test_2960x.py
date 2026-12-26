@@ -723,6 +723,17 @@ class Agent2960(unittest.TestCase):
         self.web("update", "look", "x")
         self.assertEqual(len([l for l in self.f.top if l.startswith("crypto pki")]), 3)     # once
 
+    def test_update_from_either_name(self):
+        self.installed()
+        self.release("9.0.0", news="Faster ports")
+        for name, asked in (("/project-unified/", 1), ("/catalyst-unifi/", 2), ("/other/", 2)):
+            self.f.repo, self.f.fetched = name, []
+            self.assertIn("no list of versions" if name == "/other/" else "Version 9.0.0 is available", self.web("update", "look", "x"))
+            self.assertEqual([u.split("/")[4] for u in self.f.fetched], ["project-unified", "catalyst-unifi"][:asked])
+        self.f.repo = "/catalyst-unifi/"
+        self.assertIn("is in place", self.web("update", "install", "x"))
+        self.assertEqual(self.read("home.html"), "<html>2</html>")
+
     def test_update_refused(self):
         self.installed()
         for change, why in ((lambda t: t[:-3000], "is not the agent"), (lambda t: t + "\nset x {", "is not the agent"), (lambda t: "x", "is not the agent")):

@@ -1,4 +1,4 @@
-"""Project Unified on the Catalyst 3650. Set-up from the IOS prompt, for the first start and for when the page cannot be reached.
+"""Project UniFied on the Catalyst 3650. Set-up from the IOS prompt, for the first start and for when the page cannot be reached.
 
     guestshell run python /flash/unifi3650/agent/ctl.py <one of these>
 
@@ -11,7 +11,7 @@
     protect <port,port|none>   ports UniFi may never change, like Gi1/0/48
     plan                       the IOS lines UniFi's settings would type now
     apply on|off               let UniFi configure the switch, or stop that; read the plan first
-    update                     look for a new version of Project Unified
+    update                     look for a new version of Project UniFied
     update install             and put it in place
     update offer|auto|off      show new versions in UniFi, install them at night, or no updates at all
     stop                       end the agent

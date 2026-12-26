@@ -133,7 +133,7 @@ function ports(s) {
 
 function render(s) {
   last = s;
-  document.title = s.name + " \u00B7 Project Unified"; all(".product").forEach(e => e.textContent = s.name);
+  document.title = s.name + " \u00B7 Project UniFied"; all(".product").forEach(e => e.textContent = s.name);
   const [dot, text, about] = !s.controller ? ["seek", "Looking for your UniFi controller", "It searches the network of " + (s.ip || "the switch") + ". This can take some minutes."] :
     !s.adopted ? ["warn", "Ready to adopt", "Open UniFi on " + s.controller + ", go to UniFi Devices and click Adopt."] :
     s.ok ? ["ok", "Connected to UniFi", "Adopted by UniFi on " + s.controller + (s.applying ? ", which configures this switch." : ". It only looks for now: see the page UniFi.")] :
@@ -163,7 +163,7 @@ function render(s) {
   log.textContent = s.log.join("\n") || "Nothing yet."; if (end) log.scrollTop = log.scrollHeight;
 }
 function updates(s) {
-  const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of Project Unified.";
+  const u = s.update, now = "This switch runs version " + (s.agent || "?") + " of Project UniFied.";
   $("#updates").hidden = !u; $("#offer").hidden = !u || !u.new;
   if (!u) return;
   const ago = u.checked ? Math.max(0, (u.now || Date.now() / 1000) - u.checked) : 0;
